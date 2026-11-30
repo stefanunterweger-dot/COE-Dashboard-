@@ -108,6 +108,11 @@ export function mockBapCall(method: string, url: string, body?: string): Promise
       return;
     }
     const path = u.pathname;
+    // Managed Environment über die Verwaltungsschnittstelle (wie Set-AdminPowerAppEnvironmentGovernanceConfiguration)
+    if (method === 'POST' && /\/Microsoft\.BusinessAppPlatform\/scopes\/admin\/environments\/[^/]+\/governanceConfiguration$/i.test(path)) {
+      resolve(respond(202));
+      return;
+    }
     if (/\/PowerPlatform\.Governance\/v1\/connectors\/metadata\/unblockable$/i.test(path)) {
       resolve(respond(200, { value: UNBLOCKABLE.map(n => ({ id: `/providers/Microsoft.PowerApps/apis/${n}`, metadata: { unblockable: true } })) }));
       return;

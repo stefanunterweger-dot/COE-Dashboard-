@@ -20,6 +20,8 @@ export const POWERAPPS_RESOURCE = 'https://service.powerapps.com/';
 export const FLOW_RESOURCE = 'https://service.flow.microsoft.com/';
 const POWERAPPS_ADMIN = 'https://api.powerapps.com/providers/Microsoft.PowerApps/scopes/admin/environments';
 const FLOW_ADMIN = 'https://api.flow.microsoft.com/providers/Microsoft.ProcessSimple/scopes/admin/environments';
+/** Verwaltungsschnittstelle der Environments (BAP) – Token wie die Power-Apps-Verwaltung */
+const BAP_ENVIRONMENTS = 'https://api.bap.microsoft.com/providers/Microsoft.BusinessAppPlatform/scopes/admin/environments';
 
 /** Aktionen, die weiter der Flow ausführt (brauchen Rechte im Environment, die die Admin-Rolle nicht hat). */
 export const FLOW_ACTIONS: ActionCode[] = ['soldelete'];
@@ -319,10 +321,29 @@ export class DirectActionService {
           break;
         }
         const path = `/environmentmanagement/environments/${env}`;
-        try {
-          if (req.action === 'envmanaged') {
+        if (req.action === 'envmanaged') {
+          try {
             await this.ppApi.post(`${path}/governanceSetting/enableManaged`, {});
-          } else if (req.action === 'envdisable') {
+          } catch (e) {
+            const err = fromPpApi(e);
+            if (err.kind !== 'forbidden' && err.kind !== 'consent') {
+              throw err;
+            }
+            // Zweiter Weg: die Verwaltungsschnittstelle (wie der Microsoft-Befehl Set-AdminPowerAppEnvironmentGovernanceConfiguration
+            // und das Admin Center). Die neue Power Platform API prüft zusätzlich ihr eigenes Rollenmodell (RBAC) – eine gerade per PIM
+            // aktivierte Rolle kommt dort ggf. erst später an.
+            try {
+              await this.call(POWERAPPS_RESOURCE, 'POST', `${BAP_ENVIRONMENTS}/${encodeURIComponent(env)}/governanceConfiguration?api-version=2021-04-01`,
+                { protectionLevel: 'Standard', settings: { extendedSettings: {} } });
+            } catch (e2) {
+              throw new DirectActionError(err.kind, `${err.message} Zweiter Versuch über die Verwaltungsschnittstelle: ${errorText(e2)}`, err.detail);
+            }
+            return { text: 'Das Environment wird zum Managed Environment (über die Verwaltungsschnittstelle; Vorgang läuft bei Microsoft weiter, Dauer wenige Minuten).', note: '' };
+          }
+          return { text: 'Das Environment wird zum Managed Environment (Vorgang läuft bei Microsoft weiter, Dauer wenige Minuten).', note: '' };
+        }
+        try {
+          if (req.action === 'envdisable') {
             await this.ppApi.post(`${path}/Disable`, { reason: 'UserRequested' });
           } else {
             await this.ppApi.post(`${path}/Enable`, {});
@@ -330,7 +351,7 @@ export class DirectActionService {
         } catch (e) {
           throw fromPpApi(e);
         }
-        const what = req.action === 'envmanaged' ? 'wird zum Managed Environment' : req.action === 'envdisable' ? 'wird deaktiviert' : 'wird wieder aktiviert';
+        const what = req.action === 'envdisable' ? 'wird deaktiviert' : 'wird wieder aktiviert';
         return { text: `Das Environment ${what} (Vorgang läuft bei Microsoft weiter, Dauer wenige Minuten).`, note: '' };
       }
 

@@ -210,7 +210,7 @@ erkennen weder das Cockpit noch der Flow.
 | Flow aus / ein | `POST api.flow.microsoft.com/…/scopes/admin/environments/{env}/flows/{flow}/stop` bzw. `/start` | „Flow State“ |
 | Löschen (Flow) | `DELETE …/flows/{flow}` | „Flow Deleted“ + Datum |
 | Besitzer / Mitbesitzer / Freigabe entfernen (Flow) | `POST …/flows/{flow}/modifyOwners` (als Mitbesitzer – den Ersteller kann Power Automate nicht ändern) | „Derived Owner“ (Besitzer ändern) |
-| Auf Managed umstellen | Power Platform API `POST /environmentmanagement/environments/{id}/governanceSetting/enableManaged` | – (nächster CoE-Sync) |
+| Auf Managed umstellen | Power Platform API `POST /environmentmanagement/environments/{id}/governanceSetting/enableManaged`; lehnt sie ab (eigenes Rollenmodell/RBAC – eine gerade per PIM aktivierte Rolle kommt dort ggf. später an), zweiter Weg über die Verwaltungsschnittstelle `POST api.bap.microsoft.com/…/scopes/admin/environments/{id}/governanceConfiguration` (wie `Set-AdminPowerAppEnvironmentGovernanceConfiguration`, `protectionLevel` „Standard“) | – (nächster CoE-Sync) |
 | Environment deaktivieren / aktivieren | Power Platform API `POST /environmentmanagement/environments/{id}/Disable` (Grund „UserRequested“) bzw. `/Enable` | – (nächster CoE-Sync) |
 | DLP-Richtlinie ändern / anlegen / löschen | `PATCH` / `POST` / `DELETE api.bap.microsoft.com/providers/PowerPlatform.Governance/v2/policies[/{id}]` (immer die vollständige Richtlinie) | – (nächster CoE-Sync) |
 

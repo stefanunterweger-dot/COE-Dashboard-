@@ -6,6 +6,8 @@ interface IAdminWindow {
   /** 'forbidden' = Rolle nicht aktiv, 'consent' = Berechtigung für SharePoint fehlt, 'busy' = anderer Vorgang läuft (PPAPI) */
   __coeAdminDeny?: '' | 'forbidden' | 'consent' | 'busy';
   __coeAdminCalls?: { method: string; url: string; body: unknown }[];
+  /** Power Platform API lehnt Environment-Änderungen ab (eigenes Rollenmodell/RBAC), die Verwaltungsschnittstelle nicht */
+  __coePpRbacDeny?: boolean;
 }
 const w = window as unknown as IAdminWindow;
 
@@ -40,6 +42,10 @@ export function mockAdminCall(method: string, url: string, body?: string): Promi
     (w.__coeAdminCalls = w.__coeAdminCalls || []).push({ method, url, body: parsed });
     if (w.__coeAdminDeny === 'forbidden') {
       resolve(respond(403, { error: { code: 'Forbidden', message: 'The caller does not have permission to perform this action (Power Platform Administrator role required).' } }));
+      return;
+    }
+    if (w.__coePpRbacDeny && /powerplatform/.test(u.hostname)) {
+      resolve(respond(403, { error: { code: 'Forbidden', message: 'The caller is not authorized to perform this operation (Power Platform RBAC).' } }));
       return;
     }
     if (w.__coeAdminDeny === 'busy' && /powerplatform/.test(u.hostname)) {
