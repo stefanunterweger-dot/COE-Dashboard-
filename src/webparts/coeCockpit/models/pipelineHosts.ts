@@ -311,7 +311,8 @@ async function pagedRaw(svc: DataverseService, path: string, max: number): Promi
 }
 
 export function loadHost(factory: AadHttpClientFactory, host: IPipelineHost, coeEnvs: ICoeEnv[], fresh: boolean = false): Promise<IHostData> {
-  const key = normUrl(host.url);
+  // auch nach der Rolle (Platform host ja/nein) – sonst trügen zwischengespeicherte Daten den alten Namen bzw. Hinweistext
+  const key = normUrl(host.url) + (host.platform ? '|p' : '');
   const cached = dataCache[key];
   if (!fresh && cached && Date.now() - cached.at < 10 * 60000) {
     return cached.p;
@@ -464,6 +465,8 @@ export interface IPipelineIndex {
   notChecked: number;
   /** Platform host (persönliche Pipelines) ist eingebunden (Adresse in den Webpart-Einstellungen) */
   platformHost: boolean;
+  /** … und konnte gelesen werden */
+  platformReadable: boolean;
   /** Hosts wurden gesucht (sonst nur der eingestellte Host) */
   scanned: boolean;
   loadedAt: Date;
@@ -511,7 +514,7 @@ export function loadPipelineIndex(factory: AadHttpClientFactory, service: Datave
     });
     return {
       byEnv, hosts: hosts.length, unreadable, notChecked: (scan.denied || 0) + (scan.failed || 0), scanned: true,
-      platformHost: hosts.some(h => !!h.platform), loadedAt: new Date()
+      platformHost: hosts.some(h => !!h.platform), platformReadable: hosts.some((h, i) => !!h.platform && !data[i].problem), loadedAt: new Date()
     };
   })();
   indexCache = { key, at: Date.now(), p };

@@ -148,7 +148,7 @@ const App: React.FC = () => {
   (window as unknown as { __coePpApiDeny?: string }).__coePpApiDeny = noPpApi ? 'consent' : noAdmin ? 'forbidden' : '';
   React.useMemo(() => resetCreditsCache(), [noAdmin, noPpApi]);
   (window as unknown as { __coeDenyMailSend?: boolean }).__coeDenyMailSend = noMailSend;
-  (window as unknown as { __coeDenyHosts?: string[] }).__coeDenyHosts = noAdmin ? [DEFAULT_HOST, PIPELINES_HOST] : [];
+  (window as unknown as { __coeDenyHosts?: string[] }).__coeDenyHosts = noAdmin ? [DEFAULT_HOST, PIPELINES_HOST, PLATFORM_HOST] : [];
   const factory = React.useMemo(() => new AadHttpClientFactory(), []);
   const tokenFactory = React.useMemo(() => new AadTokenProviderFactory(), []);
   (window as unknown as { __coeRoleInactive?: boolean }).__coeRoleInactive = noAdmin;

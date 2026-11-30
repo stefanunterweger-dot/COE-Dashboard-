@@ -349,9 +349,10 @@ export const PremiumView: React.FC<IPremiumViewProps> = props => {
                   {pipes.notChecked > 0 ? ` ${formatNumber(pipes.notChecked)} Environments konnten bei der Host-Suche nicht geprüft werden (ohne Zugriff oder nicht erreichbar)` : ''}
                   {pipes.unreadable.length ? `${pipes.notChecked > 0 ? ';' : ''} nicht lesbar: ${pipes.unreadable.join(', ')}` : ''}
                   {' '}– „keine gefunden (?)“ heißt dann nicht sicher „keine Pipeline“. Details und „Hosts neu suchen“ in der Ansicht „Pipelines“.<br /></>}
-                „Pipelines“: live aus {pipesIncomplete ? 'den lesbaren' : 'allen'} Pipelines-Hosts{pipes ? ` (${formatNumber(pipes.hosts)} Hosts${pipes.platformHost ? ', inkl. Platform host' : ''})` : ''}.
+                „Pipelines“: live aus {pipesIncomplete ? 'den lesbaren' : 'allen'} Pipelines-Hosts{pipes ? ` (${formatNumber(pipes.hosts)} Hosts${pipes.platformReadable ? ', inkl. Platform host' : ''})` : ''}.
                 {pipes && !pipes.platformHost && <> <b>Persönliche Pipelines (Platform host) sind nicht eingebunden</b> – deren Ziele fehlen hier; Adresse in den Webpart-Einstellungen (ALM-Pipelines) eintragen.</>}
-                Ziel-Environments einer Pipeline müssen Managed sein – Managed lässt sich dort nicht zurücknehmen. Entwicklungs-Environments müssen nicht Managed sein.</span>}
+                {pipes && pipes.platformHost && !pipes.platformReadable && <> <b>Platform host eingetragen, aber nicht lesbar</b> – Ziele persönlicher Pipelines fehlen hier (Rolle aktiv? Adresse richtig?).</>}
+                {' '}Ziel-Environments einer Pipeline müssen Managed sein – Managed lässt sich dort nicht zurücknehmen. Entwicklungs-Environments müssen nicht Managed sein.</span>}
             {onlyPipelineEnvs && <button type="button" className={styles.textButton} onClick={() => setOnlyPipelineEnvs(false)}>Alle Managed Environments zeigen</button>}
           </div>
         )}

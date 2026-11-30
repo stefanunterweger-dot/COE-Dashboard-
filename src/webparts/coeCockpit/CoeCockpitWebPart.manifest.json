@@ -46,6 +46,7 @@
         "hideAppBar": true,
         "mailTemplates": {},
         "pipelinesHostUrl": "",
+        "platformHostUrl": "",
         "notifyTone": "sie",
         "notifyReplyDays": 14,
         "notifyInfoUrl": "",
