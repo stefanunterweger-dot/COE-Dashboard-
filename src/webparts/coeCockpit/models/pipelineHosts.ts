@@ -218,13 +218,14 @@ let scanRun: { p: Promise<IHostScan>; done: number; total: number; listeners: ((
 export function sharedScan(factory: AadHttpClientFactory, envs: ICoeEnv[], onProgress?: (done: number, total: number) => void): Promise<IHostScan> {
   if (!scanRun) {
     const run = { p: Promise.resolve(undefined as unknown as IHostScan), done: 0, total: hostCandidates(envs).length, listeners: [] as ((done: number, total: number) => void)[] };
+    // zuerst als laufend vermerken – scanHosts prüft „noch aktuell?“ schon vor der ersten Abfrage
+    scanRun = run;
     // Wird die Suche ersetzt („Hosts neu suchen“, Rolle geändert), hört sie auf; wer auf sie wartet, bekommt das Ergebnis der neuen
     run.p = scanHosts(factory, envs, (done, total) => {
       run.done = done;
       run.total = total;
       run.listeners.forEach(l => { try { l(done, total); } catch { /* Anzeige nicht mehr vorhanden */ } });
     }, () => scanRun === run).then(r => (scanRun && scanRun !== run ? scanRun.p : r));
-    scanRun = run;
     const clear = (): void => { if (scanRun === run) { scanRun = undefined; } };
     run.p.then(clear, clear);
   }
