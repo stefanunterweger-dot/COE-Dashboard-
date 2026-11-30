@@ -38,6 +38,8 @@ export interface ICreditRow {
   updatedOn?: string;
   /** Details je Environment geladen? */
   detail: 'ok' | 'missing' | 'error';
+  /** true = Details werden noch geladen (Zwischenstand) */
+  pending?: boolean;
 }
 
 export interface ICreditSummary {
@@ -74,6 +76,8 @@ export interface ICreditsData {
   allChecked: boolean;
   envTotal?: number;
   warnings: string[];
+  /** true = Zwischenstand (Details je Environment werden noch geladen) */
+  partial?: boolean;
 }
 
 // ---------- Rohformate der API (nur die genutzten Felder) ----------
@@ -193,43 +197,82 @@ function isoDate(d: Date): string {
   return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`;
 }
 
-/** Läuft fn für alle Einträge mit begrenzter Parallelität. */
-async function pool<T>(items: T[], size: number, fn: (item: T) => Promise<void>, stop: () => boolean): Promise<void> {
-  let i = 0;
-  const worker = async (): Promise<void> => {
-    while (i < items.length && !stop()) {
-      const item = items[i++];
-      await fn(item);
-    }
-  };
-  await Promise.all(Array.from({ length: Math.min(size, items.length) }, () => worker()));
+function sleep(ms: number): Promise<void> {
+  return new Promise<void>(resolve => setTimeout(resolve, ms));
 }
+
+/** Pause für alle Abfragen, wenn die API trotz Wiederholungen drosselt (gemeinsame Bremse statt jeder Abfrage einzeln). */
+const THROTTLE_PAUSE_MS = 15000;
 
 export interface ILoadOptions {
   /** Alle Environments des Tenants prüfen (langsamer) */
   all: boolean;
   onProgress?: (done: number, total: number) => void;
   cancelled?: () => boolean;
+  /** Zwischenstand: Zeilen aus den Sammelabfragen, während die Details je Environment noch geladen werden */
+  onPartial?: (data: ICreditsData) => void;
 }
 
 /**
  * Lädt Copilot-Credits und Abrechnungspläne.
- * 1. Tenant-Summen, Zuweisungen je Environment, Abrechnungspläne, Environment-Namen und Verbrauch (laufender Monat) parallel
- * 2. Environments der Abrechnungspläne
- * 3. Details je relevantem Environment (Zuweisung, Verbrauch, Status, Pay-as-you-go)
+ * 1. Tenant-Summen, Zuweisungen je Environment, Abrechnungspläne, Environment-Namen und Verbrauch (laufender Monat) parallel;
+ *    die Environments der Abrechnungspläne werden gleich nach den Plänen gelesen (nicht erst nach allen Abfragen)
+ * 2. Details je relevantem Environment (Zuweisung, Verbrauch, Status, Pay-as-you-go) – die Zeilen sind vorher schon da
  */
 export async function loadCopilotCredits(api: PowerPlatformApiService, opts: ILoadOptions): Promise<ICreditsData> {
   const warnings: string[] = [];
   const now = new Date();
   const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
+  /** Listen über mehr als 50 Seiten: abgeschnitten – warnen statt still weniger anzeigen */
+  const listOf = <T>(what: string) => (r: { items: T[]; truncated: boolean }): T[] => {
+    if (r.truncated) {
+      warnings.push(`${what}: Die Liste ist sehr lang und wurde nach 50 Seiten abgeschnitten – Angaben können fehlen.`);
+    }
+    return r.items;
+  };
+
+  // Abrechnungspläne + ihre Environments (startet, sobald die Pläne da sind)
+  const policyP = api.getAllInfo<IPolicy>('/licensing/billingPolicies', PPAPI_VERSIONS.billing).then(listOf<IPolicy>('Abrechnungspläne'));
+  const planOf: { [envId: string]: IBillingPlan } = {};
+  const plansP: Promise<IBillingPlan[]> = policyP.then(list => Promise.all(list.map(async p => {
+    const products = (p.payGoEntitlements || []).filter(x => x.payAsYouGoState).map(x => productLabel(x.productCategory || x.entitlementId || ''));
+    const unique = products.filter((x, i) => x && products.indexOf(x) === i);
+    const plan: IBillingPlan = {
+      id: String(p.id || ''),
+      name: p.name || String(p.id || ''),
+      status: p.status || '',
+      location: p.location || '',
+      subscriptionId: (p.billingInstrument && p.billingInstrument.subscriptionId) || '',
+      resourceGroup: (p.billingInstrument && p.billingInstrument.resourceGroup) || '',
+      createdOn: p.createdOn || '',
+      products: unique,
+      copilot: !p.payGoEntitlements || !p.payGoEntitlements.length
+        || p.payGoEntitlements.some(x => !!x.payAsYouGoState && (lower(x.entitlementId) === lower(MCS) || lower(x.productCategory) === 'powervirtualagent')),
+      environments: []
+    };
+    if (plan.id) {
+      try {
+        const envs = listOf<IPolicyEnv>(`Environments des Abrechnungsplans „${plan.name}“`)(
+          await api.getAllInfo<IPolicyEnv>(`/licensing/billingPolicies/${encodeURIComponent(plan.id)}/environments`, PPAPI_VERSIONS.billing));
+        plan.environments = envs.map(e => ({ id: lower(e.environmentId), name: '' })).filter(e => !!e.id);
+      } catch (e) {
+        if ((e as PpApiError).kind !== 'notFound') {
+          warnings.push(`Environments des Abrechnungsplans „${plan.name}“ nicht abrufbar.`);
+        }
+      }
+    }
+    return plan;
+  })));
+  plansP.catch(() => undefined); // Fehler kommt über policyR
 
   const [tenantR, reportR, allocR, policyR, envR, resR] = await Promise.all([
     settle(api.get<ITenantEntitlement>(`/licensing/entitlements/${MCS}`)),
     settle(api.get<ICurrencyReport[] | { value?: ICurrencyReport[] }>('/licensing/tenantCapacity/currencyReports')),
-    settle(api.getAll<IAllocation>('/licensing/allocationsByEnvironment')),
-    settle(api.getAll<IPolicy>('/licensing/billingPolicies', PPAPI_VERSIONS.billing)),
-    settle(api.getAll<IEnvironment>('/environmentmanagement/environments', PPAPI_VERSIONS.environments)),
-    settle(api.getAll<IResource>(`/licensing/entitlements/${MCS}/resources?fromDate=${isoDate(monthStart)}&toDate=${isoDate(now)}`))
+    settle(api.getAllInfo<IAllocation>('/licensing/allocationsByEnvironment').then(listOf<IAllocation>('Zuweisungen je Environment'))),
+    settle(policyP),
+    settle(api.getAllInfo<IEnvironment>('/environmentmanagement/environments', PPAPI_VERSIONS.environments).then(listOf<IEnvironment>('Environment-Liste'))),
+    settle(api.getAllInfo<IResource>(`/licensing/entitlements/${MCS}/resources?fromDate=${isoDate(monthStart)}&toDate=${isoDate(now)}`)
+      .then(listOf<IResource>('Verbrauch je Agent (laufender Monat)')))
   ]);
 
   // Ohne Berechtigung bringt keine Abfrage etwas → Fehler nach oben (Hinweis auf Rolle/Freigabe).
@@ -278,49 +321,25 @@ export async function loadCopilotCredits(api: PowerPlatformApiService, opts: ILo
     });
   }
 
-  // Abrechnungspläne + ihre Environments
-  const plans: IBillingPlan[] = [];
-  const planOf: { [envId: string]: IBillingPlan } = {};
+  let plans: IBillingPlan[] = [];
   let plansError: string | undefined;
   if (policyR.ok) {
-    await Promise.all(policyR.value.map(async p => {
-      const products = (p.payGoEntitlements || []).filter(x => x.payAsYouGoState).map(x => productLabel(x.productCategory || x.entitlementId || ''));
-      const unique = products.filter((x, i) => x && products.indexOf(x) === i);
-      const plan: IBillingPlan = {
-        id: String(p.id || ''),
-        name: p.name || String(p.id || ''),
-        status: p.status || '',
-        location: p.location || '',
-        subscriptionId: (p.billingInstrument && p.billingInstrument.subscriptionId) || '',
-        resourceGroup: (p.billingInstrument && p.billingInstrument.resourceGroup) || '',
-        createdOn: p.createdOn || '',
-        products: unique,
-        copilot: !p.payGoEntitlements || !p.payGoEntitlements.length
-          || p.payGoEntitlements.some(x => !!x.payAsYouGoState && (lower(x.entitlementId) === lower(MCS) || lower(x.productCategory) === 'powervirtualagent')),
-        environments: []
-      };
-      plans.push(plan);
-      if (!plan.id) {
-        return;
-      }
-      try {
-        const envs = await api.getAll<IPolicyEnv>(`/licensing/billingPolicies/${encodeURIComponent(plan.id)}/environments`, PPAPI_VERSIONS.billing);
-        plan.environments = envs.map(e => ({ id: lower(e.environmentId), name: '' })).filter(e => !!e.id);
-        plan.environments.forEach(e => { planOf[e.id] = plan; });
-      } catch (e) {
-        if ((e as PpApiError).kind !== 'notFound') {
-          warnings.push(`Environments des Abrechnungsplans „${plan.name}“ nicht abrufbar.`);
-        }
-      }
-    }));
+    plans = await plansP;
+    plans.forEach(plan => plan.environments.forEach(e => { planOf[e.id] = plan; }));
     plans.sort((a, b) => a.name.localeCompare(b.name));
   } else {
     plansError = policyR.error.kind === 'forbidden' ? 'Für Abrechnungspläne fehlt die Berechtigung (Rolle „Power Platform Administrator“).' : policyR.error.message;
   }
 
-  // Relevante Environments
+  // Relevante Environments (Objekt-Map statt indexOf)
   const ids: string[] = [];
-  const add = (id: string): void => { if (id && ids.indexOf(id) < 0) { ids.push(id); } };
+  const seen: { [id: string]: boolean } = {};
+  const add = (id: string): void => {
+    if (id && !seen[id]) {
+      seen[id] = true;
+      ids.push(id);
+    }
+  };
   Object.keys(alloc).forEach(add);
   Object.keys(planOf).forEach(add);
   Object.keys(usedEnvs).forEach(add);
@@ -330,28 +349,9 @@ export async function loadCopilotCredits(api: PowerPlatformApiService, opts: ILo
 
   // Details je Environment
   const details: { [id: string]: IEnvEntitlement | null | undefined } = {};
-  let done = 0;
-  if (opts.onProgress) {
-    opts.onProgress(0, ids.length);
-  }
-  await pool(ids, CREDITS_CONCURRENCY, async id => {
-    try {
-      const list = arrayOf<IEnvEntitlement>(await api.get<unknown>(`/licensing/environments/${encodeURIComponent(id)}/entitlements`));
-      details[id] = list.filter(e => lower(e.entitlementId) === lower(MCS))[0] || null;
-    } catch (e) {
-      details[id] = (e as PpApiError).kind === 'notFound' ? null : undefined;
-    }
-    done++;
-    if (opts.onProgress) {
-      opts.onProgress(done, ids.length);
-    }
-  }, () => !!opts.cancelled && opts.cancelled());
-  const failed = ids.filter(id => details[id] === undefined).length;
-  if (failed) {
-    warnings.push(`Für ${failed} Environment(s) konnten keine Details geladen werden – angezeigt werden nur Zuweisung und Abrechnungsplan.`);
-  }
+  const finished: { [id: string]: boolean } = {};
 
-  const rows: ICreditRow[] = ids.map(id => {
+  const buildRows = (): ICreditRow[] => ids.map(id => {
     const d = details[id];
     const cap = d && d.entitlement ? d.entitlement.capacity : undefined;
     const pg = d && d.entitlement ? d.entitlement.payGo : undefined;
@@ -361,7 +361,7 @@ export async function loadCopilotCredits(api: PowerPlatformApiService, opts: ILo
     const allocated = sane(cap && cap.allocated ? (num(cap.allocated) || 0) + (cap.allocated.autoAllocated || 0) : a && a.allocated);
     const nm = names[id];
     const capConsumed = cap ? sane(num(cap.consumed)) : undefined;
-    return {
+    const row: ICreditRow = {
       environmentId: id,
       name: (d && d.environmentName) || (nm && nm.name) || id,
       type: typeLabel((d ? d.environmentType : undefined) || (nm ? nm.type : undefined)),
@@ -377,56 +377,123 @@ export async function loadCopilotCredits(api: PowerPlatformApiService, opts: ILo
       updatedOn: (cap && cap.consumed && cap.consumed.lastUpdatedOn) || undefined,
       detail: d ? 'ok' : d === null ? 'missing' : 'error'
     };
+    if (!finished[id]) {
+      row.pending = true;
+    }
+    return row;
   });
 
-  // Namen auch in den Abrechnungsplänen
-  const rowName: { [id: string]: string } = {};
-  rows.forEach(r => { rowName[r.environmentId] = r.name; });
-  plans.forEach(p => p.environments.forEach(e => { e.name = rowName[e.id] || (names[e.id] && names[e.id].name) || e.id; }));
+  const buildData = (rows: ICreditRow[], partial: boolean): ICreditsData => {
+    // Namen auch in den Abrechnungsplänen
+    const rowName: { [id: string]: string } = {};
+    rows.forEach(r => { rowName[r.environmentId] = r.name; });
+    plans.forEach(p => p.environments.forEach(e => { e.name = rowName[e.id] || (names[e.id] && names[e.id].name) || e.id; }));
 
-  // Summen: bevorzugt die Tenant-Werte der API, sonst Währungsbericht bzw. Summe der Zeilen
-  const summary: ICreditSummary = {};
-  const sum = (f: (r: ICreditRow) => number | undefined): number => rows.reduce((s, r) => s + (f(r) || 0), 0);
-  if (tenantR.ok && tenantR.value && tenantR.value.entitlement) {
-    const cap = tenantR.value.entitlement.capacity;
-    summary.purchased = sane(num(cap && cap.entitled));
-    summary.allocated = sane(cap && cap.allocated ? (num(cap.allocated) || 0) + (cap.allocated.autoAllocated || 0) : undefined);
-    summary.consumed = sane(num(cap && cap.consumed));
-    summary.payGoConsumed = sane(num(tenantR.value.entitlement.payGo && tenantR.value.entitlement.payGo.consumed));
-    summary.status = statusOf(cap && cap.status);
-  }
-  if (reportR.ok) {
-    const rep = arrayOf<ICurrencyReport>(reportR.value).filter(r => lower(r.currencyType) === lower(MCS))[0];
-    if (rep) {
-      if (summary.purchased === undefined) {
-        summary.purchased = sane(rep.purchased);
-      }
-      if (summary.allocated === undefined) {
-        summary.allocated = sane(rep.allocated);
+    // Summen: bevorzugt die Tenant-Werte der API, sonst Währungsbericht bzw. Summe der Zeilen
+    const summary: ICreditSummary = {};
+    const sum = (f: (r: ICreditRow) => number | undefined): number => rows.reduce((s, r) => s + (f(r) || 0), 0);
+    if (tenantR.ok && tenantR.value && tenantR.value.entitlement) {
+      const cap = tenantR.value.entitlement.capacity;
+      summary.purchased = sane(num(cap && cap.entitled));
+      summary.allocated = sane(cap && cap.allocated ? (num(cap.allocated) || 0) + (cap.allocated.autoAllocated || 0) : undefined);
+      summary.consumed = sane(num(cap && cap.consumed));
+      summary.payGoConsumed = sane(num(tenantR.value.entitlement.payGo && tenantR.value.entitlement.payGo.consumed));
+      summary.status = statusOf(cap && cap.status);
+    }
+    if (reportR.ok) {
+      const rep = arrayOf<ICurrencyReport>(reportR.value).filter(r => lower(r.currencyType) === lower(MCS))[0];
+      if (rep) {
+        if (summary.purchased === undefined) {
+          summary.purchased = sane(rep.purchased);
+        }
+        if (summary.allocated === undefined) {
+          summary.allocated = sane(rep.allocated);
+        }
       }
     }
-  }
-  if (summary.allocated === undefined && rows.length) {
-    summary.allocated = sum(r => r.allocated);
-  }
-  if (summary.consumed === undefined && rows.length) {
-    summary.consumed = sum(r => r.consumed);
-  }
-  if (summary.payGoConsumed === undefined && rows.some(r => r.payGoConsumed !== undefined)) {
-    summary.payGoConsumed = sum(r => r.payGoConsumed);
-  }
-  if (summary.purchased !== undefined && summary.allocated !== undefined) {
-    summary.assignable = Math.max(0, summary.purchased - summary.allocated);
-  }
-
-  return {
-    rows,
-    summary,
-    plans,
-    plansError,
-    loadedAt: new Date(),
-    allChecked: opts.all,
-    envTotal: envR.ok ? envR.value.length : undefined,
-    warnings
+    if (summary.allocated === undefined && rows.length) {
+      summary.allocated = sum(r => r.allocated);
+    }
+    if (summary.consumed === undefined && rows.length) {
+      summary.consumed = sum(r => r.consumed);
+    }
+    if (summary.payGoConsumed === undefined && rows.some(r => r.payGoConsumed !== undefined)) {
+      summary.payGoConsumed = sum(r => r.payGoConsumed);
+    }
+    if (summary.purchased !== undefined && summary.allocated !== undefined) {
+      summary.assignable = Math.max(0, summary.purchased - summary.allocated);
+    }
+    return {
+      rows,
+      summary,
+      plans,
+      plansError,
+      loadedAt: new Date(),
+      allChecked: opts.all,
+      envTotal: envR.ok ? envR.value.length : undefined,
+      warnings: warnings.slice(),
+      partial: partial || undefined
+    };
   };
+
+  // Zwischenstand sofort (Zeilen aus den Sammelabfragen), danach höchstens jede Sekunde
+  let lastPartial = 0;
+  const partial = (force: boolean): void => {
+    if (opts.onPartial && (force || Date.now() - lastPartial > 1000)) {
+      lastPartial = Date.now();
+      opts.onPartial(buildData(buildRows(), true));
+    }
+  };
+  partial(true);
+
+  let done = 0;
+  if (opts.onProgress) {
+    opts.onProgress(0, ids.length);
+  }
+  // Gemeinsame Bremse: drosselt die API trotz Wiederholungen, pausieren alle Abfragen und die betroffene kommt noch einmal dran
+  const queue = ids.slice();
+  const attempts: { [id: string]: number } = {};
+  let pausedUntil = 0;
+  const stop = (): boolean => !!opts.cancelled && opts.cancelled();
+  const worker = async (): Promise<void> => {
+    while (queue.length && !stop()) {
+      const wait = pausedUntil - Date.now();
+      if (wait > 0) {
+        await sleep(wait);
+        continue;
+      }
+      const id = queue.shift()!;
+      try {
+        const list = arrayOf<IEnvEntitlement>(await api.get<unknown>(`/licensing/environments/${encodeURIComponent(id)}/entitlements`));
+        details[id] = list.filter(e => lower(e.entitlementId) === lower(MCS))[0] || null;
+      } catch (e) {
+        const err = e as PpApiError;
+        if (err && err.kind === 'throttled' && (attempts[id] || 0) < 2) {
+          attempts[id] = (attempts[id] || 0) + 1;
+          pausedUntil = Math.max(pausedUntil, Date.now() + THROTTLE_PAUSE_MS);
+          queue.push(id);
+          continue;
+        }
+        details[id] = err && err.kind === 'notFound' ? null : undefined;
+      }
+      finished[id] = true;
+      done++;
+      if (opts.onProgress) {
+        opts.onProgress(done, ids.length);
+      }
+      partial(false);
+    }
+  };
+  const workers: Promise<void>[] = [];
+  for (let k = 0; k < Math.min(CREDITS_CONCURRENCY, ids.length); k++) {
+    workers.push(worker());
+  }
+  await Promise.all(workers);
+  const failed = ids.filter(id => details[id] === undefined).length;
+  if (failed) {
+    warnings.push(`Für ${failed} Environment(s) konnten keine Details geladen werden – angezeigt werden nur Zuweisung und Abrechnungsplan.`);
+  }
+  // Endstand: auch abgebrochene Environments gelten als fertig (ohne Details)
+  ids.forEach(id => { finished[id] = true; });
+  return buildData(buildRows(), false);
 }

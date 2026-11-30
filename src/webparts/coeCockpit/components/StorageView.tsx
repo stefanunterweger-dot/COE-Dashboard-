@@ -26,19 +26,44 @@ export const StorageView: React.FC<IStorageViewProps> = props => {
   const [data, setData] = React.useState<IStorageData | undefined>(undefined);
   const [loading, setLoading] = React.useState<boolean>(true);
   const [search, setSearch] = React.useState<string>('');
+  const [q, setQ] = React.useState<string>('');
   const [type, setType] = React.useState<string>('');
+  const mounted = React.useRef<boolean>(true);
+  React.useEffect(() => () => { mounted.current = false; }, []);
 
-  const load = (): void => {
+  const load = (fresh: boolean): void => {
     setLoading(true);
-    loadStorage(props.service, props.ppApi).then(d => { setData(d); setLoading(false); }, () => setLoading(false));
+    loadStorage(props.service, props.ppApi, props.reloadKey, fresh).then(
+      d => { if (mounted.current) { setData(d); setLoading(false); } },
+      () => { if (mounted.current) { setLoading(false); } });
   };
-  React.useEffect(() => { load(); }, [props.service, props.ppApi, props.reloadKey]);
+  React.useEffect(() => { load(false); }, [props.service, props.ppApi, props.reloadKey]);
+  // Suche entprellen (250 ms)
+  React.useEffect(() => {
+    const t = window.setTimeout(() => setQ(search.trim().toLowerCase()), 250);
+    return () => window.clearTimeout(t);
+  }, [search]);
 
   const envs = data ? data.envs : [];
-  const types = envs.map(e => e.type).filter((t, i, a) => !!t && a.indexOf(t) === i).sort();
-  const q = search.trim().toLowerCase();
-  const visible = envs.filter(e => (!type || e.type === type) && (!q || e.name.toLowerCase().indexOf(q) >= 0));
-  const sumEnv = (t: StorageType): number => envs.reduce((s, e) => s + (t === 'Database' ? e.db : t === 'File' ? e.file : e.log), 0);
+  // Typen mit Anzahl, Summen und größter Wert – einmal je Daten
+  const stats = React.useMemo(() => {
+    const byType: { [t: string]: number } = {};
+    let maxDb = 1;
+    const sums: { [t in StorageType]: number } = { Database: 0, File: 0, Log: 0 };
+    envs.forEach(e => {
+      if (e.type) {
+        byType[e.type] = (byType[e.type] || 0) + 1;
+      }
+      maxDb = Math.max(maxDb, e.db);
+      sums.Database += e.db;
+      sums.File += e.file;
+      sums.Log += e.log;
+    });
+    return { types: Object.keys(byType).sort(), byType, maxDb, sums };
+  }, [data]);
+  const types = stats.types;
+  const visible = React.useMemo(() => envs.filter(e => (!type || e.type === type) && (!q || e.name.toLowerCase().indexOf(q) >= 0)), [data, type, q]);
+  const sumEnv = (t: StorageType): number => stats.sums[t];
   const tenantDb = data ? data.tenant.filter(t => t.type === 'Database')[0] : undefined;
 
   const exportCsv = (): void => {
@@ -51,7 +76,7 @@ export const StorageView: React.FC<IStorageViewProps> = props => {
   const bar = (v: number, max: number): JSX.Element => (
     <span className={styles.stBar} aria-hidden="true"><span style={{ width: `${max ? Math.min(100, (v / max) * 100) : 0}%` }} /></span>
   );
-  const maxDb = Math.max(1, ...envs.map(e => e.db));
+  const maxDb = stats.maxDb;
   const cols: IColumn<IEnvStorage>[] = [
     { key: 'name', label: 'Environment', sort: e => e.name.toLowerCase(), render: e => <button type="button" className={styles.linkButton} onClick={() => props.onOpenEnvironment(e.id)}>{e.name}</button> },
     { key: 'type', label: 'Typ', sort: e => e.type, render: e => e.type || <span className={styles.muted}>–</span> },
@@ -77,7 +102,7 @@ export const StorageView: React.FC<IStorageViewProps> = props => {
             u. a. das Anlegen und Kopieren von Environments.
           </div>
           <div className={styles.ovHeroChips}>
-            <button type="button" className={styles.ovHeroChip} onClick={load} disabled={loading}><Icon iconName="Refresh" /> {loading ? 'Lädt …' : 'Aktualisieren'}</button>
+            <button type="button" className={styles.ovHeroChip} onClick={() => load(true)} disabled={loading}><Icon iconName="Refresh" /> {loading ? 'Lädt …' : 'Aktualisieren'}</button>
             {data && <span className={styles.ccStamp}>Stand: {formatDate(data.loadedAt, true)}</span>}
           </div>
         </div>
@@ -129,7 +154,7 @@ export const StorageView: React.FC<IStorageViewProps> = props => {
                 <button type="button" className={`${styles.ccSegment} ${!type ? styles.ccSegmentActive : ''}`} aria-pressed={!type} onClick={() => setType('')}>Alle <span className={styles.ccSegmentCount}>{formatNumber(envs.length)}</span></button>
                 {types.map(t => (
                   <button key={t} type="button" className={`${styles.ccSegment} ${type === t ? styles.ccSegmentActive : ''}`} aria-pressed={type === t} onClick={() => setType(type === t ? '' : t)}>
-                    {t} <span className={styles.ccSegmentCount}>{formatNumber(envs.filter(e => e.type === t).length)}</span>
+                    {t} <span className={styles.ccSegmentCount}>{formatNumber(stats.byType[t] || 0)}</span>
                   </button>
                 ))}
               </div>

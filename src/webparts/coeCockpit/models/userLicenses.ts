@@ -1,5 +1,5 @@
 import { MSGraphClientFactory, MSGraphClientV3 } from '@microsoft/sp-http';
-import { skuName } from './premiumLicensing';
+import { browserCacheGet, browserCacheSet, skuName } from './premiumLicensing';
 
 /**
  * „Lizenzen je Benutzer“: live aus Microsoft Graph (nicht im CoE).
@@ -7,6 +7,7 @@ import { skuName } from './premiumLicensing';
  *  - Namen und Mengen der Lizenzen: GET /subscribedSkus (gekauft/verbraucht; braucht je nach Tenant „Organization.Read.All“
  *    bzw. „LicenseAssignment.Read.All“). Geht das nicht, holt das Cockpit die Namen über „licenseDetails“ einzelner Benutzer
  *    (reicht mit „User.Read.All“) – dann ohne gekauft/verbraucht.
+ * Das letzte Ergebnis bleibt im Browser (IndexedDB) und wird beim Öffnen sofort angezeigt, während neu geladen wird.
  */
 export const USER_LICENSES_KEY = 'user-licenses';
 
@@ -45,6 +46,8 @@ export interface IUserLicenseData {
   skuProblem?: string;
   truncated: boolean;
   loadedAt: Date;
+  /** true = Zwischenstand: nur die Lizenzen aus subscribedSkus, Benutzer werden noch gelesen */
+  partial?: boolean;
 }
 
 export class LicenseLoadError extends Error {
@@ -54,11 +57,11 @@ export class LicenseLoadError extends Error {
   }
 }
 
-const USER_FIELDS = 'id,displayName,userPrincipalName,mail,department,jobTitle,accountEnabled,userType,assignedLicenses';
+export const USER_FIELDS = 'id,displayName,userPrincipalName,mail,department,jobTitle,accountEnabled,userType,assignedLicenses';
 
 interface IGraphError { statusCode?: number; code?: string; message?: string }
 
-function graphError(e: unknown, what: string): LicenseLoadError {
+export function graphError(e: unknown, what: string): LicenseLoadError {
   const err = (e || {}) as IGraphError;
   const msg = err.message || (e instanceof Error ? e.message : String(e));
   if (/AADSTS65001|consent/i.test(msg)) {
@@ -70,6 +73,45 @@ function graphError(e: unknown, what: string): LicenseLoadError {
   return new LicenseLoadError(`${what}: ${msg}`, 'failed', msg);
 }
 
+/** Benutzer aus Graph (Felder USER_FIELDS) in die Form der Ansicht bringen. */
+export function toLicUser(u: { [k: string]: unknown }): ILicUser {
+  const lic = (u.assignedLicenses || []) as { skuId?: string }[];
+  return {
+    id: String(u.id || ''),
+    name: String(u.displayName || u.userPrincipalName || ''),
+    upn: String(u.userPrincipalName || u.mail || ''),
+    department: String(u.department || ''),
+    jobTitle: String(u.jobTitle || ''),
+    enabled: u.accountEnabled !== false,
+    guest: /guest/i.test(String(u.userType || '')),
+    skus: lic.map(l => String(l.skuId || '').toLowerCase()).filter(x => !!x)
+  };
+}
+
+interface ISubscribedSku { skuId?: string; skuPartNumber?: string; consumedUnits?: number; prepaidUnits?: { enabled?: number } }
+
+/** Lizenz aus subscribedSkus übernehmen (Teilenummer, gekauft, verbraucht). */
+function applySubscribed(skus: { [id: string]: ISku }, list: ISubscribedSku[]): void {
+  list.forEach(s => {
+    const id = String(s.skuId || '').toLowerCase();
+    if (!id) {
+      return;
+    }
+    skus[id] = skus[id] || { id, part: '', name: '', assigned: 0 };
+    skus[id].part = String(s.skuPartNumber || '');
+    skus[id].enabled = s.prepaidUnits && typeof s.prepaidUnits.enabled === 'number' ? s.prepaidUnits.enabled : undefined;
+    skus[id].consumed = typeof s.consumedUnits === 'number' ? s.consumedUnits : undefined;
+  });
+}
+
+function nameSkus(skus: { [id: string]: ISku }): void {
+  Object.keys(skus).forEach(id => {
+    const s = skus[id];
+    s.name = s.part ? skuName(s.part) : `Lizenz ${id.slice(0, 8)}`;
+  });
+}
+
+const CACHE_KEY = 'user-licenses';
 const store: { at: number; key: string | undefined; promise: Promise<IUserLicenseData> | undefined } = { at: 0, key: undefined, promise: undefined };
 
 export function resetUserLicenseCache(): void {
@@ -78,116 +120,137 @@ export function resetUserLicenseCache(): void {
   store.promise = undefined;
 }
 
+/** Frische Lizenzdaten aus dem Modulspeicher (laufend oder höchstens 10 Minuten alt), ohne neu zu laden – sonst undefined. */
+export function peekUserLicenses(reloadKey?: string): Promise<IUserLicenseData> | undefined {
+  const keyChanged = reloadKey !== undefined && store.key !== undefined && reloadKey !== store.key;
+  return !keyChanged && store.promise && Date.now() - store.at < 10 * 60000 ? store.promise : undefined;
+}
+
+/** Zuletzt geladene Lizenzdaten aus dem Browser (IndexedDB) – zum sofortigen Anzeigen, „Stand“ = loadedAt. */
+export function readCachedUserLicenses(): Promise<{ at: number; value: IUserLicenseData } | undefined> {
+  return browserCacheGet<IUserLicenseData>(CACHE_KEY).then(hit => (hit && hit.value && Array.isArray(hit.value.users) ? hit : undefined));
+}
+
 /**
  * Laden (10 Minuten zwischengespeichert). reloadKey: Zähler von „Aktualisieren“ im Cockpit – ändert er sich,
  * wird neu geladen (sonst kämen nach „Aktualisieren“ bis zu 10 Minuten alte Lizenzen).
+ * onSkus: Zwischenstand mit den Lizenzen aus subscribedSkus, sobald sie da sind (die Benutzer kommen danach).
  */
-export function loadUserLicenses(factory: MSGraphClientFactory, onProgress?: (users: number) => void, fresh: boolean = false, reloadKey?: string): Promise<IUserLicenseData> {
-  const keyChanged = reloadKey !== undefined && store.key !== undefined && reloadKey !== store.key;
-  if (!fresh && !keyChanged && store.promise && Date.now() - store.at < 10 * 60000) {
-    return store.promise;
+export function loadUserLicenses(factory: MSGraphClientFactory, onProgress?: (users: number) => void, fresh: boolean = false, reloadKey?: string,
+  onSkus?: (partial: IUserLicenseData) => void): Promise<IUserLicenseData> {
+  const cached = fresh ? undefined : peekUserLicenses(reloadKey);
+  if (cached) {
+    return cached;
   }
-  const p = load(factory, onProgress);
+  const p = load(factory, onProgress, onSkus);
   store.at = Date.now();
   store.key = reloadKey !== undefined ? reloadKey : store.key;
   store.promise = p;
-  p.catch(() => resetUserLicenseCache());
+  p.then(d => { browserCacheSet(CACHE_KEY, d).catch(() => undefined); }, () => resetUserLicenseCache());
   return p;
 }
 
-async function load(factory: MSGraphClientFactory, onProgress?: (users: number) => void): Promise<IUserLicenseData> {
+async function load(factory: MSGraphClientFactory, onProgress?: (users: number) => void, onSkus?: (partial: IUserLicenseData) => void): Promise<IUserLicenseData> {
   const graph: MSGraphClientV3 = await factory.getClient('3');
+  // Lizenzen (gekauft/verbraucht) parallel zur ersten Benutzerseite – unabhängig von den Benutzern
+  let usersDone = false;
+  const skuP: Promise<{ list?: ISubscribedSku[]; error?: unknown }> = graph.api('/subscribedSkus').version('v1.0').get()
+    .then((res: { value?: ISubscribedSku[] }) => ({ list: res.value || [] }), (error: unknown) => ({ error }));
+  if (onSkus) {
+    skuP.then(r => {
+      if (r.list && !usersDone) {
+        const skus: { [id: string]: ISku } = {};
+        applySubscribed(skus, r.list);
+        nameSkus(skus);
+        onSkus({ users: [], skus, skuSource: 'subscribedSkus', truncated: false, loadedAt: new Date(), partial: true });
+      }
+    }).catch(() => undefined);
+  }
+
   const users: ILicUser[] = [];
   let url: string | undefined = `/users?$select=${USER_FIELDS}&$top=999`;
   let pages = 0;
-  while (url && pages < 200) {
-    let page: { value?: { [k: string]: unknown }[]; '@odata.nextLink'?: string };
-    try {
-      page = await graph.api(url).version('v1.0').get() as typeof page;
-    } catch (e) {
-      throw graphError(e, 'Benutzer konnten nicht gelesen werden');
+  try {
+    while (url && pages < 200) {
+      let page: { value?: { [k: string]: unknown }[]; '@odata.nextLink'?: string };
+      try {
+        page = await graph.api(url).version('v1.0').get() as typeof page;
+      } catch (e) {
+        throw graphError(e, 'Benutzer konnten nicht gelesen werden');
+      }
+      const value = page.value || [];
+      for (let i = 0; i < value.length; i++) {
+        users.push(toLicUser(value[i]));
+      }
+      pages++;
+      if (onProgress) {
+        onProgress(users.length);
+      }
+      url = page['@odata.nextLink'];
     }
-    (page.value || []).forEach(u => {
-      const lic = (u.assignedLicenses || []) as { skuId?: string }[];
-      users.push({
-        id: String(u.id || ''),
-        name: String(u.displayName || u.userPrincipalName || ''),
-        upn: String(u.userPrincipalName || u.mail || ''),
-        department: String(u.department || ''),
-        jobTitle: String(u.jobTitle || ''),
-        enabled: u.accountEnabled !== false,
-        guest: /guest/i.test(String(u.userType || '')),
-        skus: lic.map(l => String(l.skuId || '').toLowerCase()).filter(x => !!x)
-      });
-    });
-    pages++;
-    if (onProgress) {
-      onProgress(users.length);
-    }
-    url = page['@odata.nextLink'];
+  } finally {
+    usersDone = true;
   }
   const truncated = !!url;
 
-  // Zugewiesen je Lizenz
+  // Zugewiesen je Lizenz (dabei je Lizenz einen Beispielbenutzer merken – für den Rückfall ohne subscribedSkus)
   const skus: { [id: string]: ISku } = {};
+  const sample: { [skuId: string]: string } = {};
   users.forEach(u => u.skus.forEach(id => {
-    skus[id] = skus[id] || { id, part: '', name: '', assigned: 0 };
+    if (!skus[id]) {
+      skus[id] = { id, part: '', name: '', assigned: 0 };
+      sample[id] = u.id;
+    }
     skus[id].assigned++;
   }));
 
   // Namen und Mengen: subscribedSkus, sonst licenseDetails einzelner Benutzer
   let skuSource: IUserLicenseData['skuSource'] = 'ids';
   let skuProblem: string | undefined;
-  try {
-    const res = await graph.api('/subscribedSkus').version('v1.0').get() as { value?: { skuId?: string; skuPartNumber?: string; consumedUnits?: number; prepaidUnits?: { enabled?: number } }[] };
-    (res.value || []).forEach(s => {
-      const id = String(s.skuId || '').toLowerCase();
-      if (!id) {
-        return;
-      }
-      skus[id] = skus[id] || { id, part: '', name: '', assigned: 0 };
-      skus[id].part = String(s.skuPartNumber || '');
-      skus[id].enabled = s.prepaidUnits && typeof s.prepaidUnits.enabled === 'number' ? s.prepaidUnits.enabled : undefined;
-      skus[id].consumed = typeof s.consumedUnits === 'number' ? s.consumedUnits : undefined;
-    });
+  const sub = await skuP;
+  if (sub.list) {
+    applySubscribed(skus, sub.list);
     skuSource = 'subscribedSkus';
-  } catch (e) {
+  } else {
     skuProblem = 'Gekaufte und freie Lizenzen nicht lesbar: Microsoft Graph „subscribedSkus“ braucht zusätzlich „Organization.Read.All“ (Skript -Licenses). Die Namen der Lizenzen kommen aus den Lizenzdetails der Benutzer.';
-    // je Lizenz einen Benutzer nehmen und dessen licenseDetails lesen
-    const missing = Object.keys(skus).filter(id => !skus[id].part);
+    // je Lizenz einen Benutzer nehmen und dessen licenseDetails lesen (Pakete à 20, höchstens 4 gleichzeitig)
     const probe: { [userId: string]: true } = {};
-    missing.forEach(id => {
-      const u = users.filter(x => x.skus.indexOf(id) >= 0)[0];
-      if (u) {
-        probe[u.id] = true;
-      }
-    });
+    Object.keys(skus).filter(id => !skus[id].part).forEach(id => { if (sample[id]) { probe[sample[id]] = true; } });
     const ids = Object.keys(probe);
+    const parts: string[][] = [];
+    for (let i = 0; i < ids.length; i += 20) {
+      parts.push(ids.slice(i, i + 20));
+    }
     try {
-      for (let i = 0; i < ids.length; i += 20) {
-        const part = ids.slice(i, i + 20);
-        const batch = await graph.api('/$batch').version('v1.0').post({
-          requests: part.map((id, n) => ({ id: String(n), method: 'GET', url: `/users/${id}/licenseDetails?$select=skuId,skuPartNumber` }))
-        }) as { responses?: { status: number; body?: { value?: { skuId?: string; skuPartNumber?: string }[] } }[] };
-        (batch.responses || []).forEach(r => {
-          if (r.status === 200 && r.body && r.body.value) {
-            r.body.value.forEach(l => {
-              const id = String(l.skuId || '').toLowerCase();
-              if (skus[id] && !skus[id].part) {
-                skus[id].part = String(l.skuPartNumber || '');
-              }
-            });
-          }
-        });
+      let next = 0;
+      const worker = async (): Promise<void> => {
+        while (next < parts.length) {
+          const part = parts[next++];
+          const batch = await graph.api('/$batch').version('v1.0').post({
+            requests: part.map((id, n) => ({ id: String(n), method: 'GET', url: `/users/${id}/licenseDetails?$select=skuId,skuPartNumber` }))
+          }) as { responses?: { status: number; body?: { value?: { skuId?: string; skuPartNumber?: string }[] } }[] };
+          (batch.responses || []).forEach(r => {
+            if (r.status === 200 && r.body && r.body.value) {
+              r.body.value.forEach(l => {
+                const id = String(l.skuId || '').toLowerCase();
+                if (skus[id] && !skus[id].part) {
+                  skus[id].part = String(l.skuPartNumber || '');
+                }
+              });
+            }
+          });
+        }
+      };
+      const workers: Promise<void>[] = [];
+      for (let k = 0; k < Math.min(4, parts.length); k++) {
+        workers.push(worker());
       }
+      await Promise.all(workers);
       skuSource = 'licenseDetails';
     } catch {
       skuProblem = 'Namen der Lizenzen nicht lesbar – angezeigt werden die Lizenz-IDs.';
     }
   }
-  Object.keys(skus).forEach(id => {
-    const s = skus[id];
-    s.name = s.part ? skuName(s.part) : `Lizenz ${id.slice(0, 8)}`;
-  });
+  nameSkus(skus);
   return { users, skus, skuSource, skuProblem, truncated, loadedAt: new Date() };
 }
