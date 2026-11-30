@@ -9,7 +9,7 @@ import { Pill } from './Cells';
 import { IColumn, SortTable, Tile } from './CopilotCreditsView';
 import {
   IHostData, IHostScan, IPipeline, IPipelineHost, IPlEnv, IPlRun, ICoeEnv, hostCandidates, loadCoeEnvs, loadHost, mergeHosts, PPAC_DEPLOYMENT_URL, readHostScan,
-  resetPipelineCache, RunState, scanHosts
+  resetPipelineCache, RunState, sharedScan
 } from '../models/pipelineHosts';
 import { DataverseService } from '../services/DataverseService';
 import { PIM_URL } from '../services/PowerPlatformApiService';
@@ -77,7 +77,8 @@ export const PipelinesView: React.FC<IPipelinesViewProps> = props => {
     let s = rescan ? undefined : readHostScan();
     if (!s) {
       setScanning({ done: 0, total: hostCandidates(list).length });
-      s = await scanHosts(props.factory, list, (done, total) => { if (alive()) { setScanning({ done, total }); } }, alive);
+      // an eine laufende Suche (z. B. aus dem Hintergrund) anhängen statt eine zweite zu starten
+      s = await sharedScan(props.factory, list, (done, total) => { if (alive()) { setScanning({ done, total }); } });
       if (!alive()) {
         return;
       }
@@ -91,6 +92,8 @@ export const PipelinesView: React.FC<IPipelinesViewProps> = props => {
     });
   };
   React.useEffect(() => { load(false, false).catch(e => setProblem(errText(e))); }, [props.service, props.configuredHost, props.reloadKey]);
+  // Ansicht geschlossen: laufende Suche läuft weiter (geteilt), meldet aber nichts mehr an diese Ansicht
+  React.useEffect(() => () => { gen.current++; }, []);
 
   const loaded = hosts.map(h => data[h.url]).filter(d => !!d);
   const shown = loaded.filter(d => !host || d.host.url === host);
@@ -290,7 +293,7 @@ export const PipelinesView: React.FC<IPipelinesViewProps> = props => {
       {problem && <div className={styles.ccWarnings}><div className={styles.muted}><Icon iconName="Warning" /> {problem}</div></div>}
       {scanning && (
         <section className={styles.ovCard} style={{ padding: '14px 24px' }}>
-          <ProgressIndicator label="Pipelines-Hosts werden gesucht" description={`${formatNumber(scanning.done)} von ${formatNumber(scanning.total)} Dataverse-Environments geprüft (einmal je Tag, Ergebnis bleibt im Browser)`}
+          <ProgressIndicator label="Pipelines-Hosts werden gesucht" description={`${formatNumber(scanning.done)} von ${formatNumber(scanning.total)} Dataverse-Environments geprüft (einmal je Tag, läuft auch im Hintergrund weiter; Ergebnis bleibt im Browser)`}
             percentComplete={scanning.total ? scanning.done / scanning.total : undefined} />
         </section>
       )}

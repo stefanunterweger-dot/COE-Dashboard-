@@ -153,6 +153,9 @@ function writeHostScan(v: IHostScan): void {
   }
 }
 
+/** Höchstdauer je Environment bei der Suche (Token + Abfrage) – ein hängendes Environment hält die Suche sonst auf. */
+const SCAN_TIMEOUT_MS = 45000;
+
 /** Environments, die ein Pipelines-Host sein können: mit Dataverse-URL, ohne Dataverse for Teams (kein API-Zugriff). */
 export function hostCandidates(envs: ICoeEnv[]): ICoeEnv[] {
   return envs.filter(e => /^https:\/\//i.test(e.url) && !/teams/i.test(e.type || ''));
@@ -175,7 +178,12 @@ export async function scanHosts(factory: AadHttpClientFactory, envs: ICoeEnv[], 
       try {
         // nur eine Wiederholung: gesperrte oder schlafende Environments sollen die Suche nicht minutenlang aufhalten
         const svc = new DataverseService(factory, e.url, 1);
-        const rows = await svc.query('deploymentenvironments', ['deploymentenvironmentid'], undefined, 1);
+        let timer = 0;
+        const timeout = new Promise<never>((_resolve, reject) => {
+          timer = window.setTimeout(() => reject(new Error('Zeitüberschreitung')), SCAN_TIMEOUT_MS);
+        });
+        const rows = await Promise.race([svc.query('deploymentenvironments', ['deploymentenvironmentid'], undefined, 1), timeout])
+          .then(r => { window.clearTimeout(timer); return r; }, err => { window.clearTimeout(timer); throw err; });
         if (rows.length) {
           found.push({ url: e.url.replace(/\/+$/, ''), name: e.displayName, coeId: e.coeId, configured: false });
         }
@@ -200,6 +208,32 @@ export async function scanHosts(factory: AadHttpClientFactory, envs: ICoeEnv[], 
     writeHostScan(result);
   }
   return result;
+}
+
+/** Laufende Host-Suche – Ansicht „Pipelines“, Februar-Auswertung und das Vorladen im Hintergrund teilen sie sich. */
+let scanRun: { p: Promise<IHostScan>; done: number; total: number; listeners: ((done: number, total: number) => void)[] } | undefined;
+
+/**
+ * Host-Suche starten oder an eine laufende anhängen (nie zwei gleichzeitig). Läuft bis zum Ende weiter, auch wenn
+ * die Ansicht geschlossen wird – das Ergebnis landet im Browser-Zwischenspeicher (readHostScan).
+ */
+export function sharedScan(factory: AadHttpClientFactory, envs: ICoeEnv[], onProgress?: (done: number, total: number) => void): Promise<IHostScan> {
+  if (!scanRun) {
+    const run = { p: Promise.resolve(undefined as unknown as IHostScan), done: 0, total: hostCandidates(envs).length, listeners: [] as ((done: number, total: number) => void)[] };
+    run.p = scanHosts(factory, envs, (done, total) => {
+      run.done = done;
+      run.total = total;
+      run.listeners.forEach(l => { try { l(done, total); } catch { /* Anzeige nicht mehr vorhanden */ } });
+    });
+    scanRun = run;
+    const clear = (): void => { if (scanRun === run) { scanRun = undefined; } };
+    run.p.then(clear, clear);
+  }
+  if (onProgress) {
+    scanRun.listeners.push(onProgress);
+    onProgress(scanRun.done, scanRun.total);
+  }
+  return scanRun.p;
 }
 
 /** Hosts aus Einstellung (Pipelines-Host der Webpart-Einstellungen) und Suche, ohne Doppelte. */
@@ -424,7 +458,7 @@ export function loadPipelineIndex(factory: AadHttpClientFactory, service: Datave
     const envs = await loadCoeEnvs(service);
     let scan = readHostScan();
     if (!scan) {
-      scan = await scanHosts(factory, envs, (d, t) => onProgress && onProgress(`Pipelines-Hosts werden gesucht … ${d} von ${t} Environments`));
+      scan = await sharedScan(factory, envs, (d, t) => onProgress && onProgress(`Pipelines-Hosts werden gesucht … ${d} von ${t} Environments`));
     }
     const hosts = mergeHosts(configuredUrl, scan, envs);
     const data = await Promise.all(hosts.map(h => loadHost(factory, h, envs)));

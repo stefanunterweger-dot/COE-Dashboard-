@@ -311,6 +311,10 @@ PIM-Aktivierung erneut). Ohne Rolle zählt der Host als „ohne Zugriff“, und 
   Pipelines-Host. Das Ergebnis bleibt 24 Stunden im Browser (mit Environments ohne Zugriff 6 Stunden, mit nicht erreichbaren 1 Stunde; nicht
   gemerkt, wenn die Mehrheit den Zugriff verweigert);
   „Hosts neu suchen“ startet sie neu. Der Host aus den Webpart-Einstellungen ist immer dabei.
+  **Im Hintergrund:** Mit aktiver Adminrolle startet die Suche 15 Sekunden nach dem Laden des Cockpits von selbst (falls kein gültiges
+  Ergebnis im Browser liegt) – „Pipelines-Hosts“ und „Betroffen ab Februar 2027“ zeigen die Daten dann sofort bzw. hängen sich an die
+  laufende Suche an (nie zwei Suchen gleichzeitig). Ein Environment, das nicht innerhalb von 45 Sekunden antwortet, zählt als
+  „nicht erreichbar“ und hält die Suche nicht auf.
 - **Daten je Host** (Microsoft Learn „Pipeline table reference“): Pipelines (`deploymentpipeline`), Phasen mit Ziel und Vorgänger
   (`deploymentstage`), Environments mit Rolle, Environment-ID, Prüfstatus und Fehlermeldung (`deploymentenvironment`), die letzten
   1.000 Bereitstellungen (`deploymentstagerun`). Die Entwicklungs-Environments je Pipeline kommen aus der N:N-Beziehung Pipeline ↔ Environment

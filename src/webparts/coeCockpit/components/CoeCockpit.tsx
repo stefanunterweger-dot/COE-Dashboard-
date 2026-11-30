@@ -1332,6 +1332,24 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
     () => (service ? loadPipelineIndex(props.aadHttpClientFactory, service, props.pipelinesHostUrl || '') : Promise.reject(new Error('Kein CoE-Environment'))),
     [service, props.aadHttpClientFactory, props.pipelinesHostUrl]
   );
+  // Pipelines-Hosts im Hintergrund vorladen: Die Suche über alle Environments dauert, das Ergebnis bleibt einen Tag im Browser.
+  // Nur mit aktiver Adminrolle – ohne Rolle verweigern die meisten Environments den Zugriff, die Suche liefe dann bei jedem Start.
+  const pipelinesPrefetched = React.useRef<string>('');
+  React.useEffect(() => {
+    if (!service || props.showPipelineHosts === false || !adminRoleActive) {
+      return undefined;
+    }
+    const key = `${service.baseUrl}|${props.pipelinesHostUrl || ''}`;
+    if (pipelinesPrefetched.current === key) {
+      return undefined;
+    }
+    // etwas später starten, damit Übersicht und Tabellen zuerst laden
+    const t = window.setTimeout(() => {
+      pipelinesPrefetched.current = key;
+      loadPipelines().catch(() => undefined);
+    }, 15000);
+    return () => window.clearTimeout(t);
+  }, [service, props.showPipelineHosts, props.pipelinesHostUrl, adminRoleActive, loadPipelines]);
   /** Warum die DLP-Ansicht nicht speichern darf (leer = darf). */
   const dlpActHint = canAct ? '' : !props.showActions ? 'Bearbeiten, Kopieren und Löschen sind aus, weil die Aktionen in den Webpart-Einstellungen ausgeschaltet sind.'
     : !isGroupMember ? `Bearbeiten, Kopieren und Löschen dürfen Mitglieder der SharePoint-Gruppe „${props.actionsGroup}“ mit aktiver Rolle „Power Platform Administrator“.`
