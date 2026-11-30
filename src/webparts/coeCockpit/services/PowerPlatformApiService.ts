@@ -173,13 +173,22 @@ export class PowerPlatformApiService {
 
   /** Liste – folgt @odata.nextLink / nextLink bzw. continuationToken (max. 50 Seiten). Akzeptiert auch reine Arrays. */
   public async getAll<T>(path: string, versions: string[] = PPAPI_VERSIONS.licensing): Promise<T[]> {
+    return (await this.getAllInfo<T>(path, versions)).items;
+  }
+
+  /**
+   * Wie getAll, meldet zusätzlich truncated = true, wenn nach maxPages Folgeseiten (oder wegen eines fremden Folgelinks)
+   * abgebrochen wurde – die Liste ist dann unvollständig (Aufrufer sollen warnen statt still weniger anzuzeigen).
+   */
+  public async getAllInfo<T>(path: string, versions: string[] = PPAPI_VERSIONS.licensing, maxPages: number = 50): Promise<{ items: T[]; truncated: boolean }> {
     const first = await this.get<IPaged<T> | T[]>(path, versions);
     if (Array.isArray(first)) {
-      return first;
+      return { items: first, truncated: false };
     }
-    const out: T[] = (first && first.value) || [];
+    const out: T[] = ((first && first.value) || []).slice();
     let page: IPaged<T> | undefined = first;
-    for (let n = 0; n < 50 && page; n++) {
+    let truncated = false;
+    for (let n = 0; page; n++) {
       // Folgelink in jeder Schreibweise („@odata.nextLink“, „@odata.nextlink“, „nextLink“)
       const p: IPaged<T> = page;
       const nextKey = Object.keys(p).filter(k => /^(@odata\.)?nextlink$/i.test(k) && !!(p as { [k: string]: unknown })[k])[0];
@@ -194,14 +203,17 @@ export class PowerPlatformApiService {
       } else {
         break;
       }
-      if (!/^https:\/\/api\.powerplatform\.com\//i.test(url)) {
+      // Es gibt weitere Seiten, die nicht geladen werden (Seitengrenze bzw. Folgelink auf einen fremden Host)
+      if (n >= maxPages || !/^https:\/\/api\.powerplatform\.com\//i.test(url)) {
+        truncated = true;
         break;
       }
       page = await this.fetchJson<IPaged<T>>(url);
-      if (page && page.value) {
-        out.push(...page.value);
+      const items = page && page.value ? page.value : [];
+      for (let i = 0; i < items.length; i++) {
+        out.push(items[i]);
       }
     }
-    return out;
+    return { items: out, truncated };
   }
 }

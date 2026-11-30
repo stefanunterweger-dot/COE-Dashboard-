@@ -1,7 +1,8 @@
-import { MSGraphClientFactory } from '@microsoft/sp-http';
+import { MSGraphClientFactory, MSGraphClientV3 } from '@microsoft/sp-http';
 import { DataverseService } from '../services/DataverseService';
 import { daysAgoIso } from './overview';
-import { ILicUser, loadUserLicenses } from './userLicenses';
+import { skuName } from './premiumLicensing';
+import { graphError, ILicUser, IUserLicenseData, loadUserLicenses, peekUserLicenses, toLicUser, USER_FIELDS } from './userLicenses';
 
 /**
  * Lizenz-Optimierung: Wer hat eine Power-Platform-Premium-Lizenz (live aus Microsoft Graph), nutzt sie aber nicht?
@@ -9,6 +10,11 @@ import { ILicUser, loadUserLicenses } from './userLicenses';
  *    Lizenzklasse der App laut CoE).
  *  - Power Automate Premium: genutzt, wenn die Person Besitzer eines eingeschalteten Flows ist (CoE).
  * Das ist eine Näherung – sie zeigt Kandidaten zum Nachfragen, keine sichere Aussage.
+ *
+ * Laden: Graph (nur Inhaber der Premium-Lizenzen) und Dataverse laufen parallel. „Zuletzt gestartet“ kommt für alle mit
+ * Start im Zeitraum aus derselben Zeitspanne; nur für Personen ohne Start im Zeitraum wird die lange Historie (730 Tage)
+ * nachgeschlagen – eingeschränkt auf deren Benutzernamen und im Hintergrund (die Tabelle steht vorher).
+ * Ergebnisse bleiben 15 Minuten im Modulspeicher (auch laufende Abfragen – Zurücknavigieren startet nichts doppelt).
  */
 export const LICENSE_OPT_KEY = 'license-optimization';
 
@@ -49,102 +55,352 @@ export interface IOptData {
   days: number;
   problems: string[];
   loadedAt: Date;
+  /** true = „Zuletzt gestartet“ für Personen ohne Start im Zeitraum wird noch ermittelt */
+  lastPending?: boolean;
 }
 
 /** „Letzter Start“: so weit zurück wird im Audit-Log gesucht. */
 const LAST_START_DAYS = 730;
-
 const ROW_LIMIT = 200000;
+const CACHE_MS = 15 * 60000;
+/** Benutzernamen je Abfrage der langen Historie (Länge der Adresse) */
+const UPN_BLOCK = 60;
+const LAUNCH_FILTER = "admin_operation eq 'LaunchPowerApp'";
 
-/** reloadKey: geändert (z. B. „Aktualisieren“ im Cockpit) = Lizenzdaten neu laden statt aus dem 10-Minuten-Cache. */
-export async function loadLicenseOptimization(service: DataverseService, graph: MSGraphClientFactory, days: number, reloadKey?: string): Promise<IOptData> {
-  const lic = await loadUserLicenses(graph, undefined, false, reloadKey);
-  const problems: string[] = [];
+type PremiumSku = IOptData['skus'][0];
+interface IHolders { users: ILicUser[]; skus: PremiumSku[]; skuSource: IUserLicenseData['skuSource']; loadedAt: Date }
+interface IPart<T> { value?: T; problems: string[] }
+
+function message(e: unknown): string {
+  return e instanceof Error ? e.message : String(e);
+}
+
+/** Feste Reihenfolge der Premium-Lizenzen (Chips, Preise) – unabhängig davon, woher die Liste kommt. */
+function byName(a: PremiumSku, b: PremiumSku): number {
+  return a.name.localeCompare(b.name, 'de') || a.part.localeCompare(b.part);
+}
+
+// ---------- Modulspeicher (15 Minuten), auch für laufende Abfragen ----------
+const parts: { [key: string]: { at: number; p: Promise<unknown> } } = {};
+
+/** Gemerkt wird nur ein Ergebnis mit Wert – Fehler werden beim nächsten Mal neu versucht. */
+function cachedPart<T>(key: string, make: () => Promise<IPart<T>>): Promise<IPart<T>> {
+  const hit = parts[key];
+  if (hit && Date.now() - hit.at < CACHE_MS) {
+    return hit.p as Promise<IPart<T>>;
+  }
+  const p = make();
+  parts[key] = { at: Date.now(), p };
+  p.then(r => { if (r.value === undefined && parts[key] && parts[key].p === p) { delete parts[key]; } },
+    () => { if (parts[key] && parts[key].p === p) { delete parts[key]; } });
+  return p;
+}
+
+/** Premium-Inhaber aus der vollständigen Benutzerliste („Lizenzen je Benutzer“). */
+function holdersFromAll(lic: IUserLicenseData): IHolders {
   const skus = Object.keys(lic.skus).map(id => lic.skus[id]).filter(s => !!PREMIUM_SKUS[s.part])
-    .map(s => ({ id: s.id, part: s.part, name: s.name, kind: PREMIUM_SKUS[s.part].kind }));
-  if (lic.skuSource === 'ids') {
-    problems.push('Namen der Lizenzen nicht lesbar – Premium-Lizenzen können nicht erkannt werden.');
-  }
-  const premiumIds = skus.map(s => s.id);
-  const candidates = lic.users.filter(u => u.skus.some(id => premiumIds.indexOf(id) >= 0));
+    .map(s => ({ id: s.id, part: s.part, name: s.name, kind: PREMIUM_SKUS[s.part].kind })).sort(byName);
+  const premium: { [id: string]: boolean } = {};
+  skus.forEach(s => { premium[s.id] = true; });
+  return { users: lic.users.filter(u => u.skus.some(id => !!premium[id])), skus, skuSource: lic.skuSource, loadedAt: lic.loadedAt };
+}
 
-  const since = daysAgoIso(days);
-  const [pairs, last, apps, flows] = await Promise.all([
-    // Zeitraum statt „ge since“: bei mehr als 50.000 Einträgen teilt das Cockpit ihn auf (sonst wäre das Ergebnis unvollständig)
-    service.getGroupedPairs('admin_auditlog', 'admin_userupn', '_admin_applookup_value', "admin_operation eq 'LaunchPowerApp'",
-      { field: 'admin_creationtime', from: new Date(since), to: new Date(Date.now() + 86400000) })
-      .catch(e => { problems.push(`App-Starts aus dem CoE-Audit-Log nicht lesbar: ${e instanceof Error ? e.message : String(e)}`); return undefined; }),
-    service.getGroupedMax('admin_auditlog', 'admin_userupn', "admin_operation eq 'LaunchPowerApp'", 'admin_creationtime',
-      { field: 'admin_creationtime', from: new Date(Date.now() - LAST_START_DAYS * 86400000), to: new Date(Date.now() + 86400000) })
-      .catch(e => { problems.push(`Letzter App-Start aus dem CoE-Audit-Log nicht lesbar: ${e instanceof Error ? e.message : String(e)}`); return {} as { [upn: string]: string }; }),
-    service.queryAll('admin_apps', ['admin_appid', 'admin_appplanclassification'], 'statecode eq 0', ROW_LIMIT)
-      .catch(e => { problems.push(`Lizenzklasse der Apps nicht lesbar: ${e instanceof Error ? e.message : String(e)}`); return undefined; }),
-    service.queryAll('admin_flows', ['_admin_derivedowner_value'], "statecode eq 0 and admin_flowdeleted ne true and admin_flowstate eq 'Started'", ROW_LIMIT)
-      .catch(e => { problems.push(`Flows aus dem CoE nicht lesbar: ${e instanceof Error ? e.message : String(e)}`); return undefined; })
-  ]);
-  // Abgeschnitten = unvollständig: dann gilt nur „genutzt“ als Aussage, „ungenutzt“ wird zu „nicht prüfbar“
-  const appsComplete = !!apps && !apps.truncated;
-  const flowsComplete = !!flows && !flows.truncated;
-  if (apps && apps.truncated) {
-    problems.push(`Mehr als ${ROW_LIMIT.toLocaleString('de-AT')} Apps im CoE – Lizenzklasse nicht vollständig, „Ungenutzt“ bei Power-Apps-Lizenzen nicht prüfbar.`);
+/**
+ * Inhaber der Premium-Lizenzen. Ist „Lizenzen je Benutzer“ frisch geladen, von dort. Sonst über subscribedSkus und je
+ * Premium-Lizenz /users?$filter=assignedLicenses/any(…) – wenige Anfragen statt aller Benutzer des Tenants.
+ * Rückfall (subscribedSkus oder Filter nicht möglich): alle Benutzer laden wie bisher.
+ */
+async function loadHolders(factory: MSGraphClientFactory, reloadKey: string | undefined): Promise<IHolders> {
+  const warm = peekUserLicenses(reloadKey);
+  if (warm) {
+    return holdersFromAll(await warm);
   }
-  if (flows && flows.truncated) {
-    problems.push(`Mehr als ${ROW_LIMIT.toLocaleString('de-AT')} eingeschaltete Flows im CoE – „Ungenutzt“ bei Power-Automate-Lizenzen nicht prüfbar.`);
+  const all = async (): Promise<IHolders> => holdersFromAll(await loadUserLicenses(factory, undefined, false, reloadKey));
+  let graph: MSGraphClientV3;
+  try {
+    graph = await factory.getClient('3');
+  } catch (e) {
+    throw graphError(e, 'Benutzer konnten nicht gelesen werden');
   }
-  if (pairs && pairs.length === 0) {
-    problems.push(`Im CoE-Audit-Log gibt es in den letzten ${days} Tagen keine App-Starts – ist die Audit-Log-Synchronisierung des CoE eingerichtet? Ohne sie gelten alle Power-Apps-Lizenzen als ungenutzt.`);
+  let subscribed: { skuId?: string; skuPartNumber?: string }[];
+  try {
+    subscribed = ((await graph.api('/subscribedSkus').version('v1.0').get()) as { value?: { skuId?: string; skuPartNumber?: string }[] }).value || [];
+  } catch {
+    return all();
   }
+  const skus: PremiumSku[] = subscribed.filter(s => !!PREMIUM_SKUS[String(s.skuPartNumber || '')]).map(s => {
+    const part = String(s.skuPartNumber || '');
+    return { id: String(s.skuId || '').toLowerCase(), part, name: skuName(part), kind: PREMIUM_SKUS[part].kind };
+  }).filter(s => !!s.id).sort(byName);
+  const byId: { [id: string]: ILicUser } = {};
+  const readAll = async (skuId: string, advanced: boolean): Promise<void> => {
+    // Standardfilter; lehnt Graph ihn ab, mit „ConsistencyLevel: eventual“ (erweiterte Abfrage)
+    let url: string | undefined = `/users?$filter=assignedLicenses/any(x:x/skuId eq ${skuId})&$select=${USER_FIELDS}&$top=999${advanced ? '&$count=true' : ''}`;
+    for (let pages = 0; url; pages++) {
+      if (pages >= 200) {
+        throw new Error('Zu viele Seiten');
+      }
+      const req = graph.api(url).version('v1.0');
+      const page = await (advanced ? req.header('ConsistencyLevel', 'eventual') : req).get() as { value?: { [k: string]: unknown }[]; '@odata.nextLink'?: string };
+      (page.value || []).forEach(raw => {
+        const u = toLicUser(raw);
+        byId[u.id] = u;
+      });
+      url = page['@odata.nextLink'];
+    }
+  };
+  try {
+    await Promise.all(skus.map(s => readAll(s.id, false).catch((e: { statusCode?: number }) => {
+      if (e && (e.statusCode === 401 || e.statusCode === 403)) {
+        throw e;
+      }
+      return readAll(s.id, true);
+    })));
+  } catch (e) {
+    const status = (e as { statusCode?: number }).statusCode;
+    if (status === 401 || status === 403) {
+      throw graphError(e, 'Benutzer konnten nicht gelesen werden');
+    }
+    return all();
+  }
+  return { users: Object.keys(byId).map(id => byId[id]), skus, skuSource: 'subscribedSkus', loadedAt: new Date() };
+}
 
-  const premiumApps = new Set<string>();
-  (apps ? apps.records : []).forEach(a => {
-    const cls = String(a['admin_appplanclassification@OData.Community.Display.V1.FormattedValue'] || a.admin_appplanclassification || '');
-    if (/premium/i.test(cls)) {
-      premiumApps.add(String(a.admin_appid || '').toLowerCase());
+/** IDs der Premium-Apps: Optionswerte der Lizenzklasse mit „Premium“ lesen und nur diese Apps laden; sonst alle Apps. */
+async function loadPremiumApps(service: DataverseService): Promise<IPart<{ ids: { [id: string]: boolean }; complete: boolean }>> {
+  const problems: string[] = [];
+  const truncatedText = `Mehr als ${ROW_LIMIT.toLocaleString('de-AT')} Apps im CoE – Lizenzklasse nicht vollständig, „Ungenutzt“ bei Power-Apps-Lizenzen nicht prüfbar.`;
+  try {
+    interface IOption { Value?: number; Label?: { UserLocalizedLabel?: { Label?: string }; LocalizedLabels?: { Label?: string }[] } }
+    const meta = await service.raw<{ OptionSet?: { Options?: IOption[] }; GlobalOptionSet?: { Options?: IOption[] } }>(
+      "EntityDefinitions(LogicalName='admin_app')/Attributes(LogicalName='admin_appplanclassification')/Microsoft.Dynamics.CRM.PicklistAttributeMetadata" +
+      '?$select=LogicalName&$expand=OptionSet($select=Options),GlobalOptionSet($select=Options)');
+    const options = ((meta.OptionSet && meta.OptionSet.Options) || []).concat((meta.GlobalOptionSet && meta.GlobalOptionSet.Options) || []);
+    const values: number[] = [];
+    options.forEach(o => {
+      const label = (o.Label && o.Label.UserLocalizedLabel && o.Label.UserLocalizedLabel.Label)
+        || (o.Label && o.Label.LocalizedLabels && o.Label.LocalizedLabels[0] && o.Label.LocalizedLabels[0].Label) || '';
+      if (typeof o.Value === 'number' && /premium/i.test(label) && values.indexOf(o.Value) < 0) {
+        values.push(o.Value);
+      }
+    });
+    if (!options.length) {
+      throw new Error('Keine Optionswerte');
     }
-  });
-  const usage: { [upn: string]: { premium: number; any: number; apps: Set<string> } } = {};
-  (pairs || []).forEach(p => {
-    const u = usage[p.a] = usage[p.a] || { premium: 0, any: 0, apps: new Set<string>() };
-    u.any += p.n;
-    if (premiumApps.has(p.b)) {
-      u.premium += p.n;
-      u.apps.add(p.b);
+    const ids: { [id: string]: boolean } = {};
+    if (!values.length) {
+      return { value: { ids, complete: true }, problems };
     }
-  });
-  const lastBy: { [upn: string]: string } = {};
-  Object.keys(last || {}).forEach(k => { lastBy[k.toLowerCase()] = (last as { [k: string]: string })[k]; });
-  const flowCount: { [owner: string]: number } = {};
-  (flows ? flows.records : []).forEach(f => {
-    const o = String(f._admin_derivedowner_value || '').toLowerCase();
-    if (o) {
-      flowCount[o] = (flowCount[o] || 0) + 1;
+    const res = await service.queryAll('admin_apps', ['admin_appid'], `statecode eq 0 and (${values.map(v => `admin_appplanclassification eq ${v}`).join(' or ')})`, ROW_LIMIT);
+    res.records.forEach(a => { ids[String(a.admin_appid || '').toLowerCase()] = true; });
+    if (res.truncated) {
+      problems.push(truncatedText);
     }
-  });
+    return { value: { ids, complete: !res.truncated }, problems };
+  } catch {
+    // Rückfall: alle aktiven Apps laden und die Lizenzklasse im Browser prüfen (wie bisher)
+  }
+  try {
+    const apps = await service.queryAll('admin_apps', ['admin_appid', 'admin_appplanclassification'], 'statecode eq 0', ROW_LIMIT);
+    const ids: { [id: string]: boolean } = {};
+    apps.records.forEach(a => {
+      const cls = String(a['admin_appplanclassification@OData.Community.Display.V1.FormattedValue'] || a.admin_appplanclassification || '');
+      if (/premium/i.test(cls)) {
+        ids[String(a.admin_appid || '').toLowerCase()] = true;
+      }
+    });
+    if (apps.truncated) {
+      problems.push(truncatedText);
+    }
+    return { value: { ids, complete: !apps.truncated }, problems };
+  } catch (e) {
+    return { problems: [`Lizenzklasse der Apps nicht lesbar: ${message(e)}`] };
+  }
+}
 
-  const rows: IOptRow[] = candidates.map(user => {
-    const upn = user.upn.toLowerCase();
-    const use = usage[upn];
-    const activeFlows = flowCount[user.id.toLowerCase()] || 0;
-    const licenses: IOptLicense[] = skus.filter(s => user.skus.indexOf(s.id) >= 0).map(s => ({
-      ...s,
-      // Ohne App-Starts oder ohne Lizenzklasse der Apps keine Aussage „ungenutzt“ (sonst gälte jede Lizenz als Einsparung)
-      used: s.kind === 'apps'
-        ? (pairs && apps ? (!!use && use.premium > 0 ? true : appsComplete ? false : undefined) : undefined)
-        : (flows ? (activeFlows > 0 ? true : flowsComplete ? false : undefined) : undefined)
-    }));
-    const known = licenses.filter(l => l.used !== undefined);
-    const status: IOptRow['status'] = !known.length ? 'unknown'
-      : known.every(l => l.used) ? 'used' : known.every(l => !l.used) ? 'unused' : 'partial';
+/** Eingeschaltete Flows je Besitzer: eine Aggregat-Abfrage; bei sehr vielen Besitzern oder Fehler alle Flows laden (wie bisher). */
+async function loadFlowCounts(service: DataverseService): Promise<IPart<{ counts: { [owner: string]: number }; complete: boolean }>> {
+  const filter = "statecode eq 0 and admin_flowdeleted ne true and admin_flowstate eq 'Started'";
+  try {
+    const grouped = await service.getGroupedCounts('admin_flow', '_admin_derivedowner_value', filter, undefined, true);
+    const keys = Object.keys(grouped);
+    // 5.000 Gruppen = womöglich nur die erste Seite – dann lieber vollständig laden
+    if (keys.length < 5000) {
+      const counts: { [owner: string]: number } = {};
+      keys.forEach(k => {
+        const o = k.toLowerCase();
+        if (o) {
+          counts[o] = (counts[o] || 0) + grouped[k];
+        }
+      });
+      return { value: { counts, complete: true }, problems: [] };
+    }
+  } catch {
+    // Rückfall unten
+  }
+  try {
+    const flows = await service.queryAll('admin_flows', ['_admin_derivedowner_value'], filter, ROW_LIMIT);
+    const counts: { [owner: string]: number } = {};
+    flows.records.forEach(f => {
+      const o = String(f._admin_derivedowner_value || '').toLowerCase();
+      if (o) {
+        counts[o] = (counts[o] || 0) + 1;
+      }
+    });
     return {
-      user, licenses,
-      premiumLaunches: use ? use.premium : 0,
-      premiumApps: use ? use.apps.size : 0,
-      anyLaunches: use ? use.any : 0,
-      lastLaunch: lastBy[upn] || '',
-      activeFlows,
-      status
+      value: { counts, complete: !flows.truncated },
+      problems: flows.truncated ? [`Mehr als ${ROW_LIMIT.toLocaleString('de-AT')} eingeschaltete Flows im CoE – „Ungenutzt“ bei Power-Automate-Lizenzen nicht prüfbar.`] : []
     };
+  } catch (e) {
+    return { problems: [`Flows aus dem CoE nicht lesbar: ${message(e)}`] };
+  }
+}
+
+export interface IOptLoad {
+  /** Tabelle (Lizenzen, Nutzung, Flows; „Zuletzt gestartet“ für alle mit Start im Zeitraum) */
+  first: Promise<IOptData>;
+  /** zusätzlich „Zuletzt gestartet“ aus der langen Historie */
+  full: Promise<IOptData>;
+}
+
+const runs: { [key: string]: IOptLoad & { at: number } } = {};
+
+/**
+ * Startet die Auswertung (oder liefert die laufende bzw. höchstens 15 Minuten alte). reloadKey: geändert
+ * (z. B. „Aktualisieren“ im Cockpit) = alles neu laden.
+ */
+export function startLicenseOptimization(service: DataverseService, graph: MSGraphClientFactory, days: number, reloadKey?: string): IOptLoad {
+  const base = `${service.baseUrl.toLowerCase()}|${reloadKey || ''}`;
+  const key = `${base}|${days}`;
+  const hit = runs[key];
+  if (hit && Date.now() - hit.at < CACHE_MS) {
+    return hit;
+  }
+  const since = new Date(daysAgoIso(days));
+  const end = new Date(Date.now() + 86400000);
+  const holdersP = cachedPart<IHolders>(`${base}|holders`, () => loadHolders(graph, reloadKey).then(value => ({ value, problems: [] })));
+  // Zeitraum statt „ge since“: bei mehr als 50.000 Einträgen teilt das Cockpit ihn auf (sonst wäre das Ergebnis unvollständig)
+  const pairsP = cachedPart<{ a: string; b: string; n: number }[]>(`${key}|pairs`, () => service.getGroupedPairs('admin_auditlog', 'admin_userupn', '_admin_applookup_value',
+    LAUNCH_FILTER, { field: 'admin_creationtime', from: since, to: end })
+    .then(value => ({ value, problems: [] }), e => ({ problems: [`App-Starts aus dem CoE-Audit-Log nicht lesbar: ${message(e)}`] })));
+  // Letzter Start aller, die im Zeitraum gestartet haben (gleiche Zeitspanne wie die Starts)
+  const lastP = cachedPart<{ [upn: string]: string }>(`${key}|last`, () => service.getGroupedMax('admin_auditlog', 'admin_userupn', LAUNCH_FILTER, 'admin_creationtime',
+    { field: 'admin_creationtime', from: since, to: end })
+    .then(value => ({ value, problems: [] }), e => ({ problems: [`Letzter App-Start aus dem CoE-Audit-Log nicht lesbar: ${message(e)}`] })));
+  const appsP = cachedPart(`${base}|apps`, () => loadPremiumApps(service));
+  const flowsP = cachedPart(`${base}|flows`, () => loadFlowCounts(service));
+
+  const first = Promise.all([holdersP, pairsP, lastP, appsP, flowsP]).then(([holders, pairsR, lastR, appsR, flowsR]) => {
+    const lic = holders.value!;
+    const problems: string[] = [];
+    if (lic.skuSource === 'ids') {
+      problems.push('Namen der Lizenzen nicht lesbar – Premium-Lizenzen können nicht erkannt werden.');
+    }
+    [pairsR, lastR, appsR, flowsR].forEach(r => r.problems.forEach(p => problems.push(p)));
+    const pairs = pairsR.value;
+    const apps = appsR.value;
+    const flows = flowsR.value;
+    if (pairs && pairs.length === 0) {
+      problems.push(`Im CoE-Audit-Log gibt es in den letzten ${days} Tagen keine App-Starts – ist die Audit-Log-Synchronisierung des CoE eingerichtet? Ohne sie gelten alle Power-Apps-Lizenzen als ungenutzt.`);
+    }
+    // Abgeschnitten = unvollständig: dann gilt nur „genutzt“ als Aussage, „ungenutzt“ wird zu „nicht prüfbar“
+    const appsComplete = !!apps && apps.complete;
+    const flowsComplete = !!flows && flows.complete;
+    const premiumApps = apps ? apps.ids : {};
+    const usage: { [upn: string]: { premium: number; any: number; apps: { [id: string]: boolean }; appCount: number } } = {};
+    (pairs || []).forEach(p => {
+      const u = usage[p.a] = usage[p.a] || { premium: 0, any: 0, apps: {}, appCount: 0 };
+      u.any += p.n;
+      if (premiumApps[p.b]) {
+        u.premium += p.n;
+        if (!u.apps[p.b]) {
+          u.apps[p.b] = true;
+          u.appCount++;
+        }
+      }
+    });
+    const lastBy: { [upn: string]: string } = {};
+    const last = lastR.value || {};
+    Object.keys(last).forEach(k => { lastBy[k.toLowerCase()] = last[k]; });
+    const flowCount = flows ? flows.counts : {};
+
+    const rows: IOptRow[] = lic.users.map(user => {
+      const upn = user.upn.toLowerCase();
+      const use = usage[upn];
+      const activeFlows = flowCount[user.id.toLowerCase()] || 0;
+      const licenses: IOptLicense[] = lic.skus.filter(s => user.skus.indexOf(s.id) >= 0).map(s => ({
+        ...s,
+        // Ohne App-Starts oder ohne Lizenzklasse der Apps keine Aussage „ungenutzt“ (sonst gälte jede Lizenz als Einsparung)
+        used: s.kind === 'apps'
+          ? (pairs && apps ? (!!use && use.premium > 0 ? true : appsComplete ? false : undefined) : undefined)
+          : (flows ? (activeFlows > 0 ? true : flowsComplete ? false : undefined) : undefined)
+      }));
+      const known = licenses.filter(l => l.used !== undefined);
+      const status: IOptRow['status'] = !known.length ? 'unknown'
+        : known.every(l => l.used) ? 'used' : known.every(l => !l.used) ? 'unused' : 'partial';
+      return {
+        user, licenses,
+        premiumLaunches: use ? use.premium : 0,
+        premiumApps: use ? use.appCount : 0,
+        anyLaunches: use ? use.any : 0,
+        lastLaunch: lastBy[upn] || '',
+        activeFlows,
+        status
+      };
+    });
+    // Lange Historie nur nötig, wenn der Zeitraum lesbar war und es Personen ohne Start darin gibt
+    const lastPending = !!lastR.value && rows.some(r => !r.lastLaunch && !!r.user.upn);
+    // Stand = Zeitpunkt der Lizenzdaten (können bis zu 15 Minuten zwischengespeichert sein)
+    return { rows, skus: lic.skus, days, problems, loadedAt: lic.loadedAt, lastPending } as IOptData;
   });
-  // Stand = Zeitpunkt der Lizenzdaten (können bis zu 10 Minuten zwischengespeichert sein)
-  return { rows, skus, days, problems, loadedAt: lic.loadedAt };
+
+  const full = first.then(async d => {
+    if (!d.lastPending) {
+      return d;
+    }
+    const seen: { [upn: string]: boolean } = {};
+    const upns: string[] = [];
+    d.rows.forEach(r => {
+      const upn = r.user.upn.toLowerCase();
+      if (upn && !r.lastLaunch && !seen[upn]) {
+        seen[upn] = true;
+        upns.push(upn);
+      }
+    });
+    const blocks: string[][] = [];
+    for (let i = 0; i < upns.length; i += UPN_BLOCK) {
+      blocks.push(upns.slice(i, i + UPN_BLOCK));
+    }
+    const older: { [upn: string]: string } = {};
+    const problems = d.problems.slice();
+    try {
+      // Nur diese Personen, nur vor dem Zeitraum (der Zeitraum selbst ist schon ausgewertet); der Dienst begrenzt die Parallelität
+      const results = await Promise.all(blocks.map(block => service.getGroupedMax('admin_auditlog', 'admin_userupn',
+        `${LAUNCH_FILTER} and (${block.map(u => `admin_userupn eq '${u.replace(/'/g, "''")}'`).join(' or ')})`, 'admin_creationtime',
+        { field: 'admin_creationtime', from: new Date(Date.now() - LAST_START_DAYS * 86400000), to: since })));
+      results.forEach(res => Object.keys(res).forEach(k => {
+        const upn = k.toLowerCase();
+        if (!older[upn] || res[k] > older[upn]) {
+          older[upn] = res[k];
+        }
+      }));
+    } catch (e) {
+      problems.push(`Letzter App-Start aus dem CoE-Audit-Log nicht lesbar: ${message(e)}`);
+    }
+    const rows = d.rows.map(r => {
+      const found = !r.lastLaunch ? older[r.user.upn.toLowerCase()] : undefined;
+      return found ? { ...r, lastLaunch: found } : r;
+    });
+    return { ...d, rows, problems, lastPending: false };
+  });
+
+  const run = { at: Date.now(), first, full };
+  runs[key] = run;
+  first.catch(() => { if (runs[key] === run) { delete runs[key]; } });
+  return run;
+}
+
+/** reloadKey: geändert (z. B. „Aktualisieren“ im Cockpit) = Lizenzdaten neu laden statt aus dem Zwischenspeicher. */
+export function loadLicenseOptimization(service: DataverseService, graph: MSGraphClientFactory, days: number, reloadKey?: string): Promise<IOptData> {
+  return startLicenseOptimization(service, graph, days, reloadKey).full;
 }

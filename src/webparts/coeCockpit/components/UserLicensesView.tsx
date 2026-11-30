@@ -7,13 +7,14 @@ import { MSGraphClientFactory } from '@microsoft/sp-http';
 import styles from './CoeCockpit.module.scss';
 import { Pill } from './Cells';
 import { IColumn, SortTable, Tile } from './CopilotCreditsView';
-import { ILicUser, ISku, IUserLicenseData, LicenseLoadError, loadUserLicenses } from '../models/userLicenses';
+import { ILicUser, ISku, IUserLicenseData, LicenseLoadError, loadUserLicenses, peekUserLicenses, readCachedUserLicenses } from '../models/userLicenses';
 import { downloadText, formatDate, formatNumber } from '../utils/format';
 
 /**
  * „Lizenzen je Benutzer“ (Navigation → Lizenzen & Kapazität): live aus Microsoft Graph.
  * Filter nach Lizenz (eine oder mehrere, „mindestens eine“ oder „alle“, auch „ohne Lizenz“), Suche, Kacheln als
  * Schnellfilter (ohne Lizenz, deaktiviert mit Lizenz, Gäste mit Lizenz), Lizenzübersicht mit gekauft/verbraucht, CSV-Export.
+ * Beim Öffnen wird das letzte Ergebnis aus dem Browser sofort gezeigt und im Hintergrund neu geladen.
  */
 export interface IUserLicensesViewProps {
   graphFactory: MSGraphClientFactory;
@@ -24,68 +25,138 @@ const NONE = '__none';
 type Quick = 'all' | 'unlicensed' | 'disabledLicensed' | 'guestLicensed' | 'licensed';
 const PAGE = 300;
 
+const QUICK_TEST: { [q in Quick]: (u: ILicUser) => boolean } = {
+  all: () => true,
+  licensed: u => u.skus.length > 0,
+  unlicensed: u => u.skus.length === 0,
+  disabledLicensed: u => !u.enabled && u.skus.length > 0,
+  guestLicensed: u => u.guest && u.skus.length > 0
+};
+
 export const UserLicensesView: React.FC<IUserLicensesViewProps> = props => {
   const [data, setData] = React.useState<IUserLicenseData | undefined>(undefined);
+  /** Lizenzen aus subscribedSkus, solange die Benutzer noch gelesen werden (nur ohne gespeichertes Ergebnis) */
+  const [partial, setPartial] = React.useState<IUserLicenseData | undefined>(undefined);
   const [error, setError] = React.useState<LicenseLoadError | undefined>(undefined);
   const [loading, setLoading] = React.useState<boolean>(true);
   const [progress, setProgress] = React.useState<number>(0);
   const [search, setSearch] = React.useState<string>('');
+  const [q, setQ] = React.useState<string>('');
   const [selected, setSelected] = React.useState<string[]>([]);
   const [mode, setMode] = React.useState<'any' | 'all'>('any');
   const [quick, setQuick] = React.useState<Quick>('all');
   const [limit, setLimit] = React.useState<number>(PAGE);
+  const mounted = React.useRef<boolean>(true);
+  React.useEffect(() => () => { mounted.current = false; }, []);
 
   const start = (fresh: boolean): void => {
     setLoading(true);
     setError(undefined);
     setProgress(0);
-    loadUserLicenses(props.graphFactory, n => setProgress(n), fresh, props.reloadKey).then(
-      d => { setData(d); setLoading(false); },
+    // Fortschritt höchstens alle 300 ms (jede Benutzerseite würde sonst die ganze Ansicht neu zeichnen)
+    let last = 0;
+    loadUserLicenses(props.graphFactory, n => {
+      const now = Date.now();
+      if (mounted.current && now - last > 300) {
+        last = now;
+        setProgress(n);
+      }
+    }, fresh, props.reloadKey, p => { if (mounted.current) { setPartial(p); } }).then(
+      d => { if (mounted.current) { setData(d); setPartial(undefined); setLoading(false); } },
       (e: unknown) => {
-        setError(e instanceof LicenseLoadError ? e : new LicenseLoadError(e instanceof Error ? e.message : String(e), 'failed'));
-        setLoading(false);
+        if (mounted.current) {
+          setError(e instanceof LicenseLoadError ? e : new LicenseLoadError(e instanceof Error ? e.message : String(e), 'failed'));
+          setLoading(false);
+        }
       }
     );
   };
-  React.useEffect(() => { start(false); }, [props.graphFactory, props.reloadKey]);
-  React.useEffect(() => { setLimit(PAGE); }, [search, selected.join('|'), mode, quick]);
+  React.useEffect(() => {
+    let alive = true;
+    if (peekUserLicenses(props.reloadKey)) {
+      start(false); // frisch im Modulspeicher
+      return;
+    }
+    // Letztes Ergebnis aus dem Browser sofort zeigen, im Hintergrund neu laden
+    setLoading(true);
+    readCachedUserLicenses().then(hit => {
+      if (!alive) {
+        return;
+      }
+      if (hit) {
+        setData(prev => prev || hit.value);
+      }
+      start(false);
+    }, () => { if (alive) { start(false); } });
+    return () => { alive = false; };
+  }, [props.graphFactory, props.reloadKey]);
 
-  const users = data ? data.users : [];
-  const skus: ISku[] = data ? Object.keys(data.skus).map(k => data.skus[k]).sort((a, b) => b.assigned - a.assigned || a.name.localeCompare(b.name, 'de')) : [];
+  // Suche entprellen (250 ms)
+  React.useEffect(() => {
+    const t = window.setTimeout(() => setQ(search.trim().toLowerCase()), 250);
+    return () => window.clearTimeout(t);
+  }, [search]);
+  const selectedKey = selected.join('|');
+  React.useEffect(() => { setLimit(PAGE); }, [q, selectedKey, mode, quick]);
+
+  // ---------- Einmal je Ergebnis: Lizenzen sortiert, Suchtext und Lizenzliste je Benutzer, Zähler ----------
+  const index = React.useMemo(() => {
+    const users = data ? data.users : [];
+    const nameOf = (id: string): string => (data && data.skus[id] ? data.skus[id].name : id);
+    const skus: ISku[] = data ? Object.keys(data.skus).map(k => data.skus[k]).sort((a, b) => b.assigned - a.assigned || a.name.localeCompare(b.name, 'de')) : [];
+    const hay: { [id: string]: string } = {};
+    const licText: { [id: string]: string } = {};
+    const skuSet: { [id: string]: { [sku: string]: boolean } } = {};
+    const counts = { licensed: 0, disabledLicensed: 0, guestLicensed: 0, guests: 0 };
+    users.forEach(u => {
+      const names = u.skus.map(nameOf);
+      const set: { [sku: string]: boolean } = {};
+      u.skus.forEach(s => { set[s] = true; });
+      skuSet[u.id] = set;
+      hay[u.id] = `${u.name} ${u.upn} ${u.department} ${u.jobTitle} ${names.join(' ')}`.toLowerCase();
+      licText[u.id] = names.sort().join(', ');
+      if (u.skus.length) {
+        counts.licensed++;
+        if (!u.enabled) {
+          counts.disabledLicensed++;
+        }
+        if (u.guest) {
+          counts.guestLicensed++;
+        }
+      }
+      if (u.guest) {
+        counts.guests++;
+      }
+    });
+    return { users, skus, hay, licText, skuSet, counts, unlicensed: users.length - counts.licensed };
+  }, [data]);
+  const users = index.users;
   const skuName = (id: string): string => (data && data.skus[id] ? data.skus[id].name : id);
 
-  const quickTest: { [q in Quick]: (u: ILicUser) => boolean } = {
-    all: () => true,
-    licensed: u => u.skus.length > 0,
-    unlicensed: u => u.skus.length === 0,
-    disabledLicensed: u => !u.enabled && u.skus.length > 0,
-    guestLicensed: u => u.guest && u.skus.length > 0
-  };
-
-  const q = search.trim().toLowerCase();
-  const visible = users.filter(u => {
-    if (!quickTest[quick](u)) {
-      return false;
+  const visible = React.useMemo((): ILicUser[] => {
+    const wantNone = selected.indexOf(NONE) >= 0;
+    const lic = selected.filter(s => s !== NONE);
+    const test = QUICK_TEST[quick];
+    if (quick === 'all' && !selected.length && !q) {
+      return users;
     }
-    if (selected.length) {
-      const wantNone = selected.indexOf(NONE) >= 0;
-      const lic = selected.filter(s => s !== NONE);
-      const hasNone = u.skus.length === 0;
-      const match = mode === 'all'
-        ? (wantNone ? hasNone && lic.length === 0 : lic.every(s => u.skus.indexOf(s) >= 0))
-        : (wantNone && hasNone) || lic.some(s => u.skus.indexOf(s) >= 0);
-      if (!match) {
+    return users.filter(u => {
+      if (!test(u)) {
         return false;
       }
-    }
-    if (q) {
-      const hay = `${u.name} ${u.upn} ${u.department} ${u.jobTitle} ${u.skus.map(skuName).join(' ')}`.toLowerCase();
-      if (hay.indexOf(q) < 0) {
-        return false;
+      if (selected.length) {
+        const set = index.skuSet[u.id] || {};
+        const hasNone = u.skus.length === 0;
+        const match = mode === 'all'
+          ? (wantNone ? hasNone && lic.length === 0 : lic.every(s => !!set[s]))
+          : (wantNone && hasNone) || lic.some(s => !!set[s]);
+        if (!match) {
+          return false;
+        }
       }
-    }
-    return true;
-  });
+      return !q || (index.hay[u.id] || '').indexOf(q) >= 0;
+    });
+  }, [index, q, selectedKey, mode, quick]);
   const narrowed = visible.length !== users.length;
 
   const toggleSku = (id: string): void => {
@@ -96,7 +167,7 @@ export const UserLicensesView: React.FC<IUserLicensesViewProps> = props => {
     const esc = (v: string): string => (/[;"\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
     const lines = ['Name;Benutzername;Abteilung;Position;Status;Typ;Anzahl Lizenzen;Lizenzen'].concat(visible.map(u => [
       u.name, u.upn, u.department, u.jobTitle, u.enabled ? 'Aktiv' : 'Deaktiviert', u.guest ? 'Gast' : 'Mitglied', String(u.skus.length),
-      u.skus.map(skuName).sort().join(', ')
+      index.licText[u.id] || ''
     ].map(esc).join(';')));
     const stamp = new Date().toISOString().slice(0, 10);
     downloadText(`Lizenzen je Benutzer_${stamp}.csv`, '﻿' + lines.join('\r\n'), 'text/csv;charset=utf-8');
@@ -115,7 +186,8 @@ export const UserLicensesView: React.FC<IUserLicensesViewProps> = props => {
           <button type="button" className={styles.ovHeroChip} onClick={() => start(true)} disabled={loading}>
             <Icon iconName="Refresh" /> {loading ? 'Lädt …' : 'Aktualisieren'}
           </button>
-          {data && <span className={styles.ccStamp}>Stand: {formatDate(data.loadedAt, true)}</span>}
+          {data && <span className={styles.ccStamp}>Stand: {formatDate(new Date(data.loadedAt), true)}</span>}
+          {data && loading && <span className={styles.ccStamp} role="status"><Icon iconName="Sync" /> Wird im Hintergrund aktualisiert{progress ? ` – ${formatNumber(progress)} Benutzer gelesen` : ' …'}</span>}
         </div>
       </div>
     </section>
@@ -135,29 +207,6 @@ export const UserLicensesView: React.FC<IUserLicensesViewProps> = props => {
     </div>
   );
 
-  if (!data) {
-    return (
-      <div className={styles.ov}>
-        {hero}
-        {notice}
-        {loading && (
-          <div className={styles.ovCard}>
-            <div className={styles.ccLoading}>
-              <span className={styles.skeleton} style={{ width: '40%', height: 14 }} />
-              <span className={styles.muted}>{progress ? `${formatNumber(progress)} Benutzer geladen …` : 'Benutzer und Lizenzen werden gelesen …'}</span>
-            </div>
-          </div>
-        )}
-      </div>
-    );
-  }
-
-  const licensed = users.filter(quickTest.licensed).length;
-  const unlicensed = users.length - licensed;
-  const disabledLicensed = users.filter(quickTest.disabledLicensed).length;
-  const guestLicensed = users.filter(quickTest.guestLicensed).length;
-  const quickTile = (k: Quick): { active: boolean; onClick: () => void } => ({ active: quick === k, onClick: () => setQuick(quick === k ? 'all' : k) });
-
   const skuCols: IColumn<ISku>[] = [
     {
       key: 'name', label: 'Lizenz', sort: s => s.name.toLowerCase(),
@@ -176,6 +225,51 @@ export const UserLicensesView: React.FC<IUserLicensesViewProps> = props => {
     }
   ];
 
+  if (!data) {
+    // Erstes Laden ohne gespeichertes Ergebnis: Lizenzübersicht aus subscribedSkus schon zeigen, Benutzer folgen
+    const partSkus = partial ? Object.keys(partial.skus).map(k => partial.skus[k]).filter(s => !!s.enabled || !!s.consumed) : [];
+    const sum = (f: (s: ISku) => number | undefined): number => partSkus.reduce((a, s) => a + (f(s) || 0), 0);
+    const partCols: IColumn<ISku>[] = [
+      skuCols[0],
+      { key: 'consumed', label: 'Verbraucht', numeric: true, sort: s => s.consumed === undefined ? -1 : s.consumed, render: s => (s.consumed === undefined ? '–' : formatNumber(s.consumed)) },
+      skuCols[2],
+      skuCols[3]
+    ];
+    return (
+      <div className={styles.ov}>
+        {hero}
+        {notice}
+        {partial && partSkus.length > 0 && (
+          <>
+            <div className={styles.ccGrid}>
+              <Tile label="Lizenzarten" hint="im Tenant gekauft" icon="ContactCard" tone={styles.ovToneInfo} value={formatNumber(partSkus.length)} />
+              <Tile label="Gekauft" hint="Lizenzen gesamt" icon="AllCurrency" tone={styles.ovToneInfo} value={formatNumber(sum(s => s.enabled))} />
+              <Tile label="Verbraucht" hint="zugewiesen laut Microsoft" icon="People" tone={styles.ovToneInfo} value={formatNumber(sum(s => s.consumed))} />
+              <Tile label="Frei" hint="gekauft minus verbraucht" icon="Add" tone={styles.ovToneInfo} value={formatNumber(partSkus.reduce((a, s) => a + Math.max(0, (s.enabled || 0) - (s.consumed || 0)), 0))} />
+            </div>
+            <section className={styles.ovCard}>
+              <div className={styles.ulHead}><b>Lizenzübersicht</b><span className={styles.muted}>Benutzer werden noch gelesen …</span></div>
+              <SortTable<ISku> columns={partCols} rows={partSkus} rowKey={s => s.id} initial={{ key: 'consumed', desc: true }} empty="Keine Lizenzen im Tenant." />
+            </section>
+          </>
+        )}
+        {loading && (
+          <div className={styles.ovCard}>
+            <div className={styles.ccLoading}>
+              <span className={styles.skeleton} style={{ width: '40%', height: 14 }} />
+              <span className={styles.muted}>{progress ? `${formatNumber(progress)} Benutzer geladen …` : 'Benutzer und Lizenzen werden gelesen …'}</span>
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  const { licensed, disabledLicensed, guestLicensed } = index.counts;
+  const unlicensed = index.unlicensed;
+  const skus = index.skus;
+  const quickTile = (k: Quick): { active: boolean; onClick: () => void } => ({ active: quick === k, onClick: () => setQuick(quick === k ? 'all' : k) });
+
   const userCols: IColumn<ILicUser>[] = [
     {
       key: 'name', label: 'Benutzer', sort: u => u.name.toLowerCase(),
@@ -185,7 +279,7 @@ export const UserLicensesView: React.FC<IUserLicensesViewProps> = props => {
     { key: 'status', label: 'Status', sort: u => (u.enabled ? 0 : 1), render: u => <Pill tone={u.enabled ? 'success' : 'danger'}>{u.enabled ? 'Aktiv' : 'Deaktiviert'}</Pill> },
     { key: 'type', label: 'Typ', sort: u => (u.guest ? 1 : 0), render: u => (u.guest ? <Pill tone="warning">Gast</Pill> : <span className={styles.muted}>Mitglied</span>) },
     {
-      key: 'licenses', label: 'Lizenzen', sort: u => u.skus.map(skuName).sort().join(', '),
+      key: 'licenses', label: 'Lizenzen', sort: u => index.licText[u.id] || '',
       render: u => (u.skus.length
         ? <span className={styles.ulChips}>{u.skus.map(skuName).sort().map(n => <span key={n} className={styles.ulChip}>{n}</span>)}</span>
         : <span className={styles.muted}>keine</span>)
@@ -201,7 +295,7 @@ export const UserLicensesView: React.FC<IUserLicensesViewProps> = props => {
       {hero}
       {notice}
       <div className={styles.ccGrid}>
-        <Tile label="Benutzer" hint={`davon ${formatNumber(users.filter(u => u.guest).length)} Gäste`} icon="People" tone={styles.ovToneInfo} value={formatNumber(users.length)} {...quickTile('all')} />
+        <Tile label="Benutzer" hint={`davon ${formatNumber(index.counts.guests)} Gäste`} icon="People" tone={styles.ovToneInfo} value={formatNumber(users.length)} {...quickTile('all')} />
         <Tile label="Mit Lizenz" hint={`${formatNumber(skus.length)} verschiedene Lizenzen`} icon="ContactCard" tone={styles.ovToneInfo} value={formatNumber(licensed)} {...quickTile('licensed')} />
         <Tile label="Ohne Lizenz" hint="keine zugewiesene Lizenz" icon="Contact" tone={styles.ovToneInfo} value={formatNumber(unlicensed)} {...quickTile('unlicensed')} />
         <Tile label="Deaktiviert mit Lizenz" hint="Lizenz freigeben?" icon="Blocked2" tone={disabledLicensed ? styles.ovToneWarning : styles.ovToneInfo} value={formatNumber(disabledLicensed)} {...quickTile('disabledLicensed')} />
@@ -268,7 +362,7 @@ export const UserLicensesView: React.FC<IUserLicensesViewProps> = props => {
               ? <><strong>{formatNumber(visible.length)}</strong> von {formatNumber(users.length)} Benutzern</>
               : <><strong>{formatNumber(users.length)}</strong> Benutzer</>}
           </span>
-          {(selected.length > 0 || quick !== 'all' || !!q) && (
+          {(selected.length > 0 || quick !== 'all' || !!search.trim()) && (
             <button type="button" className={styles.textButton} onClick={() => { setSelected([]); setQuick('all'); setSearch(''); }}>Filter zurücksetzen</button>
           )}
           <span className={styles.grow} />

@@ -430,24 +430,38 @@ export class DataverseService {
   /**
    * Anzahl je Wertepaar zweier Spalten, z. B. Apps je Environment und Besitzer.
    * Per OData-Aggregation; Rückfall: Datensätze laden und im Browser zählen.
+   * Mit Zeitraum (window): Teilzeiträume laufen parallel und werden bei der Aggregat-Grenze (50.000 Datensätze) bzw.
+   * bei 5.000 Ergebnisgruppen weiter geteilt; onProgress meldet erledigte und bekannte Teilzeiträume.
    */
-  public async getGroupedPairs(logicalName: string, fieldA: string, fieldB: string, filter?: string, window?: IDateWindow): Promise<{ a: string; b: string; n: number }[]> {
+  public async getGroupedPairs(logicalName: string, fieldA: string, fieldB: string, filter?: string, window?: IDateWindow,
+    onProgress?: (done: number, total: number) => void): Promise<{ a: string; b: string; n: number }[]> {
     const meta = await this.getEntityMeta(logicalName);
     const norm = (v: unknown): string => String(v === null || v === undefined ? '' : v).toLowerCase();
-    const run = async (f: string | undefined): Promise<{ a: string; b: string; n: number }[]> => {
-      const apply = `${f ? `filter(${f})/` : ''}groupby((${fieldA},${fieldB}),aggregate($count as n))`;
-      const res = await this._get<{ value: IRecord[] }>(`${meta.entitySetName}?$apply=${encodeURIComponent(apply)}`);
-      return res.value.map(r => ({ a: norm(r[fieldA]), b: norm(r[fieldB]), n: Number(r.n || 0) }));
+    // Ein gemeinsamer Sammler für alle Teilzeiträume (statt Kopien und Zusammenführen je Ebene)
+    const acc: { [key: string]: { a: string; b: string; n: number } } = {};
+    const collect = (rows: IRecord[]): void => {
+      for (let i = 0; i < rows.length; i++) {
+        const a = norm(rows[i][fieldA]);
+        const b = norm(rows[i][fieldB]);
+        const k = `${a}|${b}`;
+        const n = Number(rows[i].n || 0);
+        if (acc[k]) {
+          acc[k].n += n;
+        } else {
+          acc[k] = { a, b, n };
+        }
+      }
     };
-    const merge = (x: { a: string; b: string; n: number }[], y: { a: string; b: string; n: number }[]): { a: string; b: string; n: number }[] => {
-      const m: { [key: string]: { a: string; b: string; n: number } } = {};
-      x.concat(y).forEach(p => { const k = `${p.a}|${p.b}`; m[k] = m[k] ? { a: p.a, b: p.b, n: m[k].n + p.n } : { ...p }; });
-      return Object.keys(m).map(k => m[k]);
-    };
+    const apply = (f: string | undefined): string => `${f ? `filter(${f})/` : ''}groupby((${fieldA},${fieldB}),aggregate($count as n))`;
     try {
-      return window ? await this._splitWindow(filter, window, run, merge) : await run(filter);
+      if (window) {
+        await this._aggregateWindows(meta.entitySetName, filter, window, apply, collect, onProgress);
+      } else {
+        collect(await this._aggregateRows(meta.entitySetName, apply(filter), false));
+      }
+      return Object.keys(acc).map(k => acc[k]);
     } catch (e) {
-      if (isAggregateLimit(e)) {
+      if (isAggregateLimit(e) || DataverseService._isGroupLimit(e)) {
         throw new Error(window ? TRUNCATED_AGGREGATE : TRUNCATED_ROWS);
       }
       if (!canFallBack(e)) {
@@ -472,9 +486,10 @@ export class DataverseService {
 
   /**
    * Größter Wert (z. B. jüngstes Datum) je Wert einer Spalte, z. B. letzte Aktivität je Environment.
-   * Per OData-Aggregation; Rückfall: Datensätze laden und im Browser auswerten.
+   * Per OData-Aggregation; Rückfall: Datensätze laden und im Browser auswerten. Zeitraum: wie getGroupedPairs.
    */
-  public async getGroupedMax(logicalName: string, groupField: string, filter: string | undefined, maxField: string, window?: IDateWindow): Promise<{ [value: string]: string }> {
+  public async getGroupedMax(logicalName: string, groupField: string, filter: string | undefined, maxField: string, window?: IDateWindow,
+    onProgress?: (done: number, total: number) => void): Promise<{ [value: string]: string }> {
     const meta = await this.getEntityMeta(logicalName);
     const keep = (out: { [value: string]: string }, k: unknown, v: unknown): void => {
       const key = String(k === null || k === undefined ? '' : k).toLowerCase();
@@ -483,22 +498,23 @@ export class DataverseService {
         out[key] = val;
       }
     };
-    const run = async (f: string | undefined): Promise<{ [value: string]: string }> => {
-      const apply = `${f ? `filter(${f})/` : ''}groupby((${groupField}),aggregate(${maxField} with max as m))`;
-      const res = await this._get<{ value: IRecord[] }>(`${meta.entitySetName}?$apply=${encodeURIComponent(apply)}`);
-      const part: { [value: string]: string } = {};
-      res.value.forEach(r => keep(part, r[groupField], r.m));
-      return part;
+    // Ein gemeinsamer Sammler für alle Teilzeiträume
+    const acc: { [value: string]: string } = {};
+    const collect = (rows: IRecord[]): void => {
+      for (let i = 0; i < rows.length; i++) {
+        keep(acc, rows[i][groupField], rows[i].m);
+      }
     };
-    const merge = (x: { [value: string]: string }, y: { [value: string]: string }): { [value: string]: string } => {
-      const m: { [value: string]: string } = { ...x };
-      Object.keys(y).forEach(k => keep(m, k, y[k]));
-      return m;
-    };
+    const apply = (f: string | undefined): string => `${f ? `filter(${f})/` : ''}groupby((${groupField}),aggregate(${maxField} with max as m))`;
     try {
-      return window ? await this._splitWindow(filter, window, run, merge) : await run(filter);
+      if (window) {
+        await this._aggregateWindows(meta.entitySetName, filter, window, apply, collect, onProgress);
+      } else {
+        collect(await this._aggregateRows(meta.entitySetName, apply(filter), false));
+      }
+      return acc;
     } catch (e) {
-      if (isAggregateLimit(e)) {
+      if (isAggregateLimit(e) || DataverseService._isGroupLimit(e)) {
         throw new Error(window ? TRUNCATED_AGGREGATE : TRUNCATED_ROWS);
       }
       if (!canFallBack(e)) {
@@ -517,23 +533,176 @@ export class DataverseService {
     return out;
   }
 
+  // --- Aggregat-Hilfen: Zeiträume parallel, Begrenzung je Host, gemerkte Fensterbreite --------------------------
   /**
-   * Aggregat über einen Zeitraum. Meldet Dataverse die Aggregat-Grenze (über 50.000 Datensätze), wird der Zeitraum
-   * halbiert und die Teilergebnisse werden zusammengeführt – so bleibt die Auswertung vollständig.
+   * Höchstens so viele Aggregat-Abfragen gleichzeitig je Host: schwere Abfragen zählen gegen das Ausführungszeit-Limit
+   * von Dataverse (20 Minuten je 5 Minuten) – mehr parallel führt nur zu 429.
    */
-  private async _splitWindow<T>(filter: string | undefined, win: IDateWindow, run: (f: string) => Promise<T>,
-    merge: (a: T, b: T) => T, depth: number = 0): Promise<T> {
-    try {
-      return await run(windowFilter(filter, win));
-    } catch (e) {
-      if (!isAggregateLimit(e) || depth >= 12 || win.to.getTime() - win.from.getTime() < 2 * 3600000) {
-        throw e;
-      }
-      const mid = new Date(Math.floor((win.from.getTime() + win.to.getTime()) / 2));
-      const a = await this._splitWindow(filter, { field: win.field, from: win.from, to: mid }, run, merge, depth + 1);
-      const b = await this._splitWindow(filter, { field: win.field, from: mid, to: win.to }, run, merge, depth + 1);
-      return merge(a, b);
+  private static readonly _AGG_PARALLEL: number = 4;
+  /** Eine gemerkte Fensterbreite gilt so lange (danach neu ermitteln, die Datenmenge ändert sich). */
+  private static readonly _AGG_SPAN_TTL: number = 7 * 86400000;
+  private static readonly _AGG_SPAN_PREFIX: string = 'coe-cockpit:aggspan:';
+  private static readonly _GROUP_LIMIT: string = 'AggregateGroupLimit: mehr als 5.000 Ergebnisgruppen in einem Zeitraum.';
+  private static _aggSlots: { [host: string]: { active: number; queue: (() => void)[] } } = {};
+  private static _aggSpans: { [key: string]: number } = {};
+
+  private static _isGroupLimit(e: unknown): boolean {
+    return e instanceof Error && e.message === DataverseService._GROUP_LIMIT;
+  }
+
+  /** Funktionierende Fensterbreite (ms) für Tabelle + Filter: Modulspeicher, sonst localStorage (mit Zeitstempel). */
+  private static _readAggSpan(key: string): number {
+    if (DataverseService._aggSpans[key]) {
+      return DataverseService._aggSpans[key];
     }
+    try {
+      const v = JSON.parse(window.localStorage.getItem(DataverseService._AGG_SPAN_PREFIX + key) || 'null') as { s?: number; t?: number } | null;
+      if (v && typeof v.s === 'number' && v.s > 0 && typeof v.t === 'number' && Date.now() - v.t < DataverseService._AGG_SPAN_TTL) {
+        DataverseService._aggSpans[key] = v.s;
+        return v.s;
+      }
+    } catch {
+      // ohne localStorage: nur im Modulspeicher
+    }
+    return 0;
+  }
+
+  private static _writeAggSpan(key: string, span: number): void {
+    DataverseService._aggSpans[key] = span;
+    // Lange Filter (z. B. Listen von Benutzernamen) nur im Modulspeicher – sie wiederholen sich kaum
+    if (key.length > 400) {
+      return;
+    }
+    try {
+      window.localStorage.setItem(DataverseService._AGG_SPAN_PREFIX + key, JSON.stringify({ s: span, t: Date.now() }));
+    } catch {
+      // ohne localStorage: nur im Modulspeicher
+    }
+  }
+
+  private _aggSlot(): { active: number; queue: (() => void)[] } {
+    const host = this.baseUrl.toLowerCase();
+    return DataverseService._aggSlots[host] || (DataverseService._aggSlots[host] = { active: 0, queue: [] });
+  }
+
+  private _aggAcquire(): Promise<void> {
+    const s = this._aggSlot();
+    if (s.active < DataverseService._AGG_PARALLEL) {
+      s.active++;
+      return Promise.resolve();
+    }
+    // Der Platz wird beim Freigeben direkt übergeben (active bleibt gleich)
+    return new Promise<void>(resolve => s.queue.push(resolve));
+  }
+
+  private _aggRelease(): void {
+    const s = this._aggSlot();
+    const next = s.queue.shift();
+    if (next) {
+      next();
+    } else {
+      s.active--;
+    }
+  }
+
+  /**
+   * Ergebniszeilen einer Aggregat-Abfrage – folgt @odata.nextLink. strict: Liefert Dataverse ohne Folgelink eine volle
+   * Seite (5.000 Gruppen), ist das Ergebnis womöglich abgeschnitten → Fehler „Gruppen-Grenze“ (der Zeitraum wird geteilt).
+   */
+  private async _aggregateRows(entitySet: string, apply: string, strict: boolean): Promise<IRecord[]> {
+    let url: string | undefined = `${entitySet}?$apply=${encodeURIComponent(apply)}`;
+    const rows: IRecord[] = [];
+    for (let pages = 0; url && pages < 200; pages++) {
+      const res: { value?: IRecord[]; '@odata.nextLink'?: string } = await this._get<{ value?: IRecord[]; '@odata.nextLink'?: string }>(url);
+      const value = res.value || [];
+      for (let i = 0; i < value.length; i++) {
+        rows.push(value[i]);
+      }
+      url = res['@odata.nextLink'];
+      if (!url && strict && value.length >= MAX_PAGE) {
+        throw new Error(DataverseService._GROUP_LIMIT);
+      }
+    }
+    return rows;
+  }
+
+  /**
+   * Aggregat über einen Zeitraum, vollständig: Ist eine funktionierende Fensterbreite bekannt, wird der Zeitraum gleich
+   * in solche Fenster geteilt (keine fehlschlagenden Abfragen); alle Fenster laufen parallel (begrenzt je Host).
+   */
+  private async _aggregateWindows(entitySet: string, filter: string | undefined, win: IDateWindow, apply: (f: string | undefined) => string,
+    collect: (rows: IRecord[]) => void, onProgress?: (done: number, total: number) => void): Promise<void> {
+    const key = `${this.baseUrl.toLowerCase()}|${entitySet}|${win.field}|${filter || ''}`;
+    const span = DataverseService._readAggSpan(key);
+    const from = win.from.getTime();
+    const to = win.to.getTime();
+    const parts: IDateWindow[] = [];
+    if (span > 0 && span < to - from) {
+      for (let t = from; t < to; t += span) {
+        parts.push({ field: win.field, from: new Date(t), to: new Date(Math.min(t + span, to)) });
+      }
+    } else {
+      parts.push(win);
+    }
+    const state: { done: number; total: number; split: boolean; okSpan: number; stop: boolean; onProgress?: (done: number, total: number) => void } = { done: 0, total: parts.length, split: false, okSpan: 0, stop: false, onProgress };
+    try {
+      await Promise.all(parts.map(p => this._splitWindow(entitySet, filter, p, apply, collect, state, 0)));
+    } catch (e) {
+      state.stop = true; // noch wartende Fenster nicht mehr abfragen
+      throw e;
+    }
+    if (state.split && state.okSpan > 0) {
+      DataverseService._writeAggSpan(key, state.okSpan);
+    }
+  }
+
+  /**
+   * Ein Fenster abfragen. Meldet Dataverse die Aggregat-Grenze (über 50.000 Datensätze) oder kommen 5.000 Gruppen zurück,
+   * wird das Fenster halbiert und beide Hälften laufen parallel – so bleibt die Auswertung vollständig.
+   */
+  private async _splitWindow(entitySet: string, filter: string | undefined, win: IDateWindow, apply: (f: string | undefined) => string,
+    collect: (rows: IRecord[]) => void,
+    state: { done: number; total: number; split: boolean; okSpan: number; stop: boolean; onProgress?: (done: number, total: number) => void }, depth: number): Promise<void> {
+    if (state.stop) {
+      return;
+    }
+    let rows: IRecord[] | undefined;
+    let error: unknown;
+    await this._aggAcquire();
+    try {
+      if (!state.stop) {
+        rows = await this._aggregateRows(entitySet, apply(windowFilter(filter, win)), true);
+      }
+    } catch (e) {
+      error = e;
+    } finally {
+      this._aggRelease();
+    }
+    if (state.stop) {
+      return;
+    }
+    const size = win.to.getTime() - win.from.getTime();
+    if (rows) {
+      collect(rows);
+      if (depth > 0 && (!state.okSpan || size < state.okSpan)) {
+        state.okSpan = size;
+      }
+      state.done++;
+      if (state.onProgress) {
+        state.onProgress(state.done, state.total);
+      }
+      return;
+    }
+    if (!(isAggregateLimit(error) || DataverseService._isGroupLimit(error)) || depth >= 12 || size < 2 * 3600000) {
+      throw error;
+    }
+    state.split = true;
+    state.total++; // aus einem Fenster werden zwei
+    const mid = new Date(Math.floor((win.from.getTime() + win.to.getTime()) / 2));
+    await Promise.all([
+      this._splitWindow(entitySet, filter, { field: win.field, from: win.from, to: mid }, apply, collect, state, depth + 1),
+      this._splitWindow(entitySet, filter, { field: win.field, from: mid, to: win.to }, apply, collect, state, depth + 1)
+    ]);
   }
 
   /**

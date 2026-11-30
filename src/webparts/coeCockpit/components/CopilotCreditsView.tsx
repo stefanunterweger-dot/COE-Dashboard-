@@ -25,11 +25,26 @@ export interface ICopilotCreditsProps {
 }
 
 // Geteilter Zwischenspeicher: beim Wechsel zwischen den beiden Ansichten nicht neu laden.
-interface IShared { data?: ICreditsData; at: number; reloadKey?: string; pending?: Promise<ICreditsData>; pendingAll?: boolean; progress?: { done: number; total: number } }
+interface IShared {
+  data?: ICreditsData; at: number; reloadKey?: string; pending?: Promise<ICreditsData>; pendingAll?: boolean; progress?: { done: number; total: number };
+  /** Zwischenstand beim ersten Laden (Zeilen aus den Sammelabfragen, Details folgen) */
+  partial?: ICreditsData;
+}
 const shared: IShared = { at: 0 };
 const listeners: Array<() => void> = [];
 function notify(): void {
+  if (notifyTimer) {
+    window.clearTimeout(notifyTimer);
+    notifyTimer = 0;
+  }
   listeners.slice().forEach(l => l());
+}
+let notifyTimer = 0;
+/** Fortschritt gedrosselt melden (höchstens alle 250 ms) – sonst zeichnet jedes fertige Environment die ganze Ansicht neu. */
+function notifySoon(): void {
+  if (!notifyTimer) {
+    notifyTimer = window.setTimeout(() => { notifyTimer = 0; notify(); }, 250);
+  }
 }
 
 /** Nur für Tests/Vorschau: Zwischenspeicher leeren. */
@@ -38,6 +53,7 @@ export function resetCreditsCache(): void {
   shared.at = 0;
   shared.pending = undefined;
   shared.progress = undefined;
+  shared.partial = undefined;
 }
 
 function load(api: PowerPlatformApiService, all: boolean, reloadKey: string): Promise<ICreditsData> {
@@ -45,22 +61,26 @@ function load(api: PowerPlatformApiService, all: boolean, reloadKey: string): Pr
     return shared.pending;
   }
   shared.progress = undefined;
+  shared.partial = undefined;
   shared.pendingAll = all;
-  const p = loadCopilotCredits(api, {
+  const p: Promise<ICreditsData> = loadCopilotCredits(api, {
     all,
-    onProgress: (done, total) => { shared.progress = { done, total }; notify(); }
+    onProgress: (done, total) => { shared.progress = { done, total }; notifySoon(); },
+    onPartial: d => { if (shared.pending === p) { shared.partial = d; notifySoon(); } }
   }).then(d => {
     if (shared.pending === p) {
       shared.data = d;
       shared.at = Date.now();
       shared.reloadKey = reloadKey;
       shared.pending = undefined;
+      shared.partial = undefined;
       notify();
     }
     return d;
   }, (e: PpApiError) => {
     if (shared.pending === p) {
       shared.pending = undefined;
+      shared.partial = undefined;
       notify();
     }
     throw e;
@@ -93,6 +113,50 @@ const FILTERS: { key: CreditFilter; label: string; test: (r: ICreditRow) => bool
 
 export interface IColumn<T> { key: string; label: string; numeric?: boolean; sort: (r: T) => string | number; render: (r: T) => React.ReactNode; title?: string }
 
+/** Ein Collator für alle Tabellen (localeCompare mit Sprache legt je Aufruf einen neuen an). */
+const COLLATOR: Intl.Collator | undefined = typeof Intl !== 'undefined' && Intl.Collator ? new Intl.Collator('de') : undefined;
+
+function compareText(a: string, b: string): number {
+  return COLLATOR ? COLLATOR.compare(a, b) : a.localeCompare(b, 'de');
+}
+
+interface ISortMemo<T> { rows: T[]; key: string; desc: boolean; keys: (string | number)[]; sorted: T[] }
+
+/**
+ * Sortieren mit vorberechneten Schlüsseln (je Zeile einmal statt je Vergleich). Ist die Reihenfolge seit dem letzten
+ * Render unverändert (gleiche Zeilen, Spalte, Richtung und Schlüssel), wird nicht neu sortiert. Die Schlüssel werden
+ * dabei immer verglichen – Spalten, deren Sortierwert von anderem Zustand abhängt (z. B. Preisen), bleiben so richtig.
+ */
+function sortRows<T>(rows: T[], col: IColumn<T>, desc: boolean, memo: React.MutableRefObject<ISortMemo<T> | undefined>): T[] {
+  const keys: (string | number)[] = new Array(rows.length);
+  for (let i = 0; i < rows.length; i++) {
+    keys[i] = col.sort(rows[i]);
+  }
+  const m = memo.current;
+  if (m && m.rows === rows && m.key === col.key && m.desc === desc && m.keys.length === keys.length) {
+    let same = true;
+    for (let i = 0; i < keys.length && same; i++) {
+      same = m.keys[i] === keys[i];
+    }
+    if (same) {
+      return m.sorted;
+    }
+  }
+  const idx: number[] = new Array(rows.length);
+  for (let i = 0; i < rows.length; i++) {
+    idx[i] = i;
+  }
+  idx.sort((a, b) => {
+    const x = keys[a];
+    const y = keys[b];
+    const r = typeof x === 'number' && typeof y === 'number' ? x - y : compareText(String(x), String(y));
+    return (desc ? -r : r) || a - b; // stabil: Gleiches behält die ursprüngliche Reihenfolge
+  });
+  const sorted = idx.map(i => rows[i]);
+  memo.current = { rows, key: col.key, desc, keys, sorted };
+  return sorted;
+}
+
 export function SortTable<T>(props: {
   columns: IColumn<T>[]; rows: T[]; rowKey: (r: T) => string; initial: { key: string; desc: boolean }; empty: string;
   expanded?: (r: T) => React.ReactNode; onRow?: (r: T) => void; rowClass?: (r: T) => string | undefined;
@@ -100,13 +164,9 @@ export function SortTable<T>(props: {
   limit?: number;
 }): JSX.Element {
   const [sort, setSort] = React.useState(props.initial);
+  const memo = React.useRef<ISortMemo<T> | undefined>(undefined);
   const col = props.columns.filter(c => c.key === sort.key)[0] || props.columns[0];
-  const rows = props.rows.slice().sort((a, b) => {
-    const x = col.sort(a);
-    const y = col.sort(b);
-    const r = typeof x === 'number' && typeof y === 'number' ? x - y : String(x).localeCompare(String(y), 'de');
-    return sort.desc ? -r : r;
-  });
+  const rows = sortRows(props.rows, col, sort.desc, memo);
   return (
     <div className={styles.tableWrap}>
       <table className={`${styles.table} ${styles.ccTable}`}>
@@ -195,7 +255,8 @@ export const CopilotCreditsView: React.FC<ICopilotCreditsProps> = props => {
 
   React.useEffect(() => { start(false, false); }, [api, props.reloadKey]);
 
-  const data = shared.data;
+  // Beim ersten Laden: Zwischenstand zeigen (Details je Environment kommen nach und nach)
+  const data = shared.data || shared.partial;
   const loading = !!shared.pending;
   const progress = shared.progress;
   const forbidden = error && (error.kind === 'forbidden' || error.kind === 'consent');
@@ -343,7 +404,11 @@ export const CopilotCreditsView: React.FC<ICopilotCreditsProps> = props => {
       key: 'name', label: 'Environment', sort: r => r.name.toLowerCase(),
       render: r => <a className={`${styles.link} ${styles.ccName}`} href={PPAC_ENV(r.environmentId)} target="_blank" rel="noopener noreferrer" title={`${r.name}\n${r.environmentId}`}>{r.name}</a>
     },
-    { key: 'status', label: 'Status', sort: r => STATUS_LABEL[r.status], render: r => r.status ? <Pill tone={STATUS_TONE[r.status]} title={STATUS_HINT[r.status]}>{STATUS_LABEL[r.status]}</Pill> : <span className={styles.empty}>–</span> },
+    {
+      key: 'status', label: 'Status', sort: r => STATUS_LABEL[r.status],
+      render: r => r.status ? <Pill tone={STATUS_TONE[r.status]} title={STATUS_HINT[r.status]}>{STATUS_LABEL[r.status]}</Pill>
+        : r.pending ? <span className={styles.muted} title="Details dieses Environments werden noch geladen">…</span> : <span className={styles.empty}>–</span>
+    },
     { key: 'allocated', label: 'Zugewiesen', numeric: true, sort: r => r.allocated || 0, render: r => n(r.allocated) },
     {
       key: 'consumed', label: 'Prepaid verbraucht', numeric: true, sort: r => r.consumed || 0,
