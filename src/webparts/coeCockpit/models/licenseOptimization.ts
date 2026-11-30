@@ -65,6 +65,29 @@ const ROW_LIMIT = 200000;
 const CACHE_MS = 15 * 60000;
 /** Benutzernamen je Abfrage der langen Historie (Länge der Adresse) */
 const UPN_BLOCK = 60;
+/** Lange Historie im Hintergrund: höchstens so viele Block-Abfragen gleichzeitig (über alle Läufe) – Vordergrund-Aggregate behalten Plätze */
+const BG_PARALLEL = 2;
+let bgActive = 0;
+const bgQueue: (() => void)[] = [];
+function inBackground<T>(job: () => Promise<T>): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const start = (): void => {
+      bgActive++;
+      job().then(resolve, reject).then(() => {
+        bgActive--;
+        const next = bgQueue.shift();
+        if (next) {
+          next();
+        }
+      });
+    };
+    if (bgActive < BG_PARALLEL) {
+      start();
+    } else {
+      bgQueue.push(start);
+    }
+  });
+}
 const LAUNCH_FILTER = "admin_operation eq 'LaunchPowerApp'";
 
 type PremiumSku = IOptData['skus'][0];
@@ -265,6 +288,14 @@ export interface IOptLoad {
 
 const runs: { [key: string]: IOptLoad & { at: number } } = {};
 
+/** Einträge eines älteren „Aktualisieren“-Stands oder älter als 15 Minuten freigeben – sonst wächst der Speicher mit jedem Neuladen. */
+function prune(base: string): void {
+  const now = Date.now();
+  const prefix = `${base}|`;
+  Object.keys(runs).forEach(k => { if (k.indexOf(prefix) !== 0 || now - runs[k].at >= CACHE_MS) { delete runs[k]; } });
+  Object.keys(parts).forEach(k => { if (k.indexOf(prefix) !== 0 || now - parts[k].at >= CACHE_MS) { delete parts[k]; } });
+}
+
 /**
  * Startet die Auswertung (oder liefert die laufende bzw. höchstens 15 Minuten alte). reloadKey: geändert
  * (z. B. „Aktualisieren“ im Cockpit) = alles neu laden.
@@ -272,6 +303,7 @@ const runs: { [key: string]: IOptLoad & { at: number } } = {};
 export function startLicenseOptimization(service: DataverseService, graph: MSGraphClientFactory, days: number, reloadKey?: string): IOptLoad {
   const base = `${service.baseUrl.toLowerCase()}|${reloadKey || ''}`;
   const key = `${base}|${days}`;
+  prune(base);
   const hit = runs[key];
   if (hit && Date.now() - hit.at < CACHE_MS) {
     return hit;
@@ -354,6 +386,7 @@ export function startLicenseOptimization(service: DataverseService, graph: MSGra
     return { rows, skus: lic.skus, days, problems, loadedAt: lic.loadedAt, lastPending } as IOptData;
   });
 
+  let historyFailed = false;
   const full = first.then(async d => {
     if (!d.lastPending) {
       return d;
@@ -375,9 +408,14 @@ export function startLicenseOptimization(service: DataverseService, graph: MSGra
     const problems = d.problems.slice();
     try {
       // Nur diese Personen, nur vor dem Zeitraum (der Zeitraum selbst ist schon ausgewertet); der Dienst begrenzt die Parallelität
-      const results = await Promise.all(blocks.map(block => service.getGroupedMax('admin_auditlog', 'admin_userupn',
-        `${LAUNCH_FILTER} and (${block.map(u => `admin_userupn eq '${u.replace(/'/g, "''")}'`).join(' or ')})`, 'admin_creationtime',
-        { field: 'admin_creationtime', from: new Date(Date.now() - LAST_START_DAYS * 86400000), to: since })));
+      // im Hintergrund höchstens 2 Blöcke gleichzeitig; nach dem ersten Fehler keine weiteren Blöcke mehr abfragen
+      let blockFailed = false;
+      const results = await Promise.all(blocks.map(block => inBackground(() => (blockFailed
+        ? Promise.resolve({} as { [upn: string]: string })
+        : service.getGroupedMax('admin_auditlog', 'admin_userupn',
+          `${LAUNCH_FILTER} and (${block.map(u => `admin_userupn eq '${u.replace(/'/g, "''")}'`).join(' or ')})`, 'admin_creationtime',
+          { field: 'admin_creationtime', from: new Date(Date.now() - LAST_START_DAYS * 86400000), to: since })
+          .catch((e: unknown) => { blockFailed = true; throw e; })))));
       results.forEach(res => Object.keys(res).forEach(k => {
         const upn = k.toLowerCase();
         if (!older[upn] || res[k] > older[upn]) {
@@ -385,6 +423,7 @@ export function startLicenseOptimization(service: DataverseService, graph: MSGra
         }
       }));
     } catch (e) {
+      historyFailed = true;
       problems.push(`Letzter App-Start aus dem CoE-Audit-Log nicht lesbar: ${message(e)}`);
     }
     const rows = d.rows.map(r => {
@@ -396,7 +435,11 @@ export function startLicenseOptimization(service: DataverseService, graph: MSGra
 
   const run = { at: Date.now(), first, full };
   runs[key] = run;
-  first.catch(() => { if (runs[key] === run) { delete runs[key]; } });
+  const drop = (): void => { if (runs[key] === run) { delete runs[key]; } };
+  first.catch(drop);
+  // Lauf mit gescheiterten Teilen nicht 15 Minuten festhalten – beim nächsten Öffnen werden nur diese Teile neu versucht
+  Promise.all([pairsP, lastP, appsP, flowsP]).then(rs => { if (rs.some(r => r.value === undefined)) { drop(); } }, drop);
+  full.then(() => { if (historyFailed) { drop(); } }, drop);
   return run;
 }
 

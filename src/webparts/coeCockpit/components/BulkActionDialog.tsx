@@ -44,8 +44,8 @@ export interface IBulkActionDialogProps {
   themeVars: React.CSSProperties;
   /** nach jedem Eintrag (für Protokoll und Anzeige) */
   onItemDone: (item: IActionItem) => void;
-  /** changed: etwas wurde ausgeführt; ran: der Durchgang lief (dann die bearbeiteten Einträge abwählen, den Rest ausgewählt lassen) */
-  onClose: (changed: boolean, ran: boolean) => void;
+  /** changed: etwas wurde ausgeführt; processed: übersprungene bzw. bis zum Ergebnis bearbeitete Einträge – nur diese abwählen */
+  onClose: (changed: boolean, processed: IRecord[]) => void;
 }
 
 /** Gleichzeitige Ausführungen (Admin-Schnittstellen drosseln bei zu vielen parallelen Aufrufen) */
@@ -64,6 +64,8 @@ export const BulkActionDialog: React.FC<IBulkActionDialogProps> = props => {
   const [phase, setPhase] = React.useState<'edit' | 'running' | 'done'>('edit');
   const [results, setResults] = React.useState<IResult[]>([]);
   const stopRef = React.useRef<boolean>(false);
+  /** übersprungene und fertig bearbeitete Einträge (nach „Anhalten“ nicht die, die gar nicht mehr gestartet wurden) */
+  const doneRef = React.useRef<IRecord[]>([]);
 
   // Plan je Datensatz: dieselbe Prüfung wie in der Detailansicht (inkl. Aktionsprotokoll für Environments)
   React.useEffect(() => {
@@ -143,6 +145,7 @@ export const BulkActionDialog: React.FC<IBulkActionDialogProps> = props => {
   const run = async (): Promise<void> => {
     setPhase('running');
     stopRef.current = false;
+    doneRef.current = skipped.map(p => p.record);
     const out: IResult[] = skipped.map(p => ({ name: p.name, ok: false, skipped: true, queued: false, text: p.skip || 'Übersprungen.' }));
     setResults(out.slice());
     await refreshActionTokens(props.tokenFactory);
@@ -172,6 +175,7 @@ export const BulkActionDialog: React.FC<IBulkActionDialogProps> = props => {
         r = { name: p.name, ok: false, skipped: false, queued: false, text: `Protokolleintrag nicht möglich – nicht ausgeführt: ${e instanceof Error ? e.message : String(e)}` };
       }
       out.push(r);
+      doneRef.current.push(p.record);
       setResults(out.slice());
     }, () => stopRef.current);
     setPhase('done');
@@ -189,7 +193,7 @@ export const BulkActionDialog: React.FC<IBulkActionDialogProps> = props => {
   return (
     <Dialog
       hidden={false}
-      onDismiss={() => phase !== 'running' && props.onClose(okCount > 0 || failed.length > 0, phase === 'done')}
+      onDismiss={() => phase !== 'running' && props.onClose(okCount > 0 || failed.length > 0, phase === 'done' ? doneRef.current : [])}
       minWidth={600}
       maxWidth={720}
       dialogContentProps={{
@@ -257,7 +261,7 @@ export const BulkActionDialog: React.FC<IBulkActionDialogProps> = props => {
                 : !confirmOk ? 'Bitte zur Bestätigung LÖSCHEN eintippen.' : undefined} />
         )}
         {phase === 'running' && <DefaultButton text="Anhalten" iconProps={{ iconName: 'Stop' }} onClick={() => { stopRef.current = true; }} />}
-        {phase !== 'running' && <DefaultButton text={phase === 'edit' ? 'Abbrechen' : 'Schließen'} onClick={() => props.onClose(okCount > 0 || failed.length > 0, phase === 'done')} />}
+        {phase !== 'running' && <DefaultButton text={phase === 'edit' ? 'Abbrechen' : 'Schließen'} onClick={() => props.onClose(okCount > 0 || failed.length > 0, phase === 'done' ? doneRef.current : [])} />}
       </DialogFooter>
     </Dialog>
   );

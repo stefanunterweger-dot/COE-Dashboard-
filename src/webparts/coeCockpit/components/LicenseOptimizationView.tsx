@@ -69,25 +69,18 @@ export const LicenseOptimizationView: React.FC<ILicenseOptimizationViewProps> = 
     return () => window.clearTimeout(t);
   }, [search]);
   React.useEffect(() => { setLimit(PAGE); }, [q, status, days]);
-  // Preise erst nach einer kurzen Pause im Browser speichern (nicht bei jedem Tastendruck)
-  const firstPrices = React.useRef<boolean>(true);
-  React.useEffect(() => {
-    if (firstPrices.current) {
-      firstPrices.current = false;
-      return;
-    }
-    const t = window.setTimeout(() => {
-      try {
-        window.localStorage.setItem(PRICE_KEY, JSON.stringify(prices));
-      } catch {
-        // nur für diese Sitzung
-      }
-    }, 500);
-    return () => window.clearTimeout(t);
-  }, [prices]);
 
   const price = (part: string): number => (prices[part] !== undefined ? prices[part] : PREMIUM_SKUS[part] ? PREMIUM_SKUS[part].price : 0);
-  const setPrice = (part: string, v: number): void => setPrices(prev => ({ ...prev, [part]: v }));
+  // sofort im Browser speichern (geht sonst verloren, wenn die Ansicht gleich danach geschlossen wird)
+  const setPrice = (part: string, v: number): void => setPrices(prev => {
+    const next = { ...prev, [part]: v };
+    try {
+      window.localStorage.setItem(PRICE_KEY, JSON.stringify(next));
+    } catch {
+      // nur für diese Sitzung
+    }
+    return next;
+  });
 
   const rows = data ? data.rows : [];
   // Einsparung je Person (Summe der ungenutzten Lizenzen) und Suchtext – einmal je Daten/Preise
@@ -117,7 +110,7 @@ export const LicenseOptimizationView: React.FC<ILicenseOptimizationViewProps> = 
     const esc = (v: string): string => (/[;"\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
     const lines = ['Name;Benutzername;Abteilung;Premium-Lizenzen;Ungenutzt;Premium-App-Starts;Premium-Apps;Zuletzt gestartet;Aktive Flows;Status;Einsparung €/Monat'].concat(visible.map(({ r, saving }) => [
       r.user.name, r.user.upn, r.user.department, r.licenses.map(l => l.name).join(', '), r.licenses.filter(l => l.used === false).map(l => l.name).join(', '),
-      String(r.premiumLaunches), String(r.premiumApps), r.lastLaunch ? formatDate(new Date(r.lastLaunch)) : '', String(r.activeFlows), STATUS_LABEL[r.status], String(saving)
+      String(r.premiumLaunches), String(r.premiumApps), r.lastLaunch ? formatDate(new Date(r.lastLaunch)) : pending ? 'wird ermittelt' : '', String(r.activeFlows), STATUS_LABEL[r.status], String(saving)
     ].map(esc).join(';')));
     downloadText(`Lizenz-Optimierung_${new Date().toISOString().slice(0, 10)}.csv`, '﻿' + lines.join('\r\n'), 'text/csv;charset=utf-8');
   };

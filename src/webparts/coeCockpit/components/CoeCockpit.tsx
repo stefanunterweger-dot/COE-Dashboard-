@@ -314,7 +314,9 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
   /** Bereich, aus dem die Hilfe geöffnet wurde – dort springt die Hilfe hin */
   const [helpFrom, setHelpFrom] = React.useState<string | undefined>(undefined);
   const openHelp = (from?: string): void => {
-    setHelpFrom(from && from !== HELP_KEY ? from : undefined);
+    // Unterseiten des Default Environments gehören zum Navigationspunkt „_default“
+    const area = from && isDefaultEnvKey(from) ? '_default' : from;
+    setHelpFrom(area && area !== HELP_KEY ? area : undefined);
     setActiveKey(HELP_KEY);
   };
   // Breite des Webparts messen: schmale Abschnitte/Handy bekommen die Klasse „narrow“
@@ -2540,11 +2542,11 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
             requestedBy={props.currentUser.displayName}
             themeVars={themeVars}
             onItemDone={() => undefined}
-            onClose={(changed, ran) => {
-              const doneKeys = bulk.records.map(bulkKey);
+            onClose={(changed, processed) => {
+              const doneKeys = processed.map(bulkKey);
               setBulk(undefined);
-              if (ran) {
-                // nur die bearbeiteten Einträge abwählen – bei mehr als 250 bleibt der Rest für den nächsten Durchgang ausgewählt
+              if (doneKeys.length) {
+                // nur die bearbeiteten Einträge abwählen – nach „Anhalten“ und bei mehr als 250 bleibt der Rest ausgewählt
                 setBulkSel(prev => { const n = { ...prev }; doneKeys.forEach(k => { delete n[k]; }); return n; });
               }
               if (changed) {

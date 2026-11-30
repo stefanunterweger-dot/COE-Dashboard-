@@ -76,6 +76,18 @@ Ausgelegt und getestet für etwa 600 Environments und 60.000 Benutzer:
 - „Verwaiste Ressourcen“ lädt Apps, Flows und Solutions gleichzeitig; Filter und Suche werden nur bei Änderungen neu gerechnet.
 - Die DLP-Auswirkungsanalyse prüft Environment-Listen über Nachschlagetabellen statt Listenvergleich (sonst Millionen Vergleiche).
 - Spaltenfilter vergleichen gewählte Werte über Nachschlagetabellen; Werte werden mit einem gemeinsamen Sortierer sortiert.
+- **Betroffen ab Februar 2027:** ab 1.000 Personen einmal `/subscribedSkus` und alle Benutzer mit `assignedLicenses` (statt je Person);
+  Verzeichnis, Audit-Log und Pay-as-you-go laufen sofort parallel; Gruppenmitglieder per Graph-`$batch`; Apps und Berechtigungen je
+  Environment-Paket parallel; Zusammenfassen in einem Durchlauf. Das letzte Ergebnis liegt im Browser (IndexedDB, **je angemeldeter
+  Person getrennt**) und erscheint beim Öffnen sofort mit „Stand: …“; „Aktualisieren“ lädt im Hintergrund, ab 12 Stunden automatisch.
+  Personen und Apps in Seiten zu 300 („Weitere anzeigen“). Bricht ein Lauf ab, werden keine weiteren Teilabfragen mehr gestartet.
+- **Audit-Log-Aggregate:** Teilzeiträume laufen parallel (höchstens 4 je Host); eine funktionierende Fensterbreite wird gemerkt
+  (höchstens 16 Fenster vorab, dichte Zeiträume werden weiter geteilt); volle Seiten ohne Folgelink werden geteilt statt still abgeschnitten.
+- **Lizenz-Optimierung:** Graph und Dataverse parallel; die Tabelle erscheint, bevor „Zuletzt gestartet“ (730 Tage) im Hintergrund
+  feststeht (höchstens 2 Abfragen gleichzeitig, CSV zeigt „wird ermittelt“); 15 Minuten Zwischenspeicher, gescheiterte Teile werden beim
+  nächsten Öffnen neu versucht.
+- **Lizenzen je Benutzer, Copilot-Credits, Dataverse-Speicher:** gespeicherter Stand bzw. Lizenzübersicht sofort, Rest im Hintergrund;
+  Copilot-Credits zeigen die Zeilen sofort und füllen die Details nach (bei Drosselung gemeinsame Pause, betroffenes Environment wird wiederholt).
 
 ## Build
 
@@ -267,8 +279,10 @@ erkennen weder das Cockpit noch der Flow.
 - Erledigte Environment-Aktionen, die das CoE-Inventar noch nicht zeigt, berücksichtigt die Detailansicht schon (Hinweis „Laut Aktionsprotokoll
   erledigt …“) – bis zum nächsten CoE-Sync des Environments. Eine Typ-Umwandlung wird nicht vorweggenommen (Microsoft kann sie noch ablehnen).
 - Pro Ressource immer nur ein offener Auftrag; eine erledigte Environment-Aktion wird 60 Minuten lang nicht noch einmal angeboten (außer danach wurde das
-  Gegenteil erledigt, z. B. Administrationsmodus ein → aus; Aktionen mit Eingaben wie Umbenennen oder Sicherheitsgruppe sind als Korrektur jederzeit möglich).
-  Dieselbe Regel gilt für Sammel-Aktionen; im CoE als gelöscht markierte Einträge werden dort übersprungen.
+  Gegenteil erledigt, z. B. Administrationsmodus ein → aus; Aktionen mit Eingaben wie Umbenennen oder Sicherheitsgruppe sind als Korrektur jederzeit möglich; „Mich als Systemadministrator hinzufügen“
+  gilt je Person und ist nie gesperrt).
+  Dieselbe Regel gilt für Sammel-Aktionen; im CoE als gelöscht markierte Einträge werden dort übersprungen. Nach einem Durchgang (auch nach
+  „Anhalten“) werden nur die bearbeiteten bzw. übersprungenen Einträge abgewählt – der Rest bleibt für den nächsten Durchgang ausgewählt.
   Ein Eintrag, der länger als 15 Minuten auf „In Arbeit“ steht (z. B. Protokoll nicht abgeschlossen), sperrt die Ressource nicht mehr; das Cockpit
   meldet es, wenn ein Protokolleintrag nicht abgeschlossen werden konnte.
 - **Quarantäne:** Das Cockpit setzt im CoE „App Is Quarantined“. Ist im CoE der Flow „Admin | Set app quarantine status“ eingeschaltet, reagiert er darauf

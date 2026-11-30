@@ -280,10 +280,23 @@ export class DirectActionService {
     if (!this.coe || !coeId) {
       return '';
     }
-    let list: { properties?: { roleName?: string; principal?: { type?: string } } }[];
+    interface IPerm { properties?: { roleName?: string; principal?: { type?: string } } }
+    const list: IPerm[] = [];
     try {
-      const text = await adminRequest(() => this.client(POWERAPPS_RESOURCE), POWERAPPS_RESOURCE, 'GET', `${app}/permissions?api-version=2016-11-01`);
-      list = ((text ? JSON.parse(text) : {}) as { value?: typeof list }).value || [];
+      // alle Seiten lesen; nicht sicher vollständig (Seitenlimit, fremder Host, unerwartete Antwort) = nichts schreiben
+      let url = `${app}/permissions?api-version=2016-11-01`;
+      for (let n = 0; url; n++) {
+        if (n >= 50 || (/^https:\/\//i.test(url) && !/^https:\/\/api\.powerapps\.com\//i.test(url))) {
+          return '';
+        }
+        const text = await adminRequest(() => this.client(POWERAPPS_RESOURCE), POWERAPPS_RESOURCE, 'GET', url);
+        const page = JSON.parse(text) as { value?: IPerm[]; nextLink?: string; '@odata.nextLink'?: string };
+        if (!page || !Array.isArray(page.value)) {
+          return '';
+        }
+        page.value.forEach(v => list.push(v));
+        url = String(page.nextLink || page['@odata.nextLink'] || '');
+      }
     } catch {
       return '';
     }

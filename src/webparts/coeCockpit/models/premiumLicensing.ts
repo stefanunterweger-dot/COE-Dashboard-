@@ -313,11 +313,11 @@ function chunks<T>(a: T[], n: number): T[][] {
 }
 
 /** fn für alle Einträge mit höchstens size gleichzeitig; beim ersten Fehler werden keine neuen Einträge mehr begonnen. */
-async function pool<T>(items: T[], size: number, fn: (item: T) => Promise<void>): Promise<void> {
+async function pool<T>(items: T[], size: number, fn: (item: T) => Promise<void>, ctl?: { stop: boolean }): Promise<void> {
   let i = 0;
   let failed = false;
   const worker = async (): Promise<void> => {
-    while (i < items.length && !failed) {
+    while (i < items.length && !failed && !(ctl && ctl.stop)) {
       const item = items[i++];
       try {
         await fn(item);
@@ -474,15 +474,18 @@ function batchUrl(next: string): string {
 
 export async function loadPremiumImpact(service: DataverseService, graphFactory: MSGraphClientFactory | undefined, opts: IPremiumOptions): Promise<IPremiumData> {
   const dirCtl = { stop: false, users: 0, done: false, onPage: () => { /* wird gesetzt */ } };
+  /** Ende des Laufs (Erfolg oder Abbruch): Rollen-Pakete und Audit-Zeiträume nicht weiter laden */
+  const runCtl = { stop: false };
   try {
-    return await loadImpact(service, graphFactory, opts, dirCtl);
+    return await loadImpact(service, graphFactory, opts, dirCtl, runCtl);
   } finally {
+    runCtl.stop = true;
     dirCtl.stop = true; // Verzeichnis im Hintergrund nicht weiterlesen (Fehler oder nicht mehr gebraucht)
   }
 }
 
 async function loadImpact(service: DataverseService, graphFactory: MSGraphClientFactory | undefined, opts: IPremiumOptions,
-  dirCtl: { stop: boolean; users: number; done: boolean; onPage: () => void }): Promise<IPremiumData> {
+  dirCtl: { stop: boolean; users: number; done: boolean; onPage: () => void }, runCtl: { stop: boolean }): Promise<IPremiumData> {
   const warnings: string[] = [];
   // Fortschritt: aktueller Schritt plus parallel laufende Teile
   let stage = '';
@@ -528,7 +531,7 @@ async function loadImpact(service: DataverseService, graphFactory: MSGraphClient
   const pairsP: Promise<{ pairs?: { a: string; b: string; n: number }[]; error?: string }> = service.getGroupedPairs(
     'admin_auditlog', 'admin_userupn', '_admin_applookup_value', "admin_operation eq 'LaunchPowerApp'",
     { field: 'admin_creationtime', from: new Date(since), to: new Date(Date.now() + 86400000) },
-    (done, total) => { bg.auditDone = done; bg.auditTotal = total; report(); }
+    (done, total) => { bg.auditDone = done; bg.auditTotal = total; report(); }, runCtl
   ).then(pairs => ({ pairs }), (e: Error) => ({ error: e && e.message ? e.message : String(e) }));
   const payGoP: Promise<{ [envId: string]: string }> = opts.payGo ? opts.payGo().catch(() => ({})) : Promise.resolve({});
 
@@ -614,7 +617,7 @@ async function loadImpact(service: DataverseService, graphFactory: MSGraphClient
       await loadComplete(part, loadApps, 'Apps', warnings, takeApps);
       chunksDone++;
       chunkProgress();
-    }),
+    }, runCtl),
     pool(envChunks, DV_POOL, async part => {
       try {
         await loadComplete(part, loadRoles, 'Berechtigungen', warnings, takeRoles);
@@ -625,7 +628,7 @@ async function loadImpact(service: DataverseService, graphFactory: MSGraphClient
       }
       chunksDone++;
       chunkProgress();
-    })
+    }, runCtl)
   ]);
   if (roleChunksFailed) {
     warnings.push(`Berechtigungen konnten nicht vollständig geladen werden: ${roleError}`);

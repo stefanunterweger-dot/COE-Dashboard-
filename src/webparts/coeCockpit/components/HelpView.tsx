@@ -131,7 +131,7 @@ const GLOSSARY: IEntry[] = [
   { title: 'Connector', text: 'Schnittstelle zu einem Dienst (SharePoint, Outlook, SQL Server …). Standard-Connectors sind in Microsoft 365 enthalten, Premium-Connectors brauchen eine Premium-Lizenz, Custom Connectors sind selbst gebaut.' },
   { title: 'DLP-Richtlinie', text: 'Data Loss Prevention: legt fest, welche Connectors gemeinsam in einer App oder einem Flow verwendet werden dürfen (Gruppe „Business“ bzw. „Non-Business“) und welche ganz blockiert sind. Verhindert z. B., dass Firmendaten per HTTP nach außen geschickt werden.' },
   { title: 'Quarantäne (App)', text: 'Die App bleibt erhalten, aber Benutzer können sie nicht mehr starten. Maker können sie weiter bearbeiten. Jederzeit aufhebbar.' },
-  { title: 'Administrationsmodus', text: 'Nur System-Administratoren können das Environment verwenden – z. B. für Wartung. Hintergrundvorgänge (Flows) können zusätzlich angehalten werden.' },
+  { title: 'Administrationsmodus', text: 'Nur System-Administratoren und System Customizer können sich am Environment anmelden – alle anderen sind ausgesperrt (z. B. für Wartung). Hintergrundvorgänge (Flows) können zusätzlich angehalten werden.' },
   { title: 'Deaktiviertes Environment', text: 'Niemand kann das Environment verwenden, Apps und Flows laufen nicht – die Daten bleiben aber erhalten. Erst nach 30 Tagen im deaktivierten Zustand lässt es sich im Cockpit löschen.' },
   { title: 'Sicherheitsgruppe', text: 'Eine Entra-ID-Gruppe, die festlegt, wer ein Environment überhaupt betreten darf.' },
   { title: 'System-Administrator', text: 'Die höchste Sicherheitsrolle innerhalb eines Dataverse-Environments.' },
@@ -280,7 +280,7 @@ const HelpView: React.FC<IHelpViewProps> = props => {
     { title: `SharePoint-Gruppe „${access.groupName}“`, icon: 'Group', text: 'Legt fest, wer im Cockpit Aktionen ausführen und das Aktionsprotokoll sehen darf. Die Gruppe wird von den Besitzern dieser SharePoint-Seite gepflegt.' },
     { title: 'Rolle „Power Platform Administrator“ (oder „Globaler Administrator“)', icon: 'Permissions', text: 'Wird für alle Aktionen und die Live-Bereiche gebraucht. Ist sie per PIM nur „berechtigt“, aktivierst du sie rechts oben über das Rollen-Abzeichen → „Meine Rollen“ mit kurzer Begründung. Läuft sie ab, verschwinden die Aktions-Schaltflächen wieder.' },
     { title: 'Schreibrechte im CoE-Dataverse', icon: 'Edit', text: 'Optional: Damit trägt das Cockpit Änderungen sofort im CoE-Inventar nach (Rolle „Power Platform Admin SR“ mit Schreibrecht auf alle Datensätze).' },
-    { title: 'Was das Cockpit nie tut', icon: 'Lock', text: 'Es arbeitet immer mit deinem eigenen, angemeldeten Konto – ohne gespeicherte Passwörter oder geheime Schlüssel. Was du in den Admin-Portalen nicht darfst, darfst du auch hier nicht.' }
+    { title: 'Mit welchem Konto das Cockpit arbeitet', icon: 'Lock', text: 'Alle Aktionen außer „Solution löschen“ laufen mit deinem eigenen, angemeldeten Konto – ohne gespeicherte Passwörter oder geheime Schlüssel; was du in den Admin-Portalen nicht darfst, darfst du auch hier nicht. „Solution löschen“ braucht Rechte im jeweiligen Environment und wird deshalb vom Flow „CoE Cockpit | Aktion ausführen“ mit dessen Dienstkonto ausgeführt. Der Flow prüft die Mitgliedschaft in der Admin-Gruppe – deshalb nur vertrauenswürdige Admins in die Gruppe aufnehmen.' }
   ].filter(e => matches(q, 'rollen berechtigungen', e.title, e.text));
 
   const sections: { id: string; title: string; icon: string; empty: boolean }[] = [

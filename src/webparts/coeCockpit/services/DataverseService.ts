@@ -434,7 +434,7 @@ export class DataverseService {
    * bei 5.000 Ergebnisgruppen weiter geteilt; onProgress meldet erledigte und bekannte Teilzeiträume.
    */
   public async getGroupedPairs(logicalName: string, fieldA: string, fieldB: string, filter?: string, window?: IDateWindow,
-    onProgress?: (done: number, total: number) => void): Promise<{ a: string; b: string; n: number }[]> {
+    onProgress?: (done: number, total: number) => void, cancel?: { stop: boolean }): Promise<{ a: string; b: string; n: number }[]> {
     const meta = await this.getEntityMeta(logicalName);
     const norm = (v: unknown): string => String(v === null || v === undefined ? '' : v).toLowerCase();
     // Ein gemeinsamer Sammler für alle Teilzeiträume (statt Kopien und Zusammenführen je Ebene)
@@ -455,7 +455,7 @@ export class DataverseService {
     const apply = (f: string | undefined): string => `${f ? `filter(${f})/` : ''}groupby((${fieldA},${fieldB}),aggregate($count as n))`;
     try {
       if (window) {
-        await this._aggregateWindows(meta.entitySetName, filter, window, apply, collect, onProgress);
+        await this._aggregateWindows(meta.entitySetName, filter, window, apply, collect, onProgress, cancel);
       } else {
         collect(await this._aggregateRows(meta.entitySetName, apply(filter), false));
       }
@@ -489,7 +489,7 @@ export class DataverseService {
    * Per OData-Aggregation; Rückfall: Datensätze laden und im Browser auswerten. Zeitraum: wie getGroupedPairs.
    */
   public async getGroupedMax(logicalName: string, groupField: string, filter: string | undefined, maxField: string, window?: IDateWindow,
-    onProgress?: (done: number, total: number) => void): Promise<{ [value: string]: string }> {
+    onProgress?: (done: number, total: number) => void, cancel?: { stop: boolean }): Promise<{ [value: string]: string }> {
     const meta = await this.getEntityMeta(logicalName);
     const keep = (out: { [value: string]: string }, k: unknown, v: unknown): void => {
       const key = String(k === null || k === undefined ? '' : k).toLowerCase();
@@ -508,7 +508,7 @@ export class DataverseService {
     const apply = (f: string | undefined): string => `${f ? `filter(${f})/` : ''}groupby((${groupField}),aggregate(${maxField} with max as m))`;
     try {
       if (window) {
-        await this._aggregateWindows(meta.entitySetName, filter, window, apply, collect, onProgress);
+        await this._aggregateWindows(meta.entitySetName, filter, window, apply, collect, onProgress, cancel);
       } else {
         collect(await this._aggregateRows(meta.entitySetName, apply(filter), false));
       }
@@ -631,11 +631,15 @@ export class DataverseService {
    * in solche Fenster geteilt (keine fehlschlagenden Abfragen); alle Fenster laufen parallel (begrenzt je Host).
    */
   private async _aggregateWindows(entitySet: string, filter: string | undefined, win: IDateWindow, apply: (f: string | undefined) => string,
-    collect: (rows: IRecord[]) => void, onProgress?: (done: number, total: number) => void): Promise<void> {
-    const key = `${this.baseUrl.toLowerCase()}|${entitySet}|${win.field}|${filter || ''}`;
-    const span = DataverseService._readAggSpan(key);
+    collect: (rows: IRecord[]) => void, onProgress?: (done: number, total: number) => void, cancel?: { stop: boolean }): Promise<void> {
+    // Schlüssel mit der Aggregation: Paare (Person × App) und Höchstwerte (Person) haben verschiedene Dichten
+    const key = `${this.baseUrl.toLowerCase()}|${entitySet}|${win.field}|${filter || ''}|${apply(undefined)}`;
     const from = win.from.getTime();
     const to = win.to.getTime();
+    const saved = DataverseService._readAggSpan(key);
+    // höchstens 16 Fenster vorab – dichte Fenster halbiert _splitWindow weiter (sonst würde die kleinste je nötige Breite
+    // auch auf ruhige Zeiträume angewendet und vervielfacht die Zahl der Abfragen)
+    const span = saved > 0 ? Math.max(saved, Math.ceil((to - from) / 16)) : 0;
     const parts: IDateWindow[] = [];
     if (span > 0 && span < to - from) {
       for (let t = from; t < to; t += span) {
@@ -644,12 +648,16 @@ export class DataverseService {
     } else {
       parts.push(win);
     }
-    const state: { done: number; total: number; split: boolean; okSpan: number; stop: boolean; onProgress?: (done: number, total: number) => void } = { done: 0, total: parts.length, split: false, okSpan: 0, stop: false, onProgress };
+    const state: { done: number; total: number; split: boolean; okSpan: number; stop: boolean; cancel?: { stop: boolean }; onProgress?: (done: number, total: number) => void } = { done: 0, total: parts.length, split: false, okSpan: 0, stop: false, cancel, onProgress };
     try {
       await Promise.all(parts.map(p => this._splitWindow(entitySet, filter, p, apply, collect, state, 0)));
     } catch (e) {
       state.stop = true; // noch wartende Fenster nicht mehr abfragen
       throw e;
+    }
+    if (cancel && cancel.stop) {
+      // vom Aufrufer abgebrochen: Ergebnis ist unvollständig – nie als vollständig zurückgeben
+      throw new Error('Abgebrochen');
     }
     if (state.split && state.okSpan > 0) {
       DataverseService._writeAggSpan(key, state.okSpan);
@@ -662,15 +670,15 @@ export class DataverseService {
    */
   private async _splitWindow(entitySet: string, filter: string | undefined, win: IDateWindow, apply: (f: string | undefined) => string,
     collect: (rows: IRecord[]) => void,
-    state: { done: number; total: number; split: boolean; okSpan: number; stop: boolean; onProgress?: (done: number, total: number) => void }, depth: number): Promise<void> {
-    if (state.stop) {
+    state: { done: number; total: number; split: boolean; okSpan: number; stop: boolean; cancel?: { stop: boolean }; onProgress?: (done: number, total: number) => void }, depth: number): Promise<void> {
+    if (state.stop || (state.cancel && state.cancel.stop)) {
       return;
     }
     let rows: IRecord[] | undefined;
     let error: unknown;
     await this._aggAcquire();
     try {
-      if (!state.stop) {
+      if (!state.stop && !(state.cancel && state.cancel.stop)) {
         rows = await this._aggregateRows(entitySet, apply(windowFilter(filter, win)), true);
       }
     } catch (e) {

@@ -66,6 +66,8 @@ export const UserLicensesView: React.FC<IUserLicensesViewProps> = props => {
       (e: unknown) => {
         if (mounted.current) {
           setError(e instanceof LicenseLoadError ? e : new LicenseLoadError(e instanceof Error ? e.message : String(e), 'failed'));
+          // die Vorschau gibt es nur, solange Benutzer gelesen werden
+          setPartial(undefined);
           setLoading(false);
         }
       }

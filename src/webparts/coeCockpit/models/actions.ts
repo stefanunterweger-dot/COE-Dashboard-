@@ -362,7 +362,8 @@ const ENV_OPPOSITE: { [code: string]: string } = {
  * das Gegenteil erledigt, oder die Aktion hat Eingaben (Name, Gruppe …) – eine Wiederholung ist dann eine Korrektur.
  */
 export function recentEnvAction(items: IActionItem[] | undefined, envId: string, code: ActionCode, now: number = Date.now()): IActionItem | undefined {
-  if (ACTION_PARAM[code] || code.indexOf('env') !== 0) {
+  // „Mich als Systemadministrator hinzufügen“ wirkt nur für die angemeldete Person und ist wiederholbar – keine Sperre
+  if (ACTION_PARAM[code] || code === 'envselfadmin' || code.indexOf('env') !== 0) {
     return undefined;
   }
   const all = items || [];
@@ -397,15 +398,24 @@ const ENV_EFFECT: { [code: string]: IRecord } = {
  */
 export function withEnvActions(r: IRecord, items: IActionItem[], envId: string, now: number = Date.now()): { record: IRecord; applied: IActionItem[] } {
   const modified = Date.parse(String(r.modifiedon || ''));
+  const written = (i: IActionItem): boolean => (i.result || '').indexOf(COE_WRITTEN) >= 0;
   // „Geändert am“ durch das eigene Nachziehen ins CoE ist kein Sync – sonst fielen frühere, nicht nachgezogene Aktionen weg
   const ownWrite = !isNaN(modified) && items.some(i => i.resourceType === 'environment' && sameId(i.resourceId, envId)
-    && i.status === 'Erledigt' && (i.result || '').indexOf(COE_WRITTEN) >= 0 && Math.abs(modified - itemTime(i)) < 5 * 60000);
+    && i.status === 'Erledigt' && written(i) && Math.abs(modified - itemTime(i)) < 5 * 60000);
   const synced = ownWrite ? NaN : modified;
-  const applied = items
-    .filter(i => i.resourceType === 'environment' && sameId(i.resourceId, envId) && i.status === 'Erledigt' && !!ENV_EFFECT[i.action])
+  const done = items.filter(i => i.resourceType === 'environment' && sameId(i.resourceId, envId) && i.status === 'Erledigt'
+    && !!ENV_EFFECT[i.action] && !isNaN(itemTime(i)));
+  // früher selbst ins CoE geschrieben: steht im Datensatz – oder ein späterer Sync hat es mit dem echten Zustand überschrieben
+  const inRecord = (i: IActionItem): boolean => ownWrite && written(i) && itemTime(i) + 30 * 60000 <= modified;
+  const touches = (a: string, b: string): boolean => Object.keys(ENV_EFFECT[a]).some(f => f in ENV_EFFECT[b]);
+  const applied = done
     .filter(i => {
       const t = itemTime(i);
-      return !isNaN(t) && (isNaN(synced) ? now - t < DAY_MS : synced < t + 30 * 60000);
+      if (!isNaN(synced)) {
+        return synced < t + 30 * 60000;
+      }
+      return now - t < DAY_MS && !inRecord(i)
+        && !done.some(j => inRecord(j) && itemTime(j) > t && touches(i.action, j.action));
     })
     .sort((a, b) => itemTime(a) - itemTime(b));
   if (!applied.length) {
