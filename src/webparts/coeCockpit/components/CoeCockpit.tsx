@@ -50,7 +50,7 @@ import { STORAGE_KEY } from '../models/storage';
 import { StorageView } from './StorageView';
 import { DLP_KEY } from '../models/dlp';
 import { DlpView } from './DlpView';
-import { loadPipelineIndex, PIPELINES_KEY } from '../models/pipelineHosts';
+import { dropHostScan, loadPipelineIndex, PIPELINES_KEY, readHostScan, resetPipelineCache } from '../models/pipelineHosts';
 import { PipelinesView } from './PipelinesView';
 import { MESSAGES_KEY } from '../models/messageCenter';
 import { MessageCenterView } from './MessageCenterView';
@@ -386,6 +386,11 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
         setRoleChecking(false);
         // Rolle wurde aktiv bzw. ist abgelaufen: Ansichten und Zugriffsprüfungen mit den neuen Tokens neu laden
         if (fresh && prev && prev !== st.state && (prev === 'active' || st.state === 'active')) {
+          // eine mit der alten Rolle laufende Pipelines-Suche nicht weiterverwenden; ein gemerktes Ergebnis mit verweigerten
+          // Environments (ohne Rolle entstanden) verwerfen, wenn die Rolle jetzt aktiv ist
+          const cachedScan = readHostScan();
+          resetPipelineCache(st.state === 'active' && !!cachedScan && cachedScan.denied > 0);
+          dropHostScan();
           setReloadTick(t => t + 1);
         }
       },
@@ -1343,10 +1348,12 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
     if (pipelinesPrefetched.current === key) {
       return undefined;
     }
-    // etwas später starten, damit Übersicht und Tabellen zuerst laden
+    // etwas später starten, damit Übersicht und Tabellen zuerst laden; nur, wenn noch kein gültiges Suchergebnis im Browser liegt
     const t = window.setTimeout(() => {
       pipelinesPrefetched.current = key;
-      loadPipelines().catch(() => undefined);
+      if (!readHostScan()) {
+        loadPipelines().catch(() => undefined);
+      }
     }, 15000);
     return () => window.clearTimeout(t);
   }, [service, props.showPipelineHosts, props.pipelinesHostUrl, adminRoleActive, loadPipelines]);

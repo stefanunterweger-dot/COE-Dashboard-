@@ -85,6 +85,14 @@ function releaseSlot(s: IHostSlots): void {
   }
 }
 
+/** Antwort abwarten, höchstens ms Millisekunden (danach Fehler „Zeitüberschreitung“, Status 0 = nicht erreichbar). */
+function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = window.setTimeout(() => reject(new Error(`Zeitüberschreitung (keine Antwort nach ${Math.round(ms / 1000)} s)`)), ms);
+    p.then(v => { window.clearTimeout(timer); resolve(v); }, e => { window.clearTimeout(timer); reject(e); });
+  });
+}
+
 /** Wartezeit vor dem nächsten Versuch: Retry-After (Sekunden oder Datum), sonst 1, 2, 4, 8 s (+ Zufall), höchstens 30 s. */
 function retryDelay(res: HttpClientResponse, attempt: number): number {
   const header = res.headers ? res.headers.get('Retry-After') : null;
@@ -219,8 +227,11 @@ export class DataverseService {
   private _countMode: CountMode | undefined;
   private _tables: Promise<ITableInfo[]> | undefined;
 
-  /** maxRetries: Wiederholungen bei 429/5xx (weniger z. B. bei der Suche über viele Environments). */
-  constructor(factory: AadHttpClientFactory, environmentUrl: string, private _maxRetries: number = MAX_RETRIES) {
+  /**
+   * maxRetries: Wiederholungen bei 429/5xx (weniger z. B. bei der Suche über viele Environments).
+   * timeoutMs: Höchstdauer je Anfrage (Token + Antwort, ohne Wartezeit in der Warteschlange) – 0 = ohne Grenze.
+   */
+  constructor(factory: AadHttpClientFactory, environmentUrl: string, private _maxRetries: number = MAX_RETRIES, private _timeoutMs: number = 0) {
     this._factory = factory;
     this.baseUrl = environmentUrl.trim().replace(/\/+$/, '');
   }
@@ -771,9 +782,10 @@ export class DataverseService {
       await acquireSlot(slots);
       let wait = 0;
       try {
-        const res: HttpClientResponse = method === 'GET'
-          ? await client.get(url, AadHttpClient.configurations.v1, options)
-          : await client.fetch(url, AadHttpClient.configurations.v1, { ...options, method });
+        const call = method === 'GET'
+          ? client.get(url, AadHttpClient.configurations.v1, options)
+          : client.fetch(url, AadHttpClient.configurations.v1, { ...options, method });
+        const res: HttpClientResponse = this._timeoutMs > 0 ? await withTimeout(call, this._timeoutMs) : await call;
         const retry = res.status === 429 || (method !== 'POST' && RETRY_IDEMPOTENT.indexOf(res.status) >= 0);
         if (!retry || attempt >= this._maxRetries) {
           return await handle(res);

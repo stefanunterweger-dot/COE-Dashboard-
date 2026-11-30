@@ -96,6 +96,8 @@ export function resetPipelineCache(scanToo: boolean = false): void {
   dataCache = {};
   indexCache = undefined;
   if (scanToo) {
+    // eine laufende Suche nicht weiterverwenden (z. B. noch ohne aktive Rolle gestartet) – die nächste startet neu
+    scanRun = undefined;
     try {
       window.localStorage.removeItem(CACHE_KEY);
     } catch {
@@ -176,14 +178,10 @@ export async function scanHosts(factory: AadHttpClientFactory, envs: ICoeEnv[], 
   const worker = async (): Promise<void> => {
     for (let e = queue.shift(); e && alive(); e = queue.shift()) {
       try {
-        // nur eine Wiederholung: gesperrte oder schlafende Environments sollen die Suche nicht minutenlang aufhalten
-        const svc = new DataverseService(factory, e.url, 1);
-        let timer = 0;
-        const timeout = new Promise<never>((_resolve, reject) => {
-          timer = window.setTimeout(() => reject(new Error('Zeitüberschreitung')), SCAN_TIMEOUT_MS);
-        });
-        const rows = await Promise.race([svc.query('deploymentenvironments', ['deploymentenvironmentid'], undefined, 1), timeout])
-          .then(r => { window.clearTimeout(timer); return r; }, err => { window.clearTimeout(timer); throw err; });
+        // nur eine Wiederholung und Zeitlimit je Anfrage: gesperrte, schlafende oder hängende Environments sollen die Suche nicht
+        // aufhalten (die Wartezeit in der Warteschlange – z. B. am CoE-Host, den auch die Ansichten nutzen – zählt nicht mit)
+        const svc = new DataverseService(factory, e.url, 1, SCAN_TIMEOUT_MS);
+        const rows = await svc.query('deploymentenvironments', ['deploymentenvironmentid'], undefined, 1);
         if (rows.length) {
           found.push({ url: e.url.replace(/\/+$/, ''), name: e.displayName, coeId: e.coeId, configured: false });
         }
@@ -220,11 +218,12 @@ let scanRun: { p: Promise<IHostScan>; done: number; total: number; listeners: ((
 export function sharedScan(factory: AadHttpClientFactory, envs: ICoeEnv[], onProgress?: (done: number, total: number) => void): Promise<IHostScan> {
   if (!scanRun) {
     const run = { p: Promise.resolve(undefined as unknown as IHostScan), done: 0, total: hostCandidates(envs).length, listeners: [] as ((done: number, total: number) => void)[] };
+    // Wird die Suche ersetzt („Hosts neu suchen“, Rolle geändert), hört sie auf; wer auf sie wartet, bekommt das Ergebnis der neuen
     run.p = scanHosts(factory, envs, (done, total) => {
       run.done = done;
       run.total = total;
       run.listeners.forEach(l => { try { l(done, total); } catch { /* Anzeige nicht mehr vorhanden */ } });
-    });
+    }, () => scanRun === run).then(r => (scanRun && scanRun !== run ? scanRun.p : r));
     scanRun = run;
     const clear = (): void => { if (scanRun === run) { scanRun = undefined; } };
     run.p.then(clear, clear);
@@ -234,6 +233,11 @@ export function sharedScan(factory: AadHttpClientFactory, envs: ICoeEnv[], onPro
     onProgress(scanRun.done, scanRun.total);
   }
   return scanRun.p;
+}
+
+/** Laufende Suche verwerfen (z. B. Rolle geändert) – sie hört auf, die nächste Anfrage startet eine neue. */
+export function dropHostScan(): void {
+  scanRun = undefined;
 }
 
 /** Hosts aus Einstellung (Pipelines-Host der Webpart-Einstellungen) und Suche, ohne Doppelte. */
