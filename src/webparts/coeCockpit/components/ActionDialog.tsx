@@ -11,7 +11,7 @@ import { Link } from '@fluentui/react/lib/Link';
 import { AadTokenProviderFactory } from '@microsoft/sp-http';
 import styles from './CoeCockpit.module.scss';
 import { IRecord } from '../models/ITableConfig';
-import { ACTION_HINT, ACTION_LABEL, ActionCode, ActionStatus, FINAL_STATUS, IActionItem, IActionRequest, resourceOf } from '../models/actions';
+import { ACTION_HINT, ACTION_LABEL, ActionCode, ActionStatus, ENV_DELETE_AFTER_DAYS, envDisabledSince, FINAL_STATUS, IActionItem, IActionRequest, resourceOf } from '../models/actions';
 import { ActionService } from '../services/ActionService';
 import { DataverseService } from '../services/DataverseService';
 import { DirectActionError, DirectActionService, FLOW_RESOURCE, POWERAPPS_RESOURCE, runsDirect } from '../services/DirectActionService';
@@ -53,7 +53,7 @@ export const ACTION_TIMING = { pollMs: 5000, maxMs: 5 * 60000 };
 
 interface IPrincipal { id: string; name: string; sub: string; isGroup: boolean }
 
-const DANGER: ActionCode[] = ['delete', 'quarantine', 'flowoff', 'envdisable', 'envmanaged', 'soldelete'];
+const DANGER: ActionCode[] = ['delete', 'quarantine', 'flowoff', 'envdisable', 'envmanaged', 'envunmanaged', 'envdelete', 'envtoprod', 'envtosandbox', 'soldelete'];
 
 export const ActionDialog: React.FC<IActionDialogProps> = props => {
   const { target } = props;
@@ -69,6 +69,8 @@ export const ActionDialog: React.FC<IActionDialogProps> = props => {
   const [error, setError] = React.useState<string>('');
   const [logProblem, setLogProblem] = React.useState<string>('');
   const [role, setRole] = React.useState<RoleState | undefined>(undefined);
+  /** „Environment löschen“: Name zur Bestätigung eintippen */
+  const [confirmName, setConfirmName] = React.useState<string>('');
   const pollRef = React.useRef<number>(0);
 
   React.useEffect(() => {
@@ -86,6 +88,7 @@ export const ActionDialog: React.FC<IActionDialogProps> = props => {
     setError('');
     setLogProblem('');
     setRole(undefined);
+    setConfirmName('');
     pollRef.current++;
     // Direkte Aktionen laufen mit den eigenen Rechten – ist die Admin-Rolle (PIM) gerade aktiv?
     if (props.tokenFactory && runsDirect(target.code)) {
@@ -171,7 +174,9 @@ export const ActionDialog: React.FC<IActionDialogProps> = props => {
   const typedMail = !picked && isMailAddress(query.trim()) ? query.trim() : '';
   const targetOk = !needsPerson ? (code !== 'removeuser' || !!picked) : (!!picked || !!typedMail);
   const reasonOk = reason.trim().length >= 5;
-  const canSend = phase === 'edit' && targetOk && reasonOk;
+  const needsConfirm = code === 'envdelete';
+  const confirmOk = !needsConfirm || (!!res.name.trim() && confirmName.trim().toLowerCase() === res.name.trim().toLowerCase());
+  const canSend = phase === 'edit' && targetOk && reasonOk && confirmOk;
   const final = !!item && FINAL_STATUS.indexOf(item.status) >= 0;
   const direct = runsDirect(code);
 
@@ -223,7 +228,19 @@ export const ActionDialog: React.FC<IActionDialogProps> = props => {
       await refreshTokens(props.tokenFactory, [POWERAPPS_RESOURCE, FLOW_RESOURCE, PPAPI_RESOURCE, 'https://graph.microsoft.com']).catch(() => undefined);
     }
     try {
-      const r = await props.direct!.run(request);
+      let toRun: IActionRequest = request;
+      if (request.action === 'envdelete') {
+        // 30-Tage-Regel unmittelbar vor dem Löschen noch einmal am Aktionsprotokoll prüfen (nicht nur an der Anzeige) – „jetzt“ ist
+        // die Serverzeit des eben angelegten Protokolleintrags, nicht die PC-Uhr
+        const logged = await props.actions.get(id).catch(() => undefined);
+        const serverNow = logged ? Date.parse(logged.created) : NaN;
+        if (isNaN(serverNow)) {
+          throw new DirectActionError('rejected', 'Die Serverzeit des Protokolleintrags ist nicht lesbar – ohne sie wird die 30-Tage-Frist nicht bestätigt, nicht gelöscht.');
+        }
+        const since = await ensureDisabledLongEnough(request.resourceId, serverNow);
+        toRun = { ...request, disabledSince: since.getTime() };
+      }
+      const r = await props.direct!.run(toRun);
       status = 'Erledigt';
       result = `${r.text}${r.note}`;
     } catch (e) {
@@ -244,6 +261,24 @@ export const ActionDialog: React.FC<IActionDialogProps> = props => {
     setItem(done);
     setLogProblem(problem);
     setPhase('done');
+  };
+
+  /** Löschen nur, wenn das Environment laut Aktionsprotokoll seit mindestens 30 Tagen deaktiviert ist. */
+  const ensureDisabledLongEnough = async (envId: string, now: number): Promise<Date> => {
+    const items = await props.actions.listFor(envId, ['envdisable', 'envenable']).catch(() => undefined);
+    if (!items) {
+      throw new DirectActionError('rejected', 'Das Aktionsprotokoll ist nicht lesbar – ohne Nachweis, seit wann das Environment deaktiviert ist, wird nicht gelöscht.');
+    }
+    const since = envDisabledSince(items, envId);
+    const fmt = new Intl.DateTimeFormat('de-AT', { day: '2-digit', month: '2-digit', year: 'numeric' });
+    if (!since) {
+      throw new DirectActionError('rejected', 'Laut Aktionsprotokoll ist das Environment nicht (mehr) nachweisbar über das Cockpit deaktiviert – Löschen abgelehnt.');
+    }
+    const allowed = since.getTime() + ENV_DELETE_AFTER_DAYS * 24 * 3600000;
+    if (now < allowed) {
+      throw new DirectActionError('rejected', `Deaktiviert erst am ${fmt.format(since)} – löschen frühestens ab ${fmt.format(new Date(allowed))}.`);
+    }
+    return since;
   };
 
   const send = (): void => {
@@ -360,6 +395,18 @@ export const ActionDialog: React.FC<IActionDialogProps> = props => {
           />
         )}
 
+        {phase === 'edit' && needsConfirm && (
+          <TextField
+            label="Zur Bestätigung den Namen des Environments eintippen"
+            required={true}
+            value={confirmName}
+            onChange={(_e, v) => setConfirmName(v || '')}
+            placeholder={res.name}
+            data-env-confirm="1"
+            description={`Genau „${res.name}“ – erst dann lässt sich das Löschen ausführen.`}
+          />
+        )}
+
         {phase === 'edit' && (
           <TextField
             label="Begründung"
@@ -400,7 +447,8 @@ export const ActionDialog: React.FC<IActionDialogProps> = props => {
       <DialogFooter>
         {phase === 'edit' && (
           <PrimaryButton text={direct ? 'Ausführen' : 'Auftrag senden'} iconProps={{ iconName: direct ? 'LightningBolt' : 'Send' }} disabled={!canSend || (direct && !props.direct)} onClick={send}
-            title={!reasonOk ? 'Bitte eine Begründung angeben (mind. 5 Zeichen).' : !targetOk ? 'Bitte Person bzw. Freigabe wählen.' : undefined} />
+            title={!reasonOk ? 'Bitte eine Begründung angeben (mind. 5 Zeichen).' : !targetOk ? 'Bitte Person bzw. Freigabe wählen.'
+              : !confirmOk ? 'Bitte zur Bestätigung den Namen des Environments eintippen.' : undefined} />
         )}
         <DefaultButton text={phase === 'edit' ? 'Abbrechen' : 'Schließen'} disabled={phase === 'sending' || (direct && phase === 'waiting')} onClick={() => { pollRef.current++; props.onDismiss(); }} />
       </DialogFooter>

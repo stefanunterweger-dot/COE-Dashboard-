@@ -4,18 +4,21 @@ import { displayValue, rawValue } from '../utils/format';
 
 /**
  * Verwaiste Ressourcen aus dem CoE: Apps und Flows, deren Besitzer laut CoE nicht mehr im Unternehmen ist
- * („App is Orphaned“ / „Flow is Orphaned“ = Yes). Grundlage für die Neuzuweisung im Cockpit.
+ * („App is Orphaned“ / „Flow is Orphaned“ = Yes), dazu nicht verwaltete Solutions, deren Ersteller laut CoE nicht mehr
+ * aktiv ist (Maker „Account Enabled“ = Nein). Grundlage für Neuzuweisen, Deaktivieren und Löschen im Cockpit.
  */
 export const ORPHANS_KEY = 'orphans';
 
 export interface IOrphan {
   /** eindeutiger Schlüssel (Typ + CoE-ID) */
   key: string;
-  type: 'app' | 'flow';
-  logicalName: 'admin_app' | 'admin_flow';
+  type: 'app' | 'flow' | 'solution';
+  logicalName: 'admin_app' | 'admin_flow' | 'admin_solution';
   record: IRecord;
   name: string;
   environment: string;
+  /** CoE-ID des Environments (für den Filter) */
+  environmentId: string;
   /** ehemaliger Besitzer */
   ownerId: string;
   ownerName: string;
@@ -43,9 +46,42 @@ const APP_TABLE: ITableConfig = {
     { field: 'admin_appmodifiedon', label: 'Geändert', type: 'date' },
     { field: 'admin_issolutionapp', label: 'In Solution', type: 'boolean' },
     { field: 'admin_appsharedusers', label: 'Freigegeben (User)', type: 'number' },
-    { field: 'admin_powerappstype', label: 'App-Typ', type: 'choice' }
+    { field: 'admin_powerappstype', label: 'App-Typ', type: 'choice' },
+    // für Deaktivieren (Quarantäne) und „Löschen erst nach Quarantäne“
+    { field: 'admin_appisquarantined', label: 'In Quarantäne', type: 'boolean' },
+    { field: 'admin_quarantineapp', label: 'Quarantäne', type: 'boolean' }
   ]
 };
+/** Spalten, die ältere CoE-Versionen nicht haben – ihr Fehlen ist kein Hinweis wert. */
+const OPTIONAL = ['admin_appisquarantined', 'admin_quarantineapp', 'admin_solutiondisplayname', 'admin_solutionenvtguid', 'admin_solutionenvtobjectguidstring'];
+
+const SOLUTION_TABLE: ITableConfig = {
+  key: '_orphan_solutions', title: 'Verwaiste Solutions', logicalName: 'admin_solution', icon: 'Package', strictFilter: true,
+  filter: 'admin_solutiondeleted ne true and admin_solutionismanaged eq false',
+  columns: [
+    { field: 'admin_name', label: 'Name', type: 'title' },
+    { field: 'admin_solutiondisplayname', label: 'Anzeigename', type: 'text' },
+    { field: '_admin_solutioncreator_value', label: 'Ersteller', type: 'person' },
+    { field: '_admin_solutionenvironment_value', label: 'Environment', type: 'text' },
+    { field: 'admin_solutionpublisher', label: 'Herausgeber', type: 'text' },
+    { field: 'admin_solutionismanaged', label: 'Verwaltet', type: 'boolean' },
+    { field: 'admin_solutionenvtguid', label: 'Solution-ID', type: 'text' },
+    { field: 'admin_solutionenvtobjectguidstring', label: 'Solution-Objekt', type: 'text' },
+    { field: 'modifiedon', label: 'Geändert', type: 'date' }
+  ]
+};
+const DEPARTED_TABLE: ITableConfig = {
+  key: '_orphan_departed', title: 'Ausgeschiedene Maker', logicalName: 'admin_maker', icon: 'People', strictFilter: true,
+  filter: 'admin_accountenabled eq false',
+  columns: [{ field: 'admin_displayname', label: 'Name', type: 'title' }]
+};
+const ENV_URLS: ITableConfig = {
+  key: '_orphan_envurls', title: 'Environments', logicalName: 'admin_environment', icon: 'Globe', strictFilter: true,
+  filter: 'admin_environmentdeleted ne true',
+  columns: [{ field: 'admin_displayname', label: 'Name', type: 'title' }, { field: 'admin_environmentcdsinstanceurl', label: 'Dataverse', type: 'url' }]
+};
+/** System- und Microsoft-Solutions gehören zu keinem Maker – nie als verwaist zeigen. */
+const SYSTEM_SOLUTIONS = /^(default|active|basic|system|crmservicesolution)$|^msdyn|^msft/i;
 
 const FLOW_TABLE: ITableConfig = {
   key: '_orphan_flows', title: 'Verwaiste Flows', logicalName: 'admin_flow', icon: 'Flow', strictFilter: true,
@@ -75,6 +111,7 @@ export async function loadOrphans(service: DataverseService, maxRecords: number)
     items.push({
       key: `app:${rawValue(r, apps.meta.primaryId)}`, type: 'app', logicalName: 'admin_app', record: r,
       name: displayValue(r, 'admin_displayname'), environment: displayValue(r, '_admin_appenvironment_value'),
+      environmentId: rawValue(r, '_admin_appenvironment_value').toLowerCase(),
       ownerId: owner.toLowerCase(), ownerName: displayValue(r, '_admin_appowner_value') || (owner ? `Objekt-ID ${owner}` : 'Unbekannt'),
       last: rawValue(r, 'admin_applastlaunchedon'), inSolution: bool(r.admin_issolutionapp), state: '',
       blocked: rawValue(r, 'admin_powerappstype') === MODEL_DRIVEN
@@ -87,9 +124,47 @@ export async function loadOrphans(service: DataverseService, maxRecords: number)
     items.push({
       key: `flow:${rawValue(r, flows.meta.primaryId)}`, type: 'flow', logicalName: 'admin_flow', record: r,
       name: displayValue(r, 'admin_displayname'), environment: displayValue(r, '_admin_flowenvironment_value'),
+      environmentId: rawValue(r, '_admin_flowenvironment_value').toLowerCase(),
       ownerId: owner.toLowerCase(), ownerName: ownerName || (owner ? `Objekt-ID ${owner}` : 'Unbekannt'),
       last: rawValue(r, 'admin_flowmodifiedon'), inSolution: bool(r.admin_issolutionflow), state: displayValue(r, 'admin_flowstate')
     });
   });
-  return { items, warnings: apps.warnings.concat(flows.warnings), truncated: apps.truncated || flows.truncated, loadedAt: new Date() };
+  const warnings = apps.warnings.concat(flows.warnings);
+  let truncated = apps.truncated || flows.truncated;
+  // Solutions: nicht verwaltet, Ersteller laut CoE nicht mehr aktiv (Fehler hier = nur ein Hinweis, Apps/Flows bleiben)
+  try {
+    const [departed, solutions, envs] = await Promise.all([
+      service.getRecords(DEPARTED_TABLE, maxRecords), service.getRecords(SOLUTION_TABLE, maxRecords), service.getRecords(ENV_URLS, maxRecords)
+    ]);
+    const gone: { [id: string]: string } = {};
+    departed.records.forEach(m => { gone[rawValue(m, departed.meta.primaryId).toLowerCase()] = displayValue(m, 'admin_displayname'); });
+    const urls: { [id: string]: string } = {};
+    envs.records.forEach(e => { urls[rawValue(e, envs.meta.primaryId).toLowerCase()] = rawValue(e, 'admin_environmentcdsinstanceurl').replace(/\/+$/, ''); });
+    solutions.records.forEach(r => {
+      const owner = rawValue(r, '_admin_solutioncreator_value').toLowerCase();
+      if (!owner || gone[owner] === undefined || SYSTEM_SOLUTIONS.test(rawValue(r, 'admin_name')) || /^microsoft/i.test(rawValue(r, 'admin_solutionpublisher'))) {
+        return;
+      }
+      const envId = rawValue(r, '_admin_solutionenvironment_value').toLowerCase();
+      // Dataverse-URL des Environments – „Solution löschen“ braucht sie (wie beim Öffnen einer Solution im Cockpit)
+      const record: IRecord = { ...r, __envurl: urls[envId] || '' };
+      items.push({
+        key: `solution:${rawValue(r, solutions.meta.primaryId)}`, type: 'solution', logicalName: 'admin_solution', record,
+        name: displayValue(r, 'admin_solutiondisplayname') || displayValue(r, 'admin_name'), environment: displayValue(r, '_admin_solutionenvironment_value'),
+        environmentId: envId, ownerId: owner,
+        ownerName: displayValue(r, '_admin_solutioncreator_value') || gone[owner] || `Objekt-ID ${owner}`,
+        last: rawValue(r, 'modifiedon'), inSolution: undefined, state: ''
+      });
+    });
+    warnings.push(...departed.warnings, ...solutions.warnings, ...envs.warnings);
+    truncated = truncated || departed.truncated || solutions.truncated;
+  } catch (e) {
+    warnings.push(`Verwaiste Solutions konnten nicht ermittelt werden: ${e instanceof Error ? e.message : String(e)}`);
+  }
+  return {
+    items,
+    warnings: warnings.filter(w => !OPTIONAL.some(f => w.indexOf(`„${f}“`) >= 0)).filter((w, i, a) => a.indexOf(w) === i),
+    truncated,
+    loadedAt: new Date()
+  };
 }

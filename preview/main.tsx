@@ -7,6 +7,7 @@ import { ITableConfig } from '../src/webparts/coeCockpit/models/ITableConfig';
 import { AadHttpClientFactory, AadTokenProviderFactory, MSGraphClientFactory, SPHttpClient } from './shims/sp-http';
 import { seedActions, seedNotifyEntry } from './mock/sharepoint';
 import { ACTION_TIMING } from '../src/webparts/coeCockpit/components/ActionDialog';
+import { ENV_CONFIRM } from '../src/webparts/coeCockpit/services/DirectActionService';
 import { resetCreditsCache } from '../src/webparts/coeCockpit/components/CopilotCreditsView';
 import { resetPremiumCache } from '../src/webparts/coeCockpit/components/PremiumView';
 import { resetUserLicenseCache } from '../src/webparts/coeCockpit/models/userLicenses';
@@ -20,6 +21,8 @@ import { ActionService, IActionSetupState } from '../src/webparts/coeCockpit/ser
 // Vorschau: Aktionen sind eingerichtet (Gruppe „CoE Cockpit Admins“ mit dem angemeldeten Admin, Liste vorhanden)
 seedActions();
 ACTION_TIMING.pollMs = 600;
+ENV_CONFIRM.pollMs = 200;
+ENV_CONFIRM.maxMs = 1000;
 import { DATABASES, COE_HOST, DEFAULT_HOST, PIPELINES_HOST, PLATFORM_HOST } from './mock/data';
 import { DEFAULT_INFO_URL } from '../src/webparts/coeCockpit/models/notification';
 import { MAIL_TIMING } from '../src/webparts/coeCockpit/services/MailService';

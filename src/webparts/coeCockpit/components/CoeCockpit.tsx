@@ -26,7 +26,7 @@ import { BulkNotifyPanel } from './BulkNotifyPanel';
 import { MailService } from '../services/MailService';
 import { describeEntry, INotifyLogMap, NotifyLogService, NotifyMethod } from '../services/NotifyLogService';
 import { ActionService, IActionSetupState } from '../services/ActionService';
-import { ACTION_ICON, ACTION_LABEL, ACTION_LOG_KEY, actionsFor, IActionItem, resourceOf } from '../models/actions';
+import { ACTION_ICON, ACTION_LABEL, ACTION_LOG_KEY, actionsFor, hasOpenRequest, IActionItem, resourceOf, withEnvActions } from '../models/actions';
 import { ActionDialog, IActionTarget } from './ActionDialog';
 import { ActionLogView } from './ActionLogView';
 import { CopilotCreditsView } from './CopilotCreditsView';
@@ -235,7 +235,9 @@ const ACTION_FIELDS: { [logicalName: string]: string[] } = {
   admin_app: ['admin_appid', 'admin_appenvironmentid', 'admin_issolutionapp', 'admin_appisquarantined', 'admin_quarantineapp', 'admin_appdeleted', 'admin_powerappstype'],
   admin_flow: ['admin_flowid', 'admin_flowidstring', 'admin_flowenvironmentid', 'admin_issolutionflow', 'admin_flowstate', 'admin_flowdeleted'],
   admin_solution: ['admin_solutionid', 'admin_solutionenvtobjectguidstring', 'admin_solutionenvtguid', 'admin_solutionismanaged', 'admin_solutiondeleted', 'admin_name',
-    'admin_solutiondisplayname', 'admin_solutionpublisher', '_admin_solutionenvironment_value']
+    'admin_solutiondisplayname', 'admin_solutionpublisher', '_admin_solutionenvironment_value'],
+  admin_environment: ['admin_environmentid', 'admin_environmentname', 'admin_environmentsku', 'admin_environmenttype', 'admin_governanceprotectionlevel',
+    'admin_environmentruntimestate', 'admin_environmentcdsinstanceurl', 'admin_environmentdeleted', 'modifiedon']
 };
 /** Bereich für die Übersicht (Startseite). */
 const START_GROUP = 'Start';
@@ -353,6 +355,12 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
   const [actionTarget, setActionTarget] = React.useState<IActionTarget | undefined>(undefined);
   /** Zähler je Öffnen des Aktionsdialogs – neuer key = frischer Dialog (keine alten Freigaben/Antworten) */
   const [actionSeq, setActionSeq] = React.useState<number>(0);
+  /**
+   * Protokolleinträge „deaktivieren/aktivieren“ je Environment (für die 30-Tage-Regel beim Löschen) – gezielt gelesen,
+   * weil die allgemeine Liste nur die neuesten Einträge enthält. null = nicht lesbar.
+   */
+  const [envHistory, setEnvHistory] = React.useState<{ [envId: string]: IActionItem[] | null }>({});
+  const [envHistoryTick, setEnvHistoryTick] = React.useState<number>(0);
   const refreshActions = React.useCallback((): void => {
     if (!actionService) {
       return;
@@ -1331,8 +1339,8 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
   const inPipelineHosts = props.showPipelineHosts !== false && activeKey === PIPELINES_KEY;
   /** Warum „Verwaiste Ressourcen“ nicht neu zuweisen darf (leer = darf). */
   const orphanActHint = canAct ? '' : !props.showActions ? 'Aktionen sind in den Webpart-Einstellungen ausgeschaltet.'
-    : !isGroupMember ? `Neu zuweisen dürfen Mitglieder der SharePoint-Gruppe „${props.actionsGroup}“ mit aktiver Rolle „Power Platform Administrator“.`
-      : !adminRoleActive ? 'Neu zuweisen ist ausgeblendet, weil die Rolle „Power Platform Administrator“ gerade nicht aktiv ist (PIM).'
+    : !isGroupMember ? `Neu zuweisen, deaktivieren und löschen dürfen Mitglieder der SharePoint-Gruppe „${props.actionsGroup}“ mit aktiver Rolle „Power Platform Administrator“.`
+      : !adminRoleActive ? 'Neu zuweisen, Deaktivieren und Löschen sind ausgeblendet, weil die Rolle „Power Platform Administrator“ gerade nicht aktiv ist (PIM).'
         : 'Die Aktionsliste ist noch nicht eingerichtet (Webpart-Einstellungen → Aktionen).';
   /** Pipelines aller Hosts – für die Februar-Auswertung (Pipeline-Ziele müssen Managed bleiben) */
   const loadPipelines = React.useCallback(
@@ -1419,6 +1427,8 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
         requestedBy={props.currentUser.displayName}
         onOpen={(logical, id) => openRelated(logical, id)}
         onActionsChanged={refreshActions}
+        deleteRequiresStop={props.deleteRequiresStop}
+        openActions={actionItems}
       />
     )
     : inUserLicenses
@@ -1726,6 +1736,61 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
     );
   };
 
+  /**
+   * Environment im Panel: Datensatz inkl. der erledigten Cockpit-Aktionen, die das CoE-Inventar noch nicht zeigt, und das
+   * Wissen für die Aktionen (Protokoll für die 30-Tage-Regel beim Löschen, CoE-Environment). undefined = kein Environment.
+   */
+  const panelEnvState = (): { record: IRecord; id: string; applied: IActionItem[]; ctx: { history?: IActionItem[] | null; coeHost?: string } } | undefined => {
+    if (!panel || panel.table.logicalName !== 'admin_environment') {
+      return undefined;
+    }
+    const base = actionRecord() || panel.record;
+    const res = resourceOf('admin_environment', base);
+    if (!res || !res.id) {
+      return undefined;
+    }
+    const key = res.id.toLowerCase();
+    const logged = envHistory[key];
+    // Gezielt gelesene Einträge + die neuesten aus der allgemeinen Liste (dort stehen gerade erledigte schon drin)
+    const recent = (actionItems || []).filter(i => i.resourceType === 'environment' && i.resourceId.toLowerCase() === key);
+    const merged: IActionItem[] = [];
+    const seen: { [id: number]: boolean } = {};
+    (logged || []).concat(recent).forEach(i => { if (!seen[i.id]) { seen[i.id] = true; merged.push(i); } });
+    const overlay = withEnvActions(base, merged, res.id);
+    return {
+      record: overlay.record, id: res.id, applied: overlay.applied,
+      ctx: { history: logged === undefined ? undefined : logged === null ? null : merged, coeHost: envValid ? hostOf(props.environmentUrl).toLowerCase() : undefined }
+    };
+  };
+
+  /** Hinweis, wenn erledigte Environment-Aktionen im CoE-Inventar noch nicht zu sehen sind. */
+  const panelEnvInfo = (): string | undefined => {
+    const env = canAct ? panelEnvState() : undefined;
+    if (!env || !env.applied.length) {
+      return undefined;
+    }
+    const dt = new Intl.DateTimeFormat('de-AT', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+    const list = env.applied.map(i => `${ACTION_LABEL[i.action]} (${dt.format(new Date(i.completedAt || i.created))}, ${i.requestedBy})`).join('; ');
+    return `Laut Aktionsprotokoll erledigt: ${list}. Das CoE-Inventar zeigt das erst nach dem nächsten Sync – die Schaltflächen berücksichtigen es schon.`;
+  };
+
+  // Protokoll „deaktivieren/aktivieren“ des geöffneten Environments lesen (30-Tage-Regel beim Löschen)
+  const panelEnvId = panel && panel.table.logicalName === 'admin_environment' && canAct && actionService
+    ? (() => { const r = resourceOf('admin_environment', actionRecord() || panel.record); return r && r.id ? r.id : ''; })()
+    : '';
+  const panelEnvKey = panelEnvId.toLowerCase();
+  React.useEffect(() => {
+    if (!panelEnvKey || !actionService) {
+      return;
+    }
+    let cancelled = false;
+    actionService.listFor(panelEnvId, ['envdisable', 'envenable']).then(
+      items => { if (!cancelled) { setEnvHistory(prev => ({ ...prev, [panelEnvKey]: items || null })); } },
+      () => { if (!cancelled) { setEnvHistory(prev => ({ ...prev, [panelEnvKey]: null })); } }
+    );
+    return () => { cancelled = true; };
+  }, [panelEnvKey, actionService, envHistoryTick]);
+
   /** Schaltflächen im Bereich „Aktionen“: Mail + Environment (Betroffen ab 15.12.) bzw. Apps und Flows. */
   const panelActions = (): { key: string; text: string; icon: string; disabled?: boolean; title?: string; onClick: () => void }[] | undefined => {
     if (!panel) {
@@ -1754,21 +1819,32 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
         onClick: () => { refreshNotifyLog().catch(() => undefined); setNotifyRecord(panel.record); }
       });
     }
-    // Environment-Aktionen nur in der Auswertung „Betroffen ab 15.12.“, App/Flow-Aktionen in Apps und Flows
-    const rec = actionRecord() || panel.record;
-    const res = canAct && (isDev || panel.table.logicalName !== 'admin_environment') ? resourceOf(panel.table.logicalName, rec) : undefined;
-    if (res && rec.admin_appdeleted !== true && rec.admin_flowdeleted !== true && rec.admin_solutiondeleted !== true) {
+    // Aktionen für Apps, Flows, Solutions und Environments (Environments: Tabelle „Environments“ und „Betroffen ab 15.12.“)
+    const env = panelEnvState();
+    const rec = env ? env.record : actionRecord() || panel.record;
+    const res = canAct ? resourceOf(panel.table.logicalName, rec) : undefined;
+    if (res && rec.admin_appdeleted !== true && rec.admin_flowdeleted !== true && rec.admin_solutiondeleted !== true
+      && rec.admin_environmentdeleted !== true && rec.__envdeleted !== true) {
       // „In Arbeit“ länger als 15 Minuten bzw. „Angefordert“ länger als 30 Minuten (Flow aus, noch nicht eingerichtet
       // oder auf einer anderen Website) gilt als hängengeblieben und sperrt nicht mehr
-      const pending = (actionItems || []).some(i => i.resourceId === res.id
-        && ((i.status === 'Angefordert' && !(Date.now() - Date.parse(i.created) > 30 * 60000))
-          || (i.status === 'In Arbeit' && !(Date.now() - Date.parse(i.created) > 15 * 60000))));
+      const pending = hasOpenRequest(actionItems, res.id);
       // Environment-Aktionen setzt Microsoft im Hintergrund um, das CoE zeigt sie erst nach dem nächsten Sync:
       // dieselbe Aktion deshalb 60 Minuten nach „Erledigt“ nicht noch einmal anbieten.
-      const recentEnv = (code: string): IActionItem | undefined => res.type !== 'environment' ? undefined : (actionItems || []).filter(i =>
-        i.resourceId === res.id && i.action === code && i.status === 'Erledigt' && Date.now() - new Date(i.completedAt || i.created).getTime() < 3600000)[0];
+      // … außer danach wurde schon das Gegenteil erledigt (z. B. deaktiviert und wieder aktiviert)
+      const OPPOSITE: { [code: string]: string } = { envdisable: 'envenable', envenable: 'envdisable', envmanaged: 'envunmanaged', envunmanaged: 'envmanaged', envtoprod: 'envtosandbox', envtosandbox: 'envtoprod' };
+      const doneAt = (i: IActionItem): number => new Date(i.completedAt || i.created).getTime();
+      const recentEnv = (code: string): IActionItem | undefined => {
+        if (res.type !== 'environment') {
+          return undefined;
+        }
+        const hit = (actionItems || []).filter(i => i.resourceId === res.id && i.action === code && i.status === 'Erledigt' && Date.now() - doneAt(i) < 3600000)[0];
+        const opposite = OPPOSITE[code];
+        // Reihenfolge nach der Listen-ID (steigt immer) – nicht nach Uhrzeiten verschiedener PCs
+        return hit && opposite && (actionItems || []).some(j => j.resourceId === res.id && j.action === opposite && j.status === 'Erledigt' && j.id > hit.id)
+          ? undefined : hit;
+      };
       const fmtTime = (iso: string): string => new Intl.DateTimeFormat('de-AT', { hour: '2-digit', minute: '2-digit' }).format(new Date(iso));
-      actionsFor(res.type, rec, props.deleteRequiresStop).forEach(a => {
+      actionsFor(res.type, rec, props.deleteRequiresStop, env ? { id: res.id, ctx: env.ctx } : undefined).forEach(a => {
         const recent = recentEnv(a.code);
         out.push({
           key: a.code,
@@ -1792,7 +1868,7 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
         ? `Aktionen sind nur für Mitglieder der SharePoint-Gruppe „${props.actionsGroup}“ sichtbar (Webpart-Einstellungen → Aktionen). Andere sehen diesen Abschnitt nicht.`
         : '';
     }
-    if (!panel || !(panel.table.logicalName === 'admin_app' || panel.table.logicalName === 'admin_flow' || panel.table.logicalName === 'admin_solution' || panel.table.key === DEV_ENV_KEY)) {
+    if (!panel || !(panel.table.logicalName === 'admin_app' || panel.table.logicalName === 'admin_flow' || panel.table.logicalName === 'admin_solution' || panel.table.logicalName === 'admin_environment')) {
       return 'Für diesen Bereich gibt es keine Aktionen.';
     }
     if (!props.showActions) {
@@ -1824,7 +1900,7 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
     if (!panel || adminRoleActive || !isGroupMember || !props.showActions || !actionSetup || !actionSetup.listExists) {
       return undefined;
     }
-    const actionable = panel.table.logicalName === 'admin_app' || panel.table.logicalName === 'admin_flow' || panel.table.logicalName === 'admin_solution' || panel.table.key === DEV_ENV_KEY;
+    const actionable = panel.table.logicalName === 'admin_app' || panel.table.logicalName === 'admin_flow' || panel.table.logicalName === 'admin_solution' || panel.table.logicalName === 'admin_environment';
     return actionable ? roleNote() : undefined;
   };
 
@@ -1852,6 +1928,11 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
         if (f in full) {
           picked[f] = full[f];
         }
+        // formatierter Wert (z. B. Auswahlspalte „Environment Type“ älterer CoE-Versionen)
+        const fv = `${f}@OData.Community.Display.V1.FormattedValue`;
+        if (fv in full) {
+          picked[fv] = full[fv];
+        }
       });
       // Solution: Dataverse-URL des Environments (für „Solution löschen“)
       const envId = logical === 'admin_solution' ? String(full._admin_solutionenvironment_value || '') : '';
@@ -1871,6 +1952,9 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
   /** Geöffneten Datensatz neu laden (nach einer Aktion); gelöschte schließen das Panel. */
   const refreshPanelRecord = (finished?: IActionItem): void => {
     const top = panel;
+    if (finished && finished.resourceType === 'environment') {
+      setEnvHistoryTick(t => t + 1);
+    }
     if (actionExtraKey) {
       setActionExtra(prev => {
         const next = { ...prev };
@@ -1883,8 +1967,9 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
       // Berechnete Tabelle (Betroffen ab 15.12.): Zustand lokal nachführen, Tabelle neu laden
       if (finished && finished.status === 'Erledigt') {
         const patchFields: IRecord = finished.action === 'envmanaged' ? { [DEV_FIELDS.managed]: 'Ja' }
-          : finished.action === 'envdisable' ? { [DEV_FIELDS.state]: 'Deaktiviert' }
-            : finished.action === 'envenable' ? { [DEV_FIELDS.state]: 'Aktiv' } : {};
+          : finished.action === 'envunmanaged' ? { [DEV_FIELDS.managed]: 'Nein' }
+            : finished.action === 'envdisable' ? { [DEV_FIELDS.state]: 'Deaktiviert' }
+              : finished.action === 'envenable' ? { [DEV_FIELDS.state]: 'Aktiv' } : {};
         setPanelStack(prev => prev.map(e => (e.record === top.record ? { ...e, record: { ...e.record, ...patchFields } } : e)));
         setReloadTick(t => t + 1);
       }
@@ -2146,7 +2231,7 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
           actions={panelActions()}
           headerExtra={panelActionHistory()}
           actionsNote={panelActionsNote()}
-          actionsInfo={panelRoleInfo()}
+          actionsInfo={[panelRoleInfo(), panelEnvInfo()].filter(t => !!t).join(' ') || undefined}
           hideActions={!isGroupMember && !isEditMode}
           extraSection={panel && service && panel.table.logicalName === 'admin_solution' && !panel.table.environmentUrl
             ? {

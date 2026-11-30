@@ -98,6 +98,32 @@ function simulateFlow(item: Record<string, unknown>): void {
   }, delay);
 }
 
+/**
+ * Einfacher $filter wie SharePoint: nur Vergleiche „(Feld eq 'Wert')“, verknüpft mit and bzw. or (Groß-/Kleinschreibung egal).
+ * Andere Ausdrücke werden wie bisher ignoriert (alle Einträge).
+ */
+function eqFilter(u: string): (x: Record<string, unknown>) => boolean {
+  const raw = (/[?&]\$filter=([^&]+)/.exec(u) || [])[1];
+  if (!raw) {
+    return () => true;
+  }
+  const f = decodeURIComponent(raw.replace(/\+/g, ' '));
+  const clauses: [string, string][] = [];
+  const re = /\(?\s*(\w+)\s+eq\s+'((?:[^']|'')*)'\s*\)?/g;
+  let m: RegExpExecArray | null;
+  let rest = f;
+  while ((m = re.exec(f)) !== null) {
+    clauses.push([m[1], m[2].replace(/''/g, "'")]);
+    rest = rest.replace(m[0], ' ');
+  }
+  if (!clauses.length || /[^\s()]/.test(rest.replace(/\b(and|or)\b/gi, ' '))) {
+    return () => true;
+  }
+  const isOr = /\bor\b/i.test(rest);
+  const test = (x: Record<string, unknown>, c: [string, string]): boolean => String(x[c[0]] === undefined || x[c[0]] === null ? '' : x[c[0]]).toLowerCase() === c[1].toLowerCase();
+  return x => (isOr ? clauses.some(c => test(x, c)) : clauses.every(c => test(x, c)));
+}
+
 export function mockSharePoint(method: 'GET' | 'POST', url: string, body?: string, headers?: { [k: string]: string }): Promise<IMockResponse> {
   return new Promise(resolve => setTimeout(() => resolve(handle(method, url, body, headers || {})), 80));
 }
@@ -207,8 +233,10 @@ function handle(method: 'GET' | 'POST', url: string, body: string | undefined, h
     const desc = /desc/i.test(decodeURIComponent(orderby));
     const top = Number((/\$top=(\d+)/.exec(u) || [])[1] || 100);
     const after = Number((/p_ID=(\d+)/.exec(u) || [])[1] || 0);
+    const match = eqFilter(u);
     const sorted = list.items.slice().sort((a, b) => desc ? Number(b.Id) - Number(a.Id) : Number(a.Id) - Number(b.Id))
-      .filter(x => desc || Number(x.Id) > after);
+      .filter(x => desc || Number(x.Id) > after)
+      .filter(match);
     const pageItems = sorted.slice(0, top);
     const body: Record<string, unknown> = { value: pageItems };
     if (!desc && sorted.length > top) {

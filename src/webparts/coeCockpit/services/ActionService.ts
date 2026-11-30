@@ -19,7 +19,7 @@ const ROLE_FULL_CONTROL = 1073741829;
 const FIELDS: string[] = [
   '<Field Type="Text" DisplayName="Action" Name="Action" StaticName="Action" MaxLength="40" Indexed="TRUE" />',
   '<Field Type="Text" DisplayName="ResourceType" Name="ResourceType" StaticName="ResourceType" MaxLength="20" />',
-  '<Field Type="Text" DisplayName="ResourceId" Name="ResourceId" StaticName="ResourceId" MaxLength="80" />',
+  '<Field Type="Text" DisplayName="ResourceId" Name="ResourceId" StaticName="ResourceId" MaxLength="80" Indexed="TRUE" />',
   '<Field Type="Text" DisplayName="CoeRecordId" Name="CoeRecordId" StaticName="CoeRecordId" MaxLength="80" />',
   '<Field Type="Text" DisplayName="ResourceName" Name="ResourceName" StaticName="ResourceName" MaxLength="255" />',
   '<Field Type="Text" DisplayName="EnvironmentId" Name="EnvironmentId" StaticName="EnvironmentId" MaxLength="120" />',
@@ -284,6 +284,23 @@ export class ActionService {
     items.forEach(i => { seen[i.Id] = true; });
     ((open && open.value) || []).forEach(i => { if (!seen[i.Id]) { seen[i.Id] = true; items.push(i); } });
     return items.map(toItem);
+  }
+
+  /**
+   * Protokolleinträge bestimmter Aktionen zu einer Ressource (neueste zuerst) – z. B. Deaktivieren/Aktivieren eines
+   * Environments für die 30-Tage-Regel beim Löschen. Je Aktion eine eigene Abfrage: „Action“ ist indiziert, so bleibt die
+   * Abfrage auch über 5.000 Einträgen unter dem Schwellenwert für Listenansichten. undefined = Liste nicht lesbar.
+   */
+  public async listFor(resourceId: string, actions: ActionCode[], top: number = 100): Promise<IActionItem[] | undefined> {
+    const id = resourceId.replace(/'/g, "''");
+    const parts = await Promise.all(actions.map(a => this._get<{ value: IListItem[] }>(
+      `${this._list}/items?$select=${SELECT}&$filter=${encodeURIComponent(`(Action eq '${a}') and (ResourceId eq '${id}')`)}&$orderby=ID desc&$top=${top}`)));
+    if (parts.some(p => !p)) {
+      return undefined;
+    }
+    const items: IListItem[] = [];
+    parts.forEach(p => items.push(...((p && p.value) || [])));
+    return items.sort((a, b) => b.Id - a.Id).map(toItem);
   }
 
   private async _message(res: { status: number; text(): Promise<string> }): Promise<string> {

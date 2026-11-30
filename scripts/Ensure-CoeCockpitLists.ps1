@@ -90,11 +90,11 @@ $Lists = @(
     UniquePermissions = $true
     Versioning     = $true
     # Indizes: die Ansichten filtern/sortieren/gruppieren danach – ohne Index brechen sie ab 5.000 Einträgen ab
-    Indexes        = @('Created', 'Status', 'Action', 'Author')
+    Indexes        = @('Created', 'Status', 'Action', 'ResourceId', 'Author')
     Fields = @(
       '<Field Type="Text" DisplayName="Action" Name="Action" StaticName="Action" MaxLength="40" Indexed="TRUE" />'
       '<Field Type="Text" DisplayName="ResourceType" Name="ResourceType" StaticName="ResourceType" MaxLength="20" />'
-      '<Field Type="Text" DisplayName="ResourceId" Name="ResourceId" StaticName="ResourceId" MaxLength="80" />'
+      '<Field Type="Text" DisplayName="ResourceId" Name="ResourceId" StaticName="ResourceId" MaxLength="80" Indexed="TRUE" />'
       '<Field Type="Text" DisplayName="CoeRecordId" Name="CoeRecordId" StaticName="CoeRecordId" MaxLength="80" />'
       '<Field Type="Text" DisplayName="ResourceName" Name="ResourceName" StaticName="ResourceName" MaxLength="255" />'
       '<Field Type="Text" DisplayName="EnvironmentId" Name="EnvironmentId" StaticName="EnvironmentId" MaxLength="120" />'

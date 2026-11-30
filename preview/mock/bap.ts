@@ -1,7 +1,7 @@
 /* Simulierte DLP-Schnittstelle (api.bap.microsoft.com, PowerPlatform.Governance/v2) für die DLP-Auswirkungsanalyse.
    Richtlinien aus den CoE-Testdaten; jeder Aufruf steht in window.__coeBapCalls. */
 import { IMockResponse } from './odata';
-import { DLP_MOCK } from './data';
+import { DATABASES, DLP_MOCK } from './data';
 
 interface IRef { id: string; name: string; type: string }
 interface IPolicy {
@@ -17,6 +17,12 @@ interface IBapWindow {
   __coeBapTouch?: string;
   /** Live-Liste schlägt fehl (z. B. ohne Rolle) – das Cockpit zeigt dann den CoE-Stand */
   __coeBapDown?: boolean;
+  /** Test: Environment liegt in einer Umgebungsgruppe → governanceConfiguration antwortet mit 409 */
+  __coeBapGroup?: boolean;
+  /** Live-Zustand je Environment-ID (abweichend vom CoE; z. B. { runtime: 'Enabled' }) */
+  __coeLiveEnv?: { [id: string]: { sku?: string; runtime?: string; protection?: string; deleted?: boolean; disallowDelete?: string; modified?: string } };
+  /** Test: modifySku/DELETE antworten mit 409 (anderer Vorgang läuft) */
+  __coeBapBusy?: boolean;
 }
 const w = window as unknown as IBapWindow;
 const DAY = 86400000;
@@ -83,6 +89,30 @@ function respond(status: number, body?: unknown): IMockResponse {
 
 const copy = <T>(v: T): T => JSON.parse(JSON.stringify(v)) as T;
 
+/** Live-Zustand eines Environments: CoE-Testdaten, überlagert von window.__coeLiveEnv (dort schreiben auch die simulierten Aktionen hin). */
+function liveEnv(id: string): { row: Record<string, unknown>; sku: string; runtime: string; protection: string; deleted: boolean; disallowDelete?: string; modified: string } | undefined {
+  const key = id.toLowerCase();
+  const row = DATABASES[0].tables.admin_environment.rows.filter(r => String(r.admin_environmentname || '').toLowerCase() === key)[0];
+  if (!row) {
+    return undefined;
+  }
+  const o = (w.__coeLiveEnv = w.__coeLiveEnv || {})[key] || {};
+  return {
+    row,
+    sku: o.sku || String(row.admin_environmentsku || ''),
+    runtime: o.runtime || String(row.admin_environmentruntimestate || 'Enabled'),
+    protection: o.protection || String(row.admin_governanceprotectionlevel || 'Basic'),
+    deleted: o.deleted !== undefined ? o.deleted : row.admin_environmentdeleted === true,
+    disallowDelete: o.disallowDelete,
+    // letzte Änderung laut Microsoft: Standard vor 60 Tagen, nach simulierten Aktionen „jetzt“
+    modified: o.modified || iso(60)
+  };
+}
+function setLive(id: string, values: { sku?: string; runtime?: string; protection?: string; deleted?: boolean }): void {
+  const all = (w.__coeLiveEnv = w.__coeLiveEnv || {});
+  all[id.toLowerCase()] = { ...(all[id.toLowerCase()] || {}), ...values, modified: new Date().toISOString() };
+}
+
 function validate(def: IPolicy | undefined): string {
   if (!def || !Array.isArray(def.connectorGroups) || def.connectorGroups.length !== 3 || !def.displayName || !def.environmentType) {
     return 'DLPConnectorDefinitionInvalid: The policy definition is incomplete.';
@@ -111,18 +141,65 @@ export function mockBapCall(method: string, url: string, body?: string): Promise
     // Managed Environment bzw. Zustand über die Verwaltungsschnittstelle (wie die PowerShell-Befehle
     // Set-AdminPowerAppEnvironmentGovernanceConfiguration und Set-AdminPowerAppEnvironmentRuntimeState)
     if (method === 'POST' && /^\/providers\/Microsoft\.BusinessAppPlatform\/environments\/[^/]+\/governanceConfiguration$/i.test(path)) {
+      const id = path.split('/')[4];
       // Test: Environment liegt in einer Umgebungsgruppe → Microsoft antwortet mit 409
-      if ((window as unknown as { __coeBapGroup?: boolean }).__coeBapGroup) {
-        const id = path.split('/')[4];
+      if (w.__coeBapGroup) {
         resolve(respond(409, { error: { code: 'EnvironmentInGroup', message: `The environment '${id}' cannot have its governance configuration updated because it is in an environment group.` } }));
         return;
+      }
+      const level = String((parsed as { protectionLevel?: string } | undefined || {}).protectionLevel || '');
+      if (level) {
+        setLive(id, { protection: level });
       }
       resolve(respond(202));
       return;
     }
-    if (method === 'PATCH' && /^\/providers\/Microsoft\.BusinessAppPlatform\/scopes\/admin\/environments\/[^/]+$/i.test(path)) {
-      resolve(respond(202));
-      return;
+    const envPath = /^\/providers\/Microsoft\.BusinessAppPlatform\/scopes\/admin\/environments\/([^/]+)(\/modifySku)?$/i.exec(path);
+    if (envPath) {
+      const id = decodeURIComponent(envPath[1]);
+      const live = liveEnv(id);
+      if (!live || live.deleted) {
+        resolve(respond(404, { error: { code: 'EnvironmentNotFound', message: `The environment '${id}' could not be found.` } }));
+        return;
+      }
+      if (method === 'GET' && !envPath[2]) {
+        const disallowed = live.disallowDelete ? [{ type: { id: 'Delete' }, reason: { message: live.disallowDelete, type: 'Policy' } }] : [];
+        resolve(respond(200, {
+          id: `/providers/Microsoft.BusinessAppPlatform/scopes/admin/environments/${id}`, name: id,
+          properties: {
+            displayName: live.row.admin_displayname, environmentSku: live.sku,
+            states: { management: { id: 'Ready' }, runtime: { id: live.runtime } },
+            linkedEnvironmentMetadata: { instanceUrl: live.row.admin_environmentcdsinstanceurl },
+            governanceConfiguration: { protectionLevel: live.protection }, lastModifiedTime: live.modified,
+            lifecycleOperationsEnforcement: { allowedOperations: [], disallowedOperations: disallowed }
+          }
+        }));
+        return;
+      }
+      // „Anderer Vorgang läuft“ (wie Microsoft: 409 OperationNotStartable) – auch beim Test-Schalter für die Power Platform API
+      if (method !== 'GET' && (w.__coeBapBusy || w.__coeAdminDeny === 'busy')) {
+        resolve(respond(409, { error: { code: 'OperationNotStartable', message: 'There is an active lifecycle operation on the environment.' } }));
+        return;
+      }
+      if (method === 'POST' && envPath[2]) {
+        setLive(id, { sku: String((parsed as { environmentSku?: string } | undefined || {}).environmentSku || live.sku) });
+        resolve(respond(202));
+        return;
+      }
+      if (method === 'DELETE') {
+        setLive(id, { deleted: true });
+        resolve(respond(202));
+        return;
+      }
+      if (method === 'PATCH') {
+        const st = (parsed as { properties?: { states?: { runtime?: { id?: string } } } } | undefined || {}).properties;
+        const rt = st && st.states && st.states.runtime && st.states.runtime.id;
+        if (rt) {
+          setLive(id, { runtime: rt });
+        }
+        resolve(respond(202));
+        return;
+      }
     }
     if (/\/PowerPlatform\.Governance\/v1\/connectors\/metadata\/unblockable$/i.test(path)) {
       resolve(respond(200, { value: UNBLOCKABLE.map(n => ({ id: `/providers/Microsoft.PowerApps/apis/${n}`, metadata: { unblockable: true } })) }));

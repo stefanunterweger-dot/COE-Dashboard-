@@ -14,7 +14,8 @@ export const ACTION_LOG_KEY = 'actions:log';
 
 /** Technische Codes (stehen im Aktionsprotokoll und werden vom Flow ausgewertet – nicht übersetzen). */
 export type ActionCode = 'quarantine' | 'unquarantine' | 'delete' | 'setowner' | 'addviewer' | 'addeditor' | 'removeuser' | 'flowoff' | 'flowon'
-  | 'envmanaged' | 'envdisable' | 'envenable' | 'soldelete' | 'dlpupdate' | 'dlpcreate' | 'dlpdelete';
+  | 'envmanaged' | 'envunmanaged' | 'envdisable' | 'envenable' | 'envdelete' | 'envtoprod' | 'envtosandbox'
+  | 'soldelete' | 'dlpupdate' | 'dlpcreate' | 'dlpdelete';
 export type ResourceType = 'app' | 'flow' | 'environment' | 'solution' | 'dlppolicy';
 
 export const ACTION_LABEL: { [c in ActionCode]: string } = {
@@ -28,8 +29,12 @@ export const ACTION_LABEL: { [c in ActionCode]: string } = {
   flowoff: 'Flow ausschalten',
   flowon: 'Flow einschalten',
   envmanaged: 'Auf Managed umstellen',
+  envunmanaged: 'Auf Unmanaged umstellen',
   envdisable: 'Environment deaktivieren',
   envenable: 'Environment aktivieren',
+  envdelete: 'Environment löschen',
+  envtoprod: 'In Produktion umwandeln',
+  envtosandbox: 'In Sandbox umwandeln',
   soldelete: 'Solution löschen',
   dlpupdate: 'DLP-Richtlinie ändern',
   dlpcreate: 'DLP-Richtlinie anlegen',
@@ -39,7 +44,8 @@ export const ACTION_LABEL: { [c in ActionCode]: string } = {
 export const ACTION_ICON: { [c in ActionCode]: string } = {
   quarantine: 'Blocked2', unquarantine: 'Unlock', delete: 'Delete', setowner: 'Contact',
   addviewer: 'AddFriend', addeditor: 'AddFriend', removeuser: 'UserRemove', flowoff: 'Pause', flowon: 'Play',
-  envmanaged: 'Shield', envdisable: 'Blocked2', envenable: 'Play', soldelete: 'Delete',
+  envmanaged: 'Shield', envunmanaged: 'ShieldAlert', envdisable: 'Blocked2', envenable: 'Play', envdelete: 'Delete',
+  envtoprod: 'Rocket', envtosandbox: 'TestBeaker', soldelete: 'Delete',
   dlpupdate: 'Shield', dlpcreate: 'Copy', dlpdelete: 'Delete'
 };
 
@@ -57,6 +63,19 @@ export const ACTION_HINT: { [c in ActionCode]: string } = {
   envmanaged: 'Das Environment wird zum Managed Environment und bleibt nach dem 15.12.2026 erhalten. Wer dort Apps oder Flows nutzt, braucht dann eine Premium-Lizenz (ab Februar 2027 werden Apps für Benutzer ohne Lizenz blockiert); für Agents (Copilot Studio) gilt auch eine Copilot-Studio-Lizenz bzw. Microsoft 365 Copilot.',
   envdisable: 'Das Environment wird deaktiviert: Apps, Flows und Bots darin laufen nicht mehr, niemand kann es verwenden. Die Daten bleiben erhalten – ein Admin kann es wieder aktivieren.',
   envenable: 'Das Environment wird wieder aktiviert; Apps, Flows und Bots laufen wieder.',
+  envunmanaged: 'Das Environment wird wieder ein normales, nicht verwaltetes Environment. Managed-Funktionen wie Freigabelimits, Nutzungseinblicke, '
+    + 'Lösungsprüfer-Pflicht, IP-Firewall, verlängerte Sicherungen und Datenrichtlinien für Desktop Flows entfallen. Ist es Ziel einer Pipeline, werden '
+    + 'Bereitstellungen dorthin blockiert (oder die Pipeline stellt es wieder auf Managed um). Liegt es in einer Umgebungsgruppe, muss es zuerst dort '
+    + 'entfernt werden. Die Premium-Lizenzpflicht für Managed Environments (ab Februar 2027) entfällt damit.',
+  envdelete: 'Das Environment wird mit allen Apps, Flows, Agents und Daten gelöscht. Ein Admin kann es danach 7 Tage lang im Admin Center wiederherstellen '
+    + '(Produktion mit Dynamics-365-Apps: 28 Tage) – danach ist es endgültig weg. Gelöscht wird nur, was laut Aktionsprotokoll seit mindestens '
+    + '30 Tagen deaktiviert ist und laut Microsoft gerade deaktiviert ist.',
+  envtoprod: 'Das Environment wird von Sandbox zu Produktion umgewandelt. Liegt der Tenant über seinem Dataverse-Speicherkontingent, kann Microsoft die '
+    + 'Umstellung ablehnen. Ein aktiver Administrationsmodus bleibt bestehen (danach prüfen). Microsoft setzt die Umstellung im Hintergrund um.',
+  envtosandbox: 'Das Environment wird von Produktion zu Sandbox umgewandelt. Achtung: Sandboxen behalten Sicherungen nur 7 Tage (Produktion als Managed '
+    + 'Environment bis 28 Tage – ältere Sicherungen gehen verloren), sie lassen sich zurücksetzen (alle Inhalte gelöscht) und bei einer Wiederherstellung '
+    + 'überschreiben. Mit Microsofts neuer Speicherprüfung gilt bei Speicherüberschreitung im Tenant: Sandboxen kommen nach 30 Tagen in den '
+    + 'Administrationsmodus und werden nach 90 Tagen deaktiviert (nicht bei Pay-as-you-go).',
   soldelete: 'Gelöscht wird nur die Solution selbst (der „Container“). Apps, Flows, Tabellen und alle anderen Komponenten bleiben im Environment erhalten '
     + 'und gehören danach nur noch zur Default Solution. Das lässt sich nicht rückgängig machen.',
   dlpupdate: 'Die DLP-Richtlinie wird im Tenant geändert. Apps und Flows, die danach gegen sie verstoßen, werden blockiert bzw. ausgesetzt.',
@@ -82,6 +101,8 @@ export interface IActionRequest {
   targetName?: string;
   targetIsGroup?: boolean;
   reason: string;
+  /** Nur „Environment löschen“ (nicht gespeichert): laut Aktionsprotokoll deaktiviert seit (ms) – für den Abgleich mit Microsoft */
+  disabledSince?: number;
 }
 
 export interface IActionItem extends IActionRequest {
@@ -214,17 +235,196 @@ export function solutionDeleteBlocked(r: IRecord): string {
   return '';
 }
 
+/** Developer-Environments müssen ab 15.12.2026 Managed sein (sonst sperrt Microsoft sie und löscht sie ab 15.01.2027). */
+export const UNMANAGED_DEVELOPER = 'Developer-Environments müssen Managed bleiben: Nicht verwaltete Developer-Environments sperrt Microsoft ab 15.12.2026 '
+  + 'und löscht sie ab 15.01.2027.';
+
+/** Frühestens so viele Tage nach dem Deaktivieren darf ein Environment gelöscht werden. */
+export const ENV_DELETE_AFTER_DAYS = 30;
+const DAY_MS = 24 * 3600000;
+
+/** Typ (SKU) eines Environments als CoE-Rohwert in Kleinbuchstaben: production, sandbox, trial, developer, default, teams … */
+export function envSku(r: IRecord): string {
+  // admin_environmenttype (ältere CoE-Versionen) ist eine Auswahlspalte: Rohwert = Zahl, deshalb deren formatierter Wert
+  const legacy = String(r['admin_environmenttype@OData.Community.Display.V1.FormattedValue'] || '');
+  return (rawValue(r, 'admin_environmentsku') || legacy).trim().toLowerCase();
+}
+
+/** Satzanfang im Ergebnis, wenn Microsoft den neuen Zustand (deaktiviert/aktiviert) bestätigt hat – Nachweis für die 30-Tage-Frist. */
+export const ENV_CONFIRMED = 'Microsoft bestätigt:';
+
+/** Offener Auftrag zu dieser Ressource? („Angefordert“ bis 30 Minuten bzw. „In Arbeit“ bis 15 Minuten – danach gilt er als hängengeblieben) */
+export function hasOpenRequest(items: IActionItem[] | undefined, resourceId: string, now: number = Date.now()): boolean {
+  return !!resourceId && (items || []).some(i => sameId(i.resourceId, resourceId)
+    && ((i.status === 'Angefordert' && !(now - Date.parse(i.created) > 30 * 60000))
+      || (i.status === 'In Arbeit' && !(now - Date.parse(i.created) > 15 * 60000))));
+}
+
+function sameId(a: string, b: string): boolean {
+  return !!a && !!b && a.toLowerCase() === b.toLowerCase();
+}
+
+function itemTime(i: IActionItem): number {
+  return Date.parse(i.completedAt || i.created);
+}
+
+/** Wirkung einer erledigten Environment-Aktion auf die CoE-Felder (coe_* nur im Reiter „Betroffen ab 15.12.“). */
+const ENV_EFFECT: { [code: string]: IRecord } = {
+  envdisable: { admin_environmentruntimestate: 'Disabled', coe_state: 'Deaktiviert' },
+  envenable: { admin_environmentruntimestate: 'Enabled', coe_state: 'Aktiv' },
+  envmanaged: { admin_governanceprotectionlevel: 'Standard', coe_managed: 'Ja' },
+  envunmanaged: { admin_governanceprotectionlevel: 'Basic', coe_managed: 'Nein' },
+  // Typ-Umwandlung: nicht vorwegnehmen – Microsoft kann den angestoßenen Vorgang noch ablehnen (Kapazität)
+  envdelete: { __envdeleted: true }
+};
+
+/**
+ * Environment-Datensatz mit den erledigten Cockpit-Aktionen, die das CoE-Inventar noch nicht zeigt: Microsoft setzt sie
+ * sofort um, das CoE zieht sie erst beim nächsten Sync nach. Berücksichtigt werden Aktionen, die nach dem letzten Sync des
+ * Datensatzes (modifiedon, mit 30 Minuten Puffer) erledigt wurden – ohne modifiedon die der letzten 24 Stunden.
+ */
+export function withEnvActions(r: IRecord, items: IActionItem[], envId: string, now: number = Date.now()): { record: IRecord; applied: IActionItem[] } {
+  const synced = Date.parse(String(r.modifiedon || ''));
+  const applied = items
+    .filter(i => i.resourceType === 'environment' && sameId(i.resourceId, envId) && i.status === 'Erledigt' && !!ENV_EFFECT[i.action])
+    .filter(i => {
+      const t = itemTime(i);
+      return !isNaN(t) && (isNaN(synced) ? now - t < DAY_MS : synced < t + 30 * 60000);
+    })
+    .sort((a, b) => itemTime(a) - itemTime(b));
+  if (!applied.length) {
+    return { record: r, applied };
+  }
+  const record: IRecord = { ...r };
+  applied.forEach(i => {
+    const effect = ENV_EFFECT[i.action];
+    Object.keys(effect).forEach(f => {
+      if (f.indexOf('coe_') === 0 && !(f in r)) {
+        return;
+      }
+      record[f] = effect[f];
+      delete record[`${f}@OData.Community.Display.V1.FormattedValue`];
+    });
+  });
+  return { record, applied };
+}
+
+/**
+ * Seit wann ist das Environment laut Aktionsprotokoll deaktiviert? Das letzte „Environment deaktivieren“, das Microsoft bestätigt hat
+ * (bzw. „bereits deaktiviert“), sofern danach kein „Environment aktivieren“ versucht wurde. undefined = kein Nachweis.
+ */
+export function envDisabledSince(items: IActionItem[], envId: string): Date | undefined {
+  // Zeitpunkt = „Created“ des Protokolleintrags: setzt SharePoint selbst (Serverzeit) – nicht die PC-Uhr und nicht nachträglich änderbar.
+  // Ein „Aktivieren“ zählt immer, wenn es an Microsoft ging (alles außer „Abgelehnt“) – im Zweifel gegen das Löschen.
+  const created = (i: IActionItem): number => Date.parse(i.created);
+  const confirmed = (i: IActionItem): boolean => i.status === 'Erledigt' && (i.result.indexOf(ENV_CONFIRMED) >= 0 || i.result.indexOf('Keine Änderung nötig') === 0);
+  const events = items
+    .filter(i => sameId(i.resourceId, envId) && !isNaN(created(i))
+      && ((i.action === 'envdisable' && confirmed(i)) || (i.action === 'envenable' && i.status !== 'Abgelehnt')))
+    .sort((a, b) => created(b) - created(a));
+  return events.length && events[0].action === 'envdisable' ? new Date(created(events[0])) : undefined;
+}
+
+/** Zusatzwissen für die Environment-Aktionen (nicht im CoE-Datensatz). */
+export interface IEnvActionContext {
+  /** Protokolleinträge „deaktivieren/aktivieren“ dieses Environments; undefined = werden geladen, null = nicht lesbar */
+  history?: IActionItem[] | null;
+  /** Dataverse-Host des CoE (Datenquelle des Cockpits) – dieses Environment wird nie deaktiviert oder gelöscht */
+  coeHost?: string;
+  now?: number;
+}
+
+const dateFmt = new Intl.DateTimeFormat('de-AT', { day: '2-digit', month: '2-digit', year: 'numeric' });
+
+/** Liegt in diesem Environment das CoE (die Datenquelle des Cockpits)? */
+export function isCoeEnvironment(r: IRecord, coeHost?: string): boolean {
+  const url = rawValue(r, 'admin_environmentcdsinstanceurl').trim().toLowerCase();
+  const host = url.replace(/^https?:\/\//, '').replace(/[/:?#].*$/, '');
+  return !!coeHost && !!host && host === coeHost.trim().toLowerCase();
+}
+
+/** Grund, warum das Environment (noch) nicht gelöscht werden darf (leer = darf). */
+export function envDeleteBlocked(r: IRecord, envId: string, ctx: IEnvActionContext): string {
+  const sku = envSku(r);
+  if (sku === 'default') {
+    return 'Das Default Environment kann nicht gelöscht werden.';
+  }
+  if (isCoeEnvironment(r, ctx.coeHost)) {
+    return 'In diesem Environment liegt das CoE (die Datenquelle des Cockpits) – Löschen gesperrt.';
+  }
+  if (!isEnvDisabled(r)) {
+    return `Erst deaktivieren: Gelöscht werden darf ein Environment frühestens ${ENV_DELETE_AFTER_DAYS} Tage nach dem Deaktivieren.`;
+  }
+  if (ctx.history === undefined) {
+    return 'Seit wann das Environment deaktiviert ist, wird im Aktionsprotokoll nachgesehen …';
+  }
+  if (ctx.history === null) {
+    return 'Das Aktionsprotokoll ist nicht lesbar – ohne Nachweis, seit wann das Environment deaktiviert ist, bleibt Löschen gesperrt.';
+  }
+  const since = envDisabledSince(ctx.history, envId);
+  if (!since) {
+    return `Seit wann das Environment deaktiviert ist, ist nicht nachweisbar: Im Aktionsprotokoll steht keine von Microsoft bestätigte Deaktivierung über `
+      + `das Cockpit (oder es wurde danach wieder aktiviert bzw. außerhalb des Cockpits deaktiviert). Für die ${ENV_DELETE_AFTER_DAYS}-Tage-Frist bitte im Cockpit `
+      + 'einmal aktivieren und wieder deaktivieren (die Frist beginnt dann neu) oder im Admin Center löschen.';
+  }
+  const allowed = new Date(since.getTime() + ENV_DELETE_AFTER_DAYS * DAY_MS);
+  if ((ctx.now || Date.now()) < allowed.getTime()) {
+    return `Deaktiviert am ${dateFmt.format(since)} – löschen frühestens ab ${dateFmt.format(allowed)} (${ENV_DELETE_AFTER_DAYS} Tage nach dem Deaktivieren).`;
+  }
+  return '';
+}
+
+/**
+ * Typ umstellen: Microsoft erlaubt nur Sandbox → Produktion und Produktion → Sandbox (Admin Center „Convert to production/sandbox“).
+ * Testversionen: nur über das Admin Center (eigener Ablauf mit Kapazitätsprüfung, kann Stunden dauern). Default, Developer und
+ * Teams lassen sich nicht umwandeln – dafür gibt es keine Schaltfläche.
+ */
+function typeActions(sku: string, coe: boolean): { code: ActionCode; disabled?: string }[] {
+  if (sku === 'sandbox') {
+    return [{ code: 'envtoprod' }];
+  }
+  if (sku === 'production') {
+    return [{ code: 'envtosandbox', disabled: coe ? 'In diesem Environment liegt das CoE (die Datenquelle des Cockpits) – keine Umwandlung in eine Sandbox.' : undefined }];
+  }
+  if (sku === 'trial' || sku === 'subscriptionbasedtrial') {
+    return [{
+      code: 'envtoprod',
+      disabled: 'Testversionen bitte im Power Platform Admin Center über „Convert to production“ umwandeln (braucht mindestens 1 GB freie '
+        + 'Datenbankkapazität und kann mehrere Stunden dauern).'
+    }];
+  }
+  return [];
+}
+
 /** Verfügbare Aktionen je Ressource und Zustand. */
-export function actionsFor(type: ResourceType, r: IRecord, deleteRequiresStop: boolean): { code: ActionCode; disabled?: string }[] {
+export function actionsFor(type: ResourceType, r: IRecord, deleteRequiresStop: boolean, env?: { id: string; ctx: IEnvActionContext }): { code: ActionCode; disabled?: string }[] {
   if (type === 'solution') {
     return [{ code: 'soldelete', disabled: solutionDeleteBlocked(r) || undefined }];
   }
   if (type === 'environment') {
-    const managed = isManagedEnv(r);
-    return [
-      { code: 'envmanaged', disabled: managed ? 'Das Environment ist bereits Managed.' : undefined },
-      { code: isEnvDisabled(r) ? 'envenable' : 'envdisable' }
-    ];
+    const ctx: IEnvActionContext = env ? env.ctx : {};
+    const sku = envSku(r);
+    const coe = isCoeEnvironment(r, ctx.coeHost);
+    const out: { code: ActionCode; disabled?: string }[] = [];
+    if (isEnvDisabled(r)) {
+      out.push({ code: 'envenable' });
+    } else {
+      out.push({
+        code: 'envdisable',
+        disabled: sku === 'default' ? 'Das Default Environment kann nicht deaktiviert werden.'
+          : coe ? 'In diesem Environment liegt das CoE (die Datenquelle des Cockpits) – Deaktivieren gesperrt.' : undefined
+      });
+    }
+    out.push({ code: 'envdelete', disabled: envDeleteBlocked(r, env ? env.id : '', ctx) || undefined });
+    // Ein deaktiviertes Environment lässt sich bei Microsoft nicht ändern (und jede Änderung würde den Löschnachweis zurücksetzen)
+    const frozen = isEnvDisabled(r) ? 'Das Environment ist deaktiviert – Änderungen erst nach dem Aktivieren.' : undefined;
+    if (isManagedEnv(r)) {
+      out.push({ code: 'envunmanaged', disabled: sku === 'developer' ? UNMANAGED_DEVELOPER : frozen });
+    } else {
+      out.push({ code: 'envmanaged', disabled: frozen });
+    }
+    typeActions(sku, coe).forEach(a => out.push(a.disabled || !frozen ? a : { code: a.code, disabled: frozen }));
+    return out;
   }
   const del = deleteBlocked(type, r, deleteRequiresStop) || undefined;
   if (type === 'app' && rawValue(r, 'admin_powerappstype') === '597910001') {
