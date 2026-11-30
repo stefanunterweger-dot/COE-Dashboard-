@@ -4033,6 +4033,52 @@ button.solItem {
   color: var(--coe-text-2);
 }
 
+// Leiste für Sammel-Aktionen über der Tabelle
+.bulkBar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 0 0 8px;
+  padding: 8px 12px;
+  border: 1px solid var(--coe-border);
+  border-radius: 10px;
+  background: var(--coe-bg);
+  font-size: 13px;
+  color: var(--coe-text);
+}
+
+// Aktionen nach Themen (Kommunikation, Zustand, Besitz & Freigaben, Governance, Löschen & Wiederherstellen)
+.actionGroups {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 4px;
+}
+
+.actionGroup {
+  border: 1px solid var(--coe-border);
+  border-radius: 10px;
+  padding: 10px 12px;
+  background: var(--coe-bg);
+}
+
+.actionGroupTitle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 8px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: .04em;
+  text-transform: uppercase;
+  color: var(--coe-text-2);
+}
+
+.actionGroupDanger {
+  border-color: var(--coe-danger-border, rgba(196, 49, 75, .35));
+}
+
 // =====================================================================
 // Lizenzen je Benutzer (live, Microsoft Graph)
 // =====================================================================
@@ -4738,4 +4784,165 @@ a.ovHeroChip {
   gap: 8px;
   padding-top: 8px;
   border-top: 1px solid var(--coe-border-soft);
+}
+
+// ---------- Hilfe & Anleitung ----------
+.helpSearch {
+  max-width: 560px;
+}
+
+.helpLayout {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.helpToc {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.helpTocItem {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border: 1px solid var(--coe-border);
+  border-radius: 999px;
+  background: var(--coe-bg);
+  color: var(--coe-text);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+
+  &:hover,
+  &:focus-visible {
+    border-color: var(--coe-accent);
+    color: var(--coe-accent);
+    outline: none;
+  }
+}
+
+.helpBody {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+
+.helpSection {
+  padding: 14px 18px 16px;
+  scroll-margin-top: 12px;
+}
+
+.helpSectionTitle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 10px;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--coe-text);
+}
+
+.helpGroup {
+  margin-top: 14px;
+}
+
+.helpGroupTitle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--coe-text-2);
+}
+
+.helpEntries {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.helpEntry {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 10px 8px;
+  border-radius: 10px;
+  border-bottom: 1px solid var(--coe-border-soft);
+
+  &:last-child {
+    border-bottom: 0;
+  }
+}
+
+.helpEntryFocus {
+  background: var(--coe-accent-soft);
+  box-shadow: inset 3px 0 0 var(--coe-accent);
+}
+
+.helpEntryIcon {
+  flex: 0 0 auto;
+  margin-top: 2px;
+  font-size: 16px;
+  color: var(--coe-accent);
+}
+
+.helpEntryTitle {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--coe-text);
+}
+
+.helpEntryText {
+  margin: 2px 0 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--coe-text-2);
+}
+
+.helpEntryMeta {
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--coe-accent);
+}
+
+.helpOpen {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 10px;
+  border: 1px solid var(--coe-border);
+  border-radius: 999px;
+  background: var(--coe-bg);
+  color: var(--coe-accent);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+
+  &:hover,
+  &:focus-visible {
+    border-color: var(--coe-accent);
+    outline: none;
+  }
+}
+
+.helpVerdict {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-top: 10px;
+}
+
+.narrow {
+  .helpEntry {
+    flex-wrap: wrap;
+  }
 }

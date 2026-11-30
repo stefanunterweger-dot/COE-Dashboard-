@@ -20,7 +20,10 @@ interface IBapWindow {
   /** Test: Environment liegt in einer Umgebungsgruppe → governanceConfiguration antwortet mit 409 */
   __coeBapGroup?: boolean;
   /** Live-Zustand je Environment-ID (abweichend vom CoE; z. B. { runtime: 'Enabled' }) */
-  __coeLiveEnv?: { [id: string]: { sku?: string; runtime?: string; protection?: string; deleted?: boolean; disallowDelete?: string; modified?: string } };
+  __coeLiveEnv?: { [id: string]: { sku?: string; runtime?: string; protection?: string; deleted?: boolean; disallowDelete?: string; modified?: string;
+    name?: string; securityGroupId?: string; extendedSettings?: { [k: string]: string }; group?: string } };
+  /** Tenant-Einstellungen (simuliert, änderbar über updateTenantSettings) */
+  __coeTenantSettings?: { [k: string]: unknown };
   /** Test: modifySku/DELETE antworten mit 409 (anderer Vorgang läuft) */
   __coeBapBusy?: boolean;
 }
@@ -89,8 +92,28 @@ function respond(status: number, body?: unknown): IMockResponse {
 
 const copy = <T>(v: T): T => JSON.parse(JSON.stringify(v)) as T;
 
+function tenantSettings(): { [k: string]: unknown } {
+  if (!w.__coeTenantSettings) {
+    w.__coeTenantSettings = {
+      walkMeOptOut: false, disableNPSCommentsReachout: false, disableNewsletterSendout: false,
+      disableEnvironmentCreationByNonAdminUsers: true, disablePortalsCreationByNonAdminUsers: false, disableSurveyFeedback: false,
+      disableTrialEnvironmentCreationByNonAdminUsers: false, disableCapacityAllocationByEnvironmentAdmins: false, disableSupportTicketsVisibleByAllUsers: false,
+      powerPlatform: {
+        powerApps: { disableShareWithEveryone: false, enableGuestsToMake: false, disableConnectionSharingWithEveryone: false },
+        powerAutomate: { disableCopilot: false },
+        governance: { disableAdminDigest: false, disableDeveloperEnvironmentCreationByNonAdminUsers: false, enableDefaultEnvironmentRouting: false },
+        licensing: { disableBillingPolicyCreationByNonAdminUsers: true, enableTenantCapacityReportForEnvironmentAdmins: false, enableTenantLicensingReportForEnvironmentAdmins: false,
+          disableUseOfUnassignedAIBuilderCredits: false, applyAutoClaimToOnlyManagedEnvironments: false },
+        intelligence: { disableCopilot: false }
+      }
+    };
+  }
+  return w.__coeTenantSettings;
+}
+
 /** Live-Zustand eines Environments: CoE-Testdaten, überlagert von window.__coeLiveEnv (dort schreiben auch die simulierten Aktionen hin). */
-function liveEnv(id: string): { row: Record<string, unknown>; sku: string; runtime: string; protection: string; deleted: boolean; disallowDelete?: string; modified: string } | undefined {
+function liveEnv(id: string): { row: Record<string, unknown>; sku: string; runtime: string; protection: string; deleted: boolean; disallowDelete?: string; modified: string;
+  name: string; securityGroupId: string; extendedSettings: { [k: string]: string }; group: string } | undefined {
   const key = id.toLowerCase();
   const row = DATABASES[0].tables.admin_environment.rows.filter(r => String(r.admin_environmentname || '').toLowerCase() === key)[0];
   if (!row) {
@@ -105,10 +128,14 @@ function liveEnv(id: string): { row: Record<string, unknown>; sku: string; runti
     deleted: o.deleted !== undefined ? o.deleted : row.admin_environmentdeleted === true,
     disallowDelete: o.disallowDelete,
     // letzte Änderung laut Microsoft: Standard vor 60 Tagen, nach simulierten Aktionen „jetzt“
-    modified: o.modified || iso(60)
+    modified: o.modified || iso(60),
+    name: o.name || String(row.admin_displayname || ''),
+    securityGroupId: o.securityGroupId || '',
+    extendedSettings: o.extendedSettings || { limitSharingMode: 'noLimit', maxLimitUserSharing: '-1', isGroupSharingDisabled: 'false', solutionCheckerMode: 'none', makerOnboardingMarkdown: 'Willkommen' },
+    group: o.group || ''
   };
 }
-function setLive(id: string, values: { sku?: string; runtime?: string; protection?: string; deleted?: boolean }): void {
+function setLive(id: string, values: { sku?: string; runtime?: string; protection?: string; deleted?: boolean; name?: string; securityGroupId?: string; extendedSettings?: { [k: string]: string } }): void {
   const all = (w.__coeLiveEnv = w.__coeLiveEnv || {});
   all[id.toLowerCase()] = { ...(all[id.toLowerCase()] || {}), ...values, modified: new Date().toISOString() };
 }
@@ -147,11 +174,40 @@ export function mockBapCall(method: string, url: string, body?: string): Promise
         resolve(respond(409, { error: { code: 'EnvironmentInGroup', message: `The environment '${id}' cannot have its governance configuration updated because it is in an environment group.` } }));
         return;
       }
-      const level = String((parsed as { protectionLevel?: string } | undefined || {}).protectionLevel || '');
+      const gc = (parsed as { protectionLevel?: string; settings?: { extendedSettings?: { [k: string]: string } } } | undefined) || {};
+      const level = String(gc.protectionLevel || '');
       if (level) {
         setLive(id, { protection: level });
       }
+      if (gc.settings && gc.settings.extendedSettings && Object.keys(gc.settings.extendedSettings).length) {
+        setLive(id, { extendedSettings: gc.settings.extendedSettings });
+      }
       resolve(respond(202));
+      return;
+    }
+    // Tenant-Einstellungen (Get-TenantSettings / Set-TenantSettings)
+    if (method === 'POST' && /^\/providers\/Microsoft\.BusinessAppPlatform\/listtenantsettings$/i.test(path)) {
+      resolve(respond(200, tenantSettings()));
+      return;
+    }
+    if (method === 'POST' && /^\/providers\/Microsoft\.BusinessAppPlatform\/scopes\/admin\/updateTenantSettings$/i.test(path)) {
+      const merge = (target: { [k: string]: unknown }, src: { [k: string]: unknown }): void => {
+        Object.keys(src).forEach(k => {
+          const v = src[k];
+          if (v && typeof v === 'object' && !Array.isArray(v)) {
+            target[k] = target[k] && typeof target[k] === 'object' ? target[k] : {};
+            merge(target[k] as { [k: string]: unknown }, v as { [k: string]: unknown });
+          } else {
+            target[k] = v;
+          }
+        });
+      };
+      merge(tenantSettings(), (parsed as unknown as { [k: string]: unknown }) || {});
+      resolve(respond(200, tenantSettings()));
+      return;
+    }
+    if (method === 'GET' && /^\/providers\/PowerPlatform\.Governance\/v1\/tenants\/[^/]+\/tenantIsolationPolicy$/i.test(path)) {
+      resolve(respond(200, { properties: { tenantId: path.split('/')[5], isDisabled: false, allowedTenants: [{ tenantId: '11111111-2222-4333-8444-555555555555', direction: { inbound: true, outbound: false } }] } }));
       return;
     }
     const envPath = /^\/providers\/Microsoft\.BusinessAppPlatform\/scopes\/admin\/environments\/([^/]+)(\/modifySku)?$/i.exec(path);
@@ -167,10 +223,12 @@ export function mockBapCall(method: string, url: string, body?: string): Promise
         resolve(respond(200, {
           id: `/providers/Microsoft.BusinessAppPlatform/scopes/admin/environments/${id}`, name: id,
           properties: {
-            displayName: live.row.admin_displayname, environmentSku: live.sku,
-            states: { management: { id: 'Ready' }, runtime: { id: live.runtime } },
-            linkedEnvironmentMetadata: { instanceUrl: live.row.admin_environmentcdsinstanceurl },
-            governanceConfiguration: { protectionLevel: live.protection }, lastModifiedTime: live.modified,
+            displayName: live.name, environmentSku: live.sku,
+            // wie Microsoft: ohne Administrationsmodus fehlt states.runtime bei aktivierten Environments oft
+            states: live.runtime === 'Enabled' ? { management: { id: 'Ready' } } : { management: { id: 'Ready' }, runtime: { id: live.runtime } },
+            linkedEnvironmentMetadata: { instanceUrl: live.row.admin_environmentcdsinstanceurl, securityGroupId: live.securityGroupId || undefined },
+            governanceConfiguration: { protectionLevel: live.protection, settings: { extendedSettings: live.extendedSettings } }, lastModifiedTime: live.modified,
+            parentEnvironmentGroup: live.group ? { id: live.group } : undefined,
             lifecycleOperationsEnforcement: { allowedOperations: [], disallowedOperations: disallowed }
           }
         }));
@@ -192,10 +250,16 @@ export function mockBapCall(method: string, url: string, body?: string): Promise
         return;
       }
       if (method === 'PATCH') {
-        const st = (parsed as { properties?: { states?: { runtime?: { id?: string } } } } | undefined || {}).properties;
+        const st = (parsed as { properties?: { displayName?: string; states?: { runtime?: { id?: string } }; linkedEnvironmentMetadata?: { securityGroupId?: string } } } | undefined || {}).properties;
         const rt = st && st.states && st.states.runtime && st.states.runtime.id;
         if (rt) {
           setLive(id, { runtime: rt });
+        }
+        if (st && st.displayName) {
+          setLive(id, { name: st.displayName });
+        }
+        if (st && st.linkedEnvironmentMetadata && st.linkedEnvironmentMetadata.securityGroupId !== undefined) {
+          setLive(id, { securityGroupId: /^0{8}-/.test(st.linkedEnvironmentMetadata.securityGroupId) ? '' : st.linkedEnvironmentMetadata.securityGroupId });
         }
         resolve(respond(202));
         return;

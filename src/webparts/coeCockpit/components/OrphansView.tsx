@@ -86,14 +86,16 @@ export const OrphansView: React.FC<IOrphansViewProps> = props => {
   React.useEffect(() => { load(); }, [props.service, props.reloadKey]);
   React.useEffect(() => { setLimit(PAGE); }, [search, type, owner, quick, envFilter]);
 
-  const items = data ? data.items : [];
+  const items = React.useMemo(() => (data ? data.items : []), [data]);
   const q = search.trim().toLowerCase();
-  const visible = items.filter(i => (type === 'all' || i.type === type)
+  // Suchtext je Eintrag einmal vorbereiten; Filter nur neu rechnen, wenn sich Daten oder Filter ändern (nicht bei jedem Häkchen)
+  const haystack = React.useMemo(() => items.map(i => `${i.name} ${i.environment} ${i.ownerName}`.toLowerCase()), [items]);
+  const visible = React.useMemo(() => items.filter((i, n) => (type === 'all' || i.type === type)
     && (!owner || (i.ownerId || '—') === owner)
     && (!envFilter || i.environmentId === envFilter)
     && (quick !== 'solution' || i.inSolution === true)
     && (quick !== 'active' || (i.type === 'flow' && /aktiv/i.test(i.state)))
-    && (!q || `${i.name} ${i.environment} ${i.ownerName}`.toLowerCase().indexOf(q) >= 0));
+    && (!q || haystack[n].indexOf(q) >= 0)), [items, haystack, type, owner, envFilter, quick, q]);
   /** Gelöscht (bzw. als Lösch-Auftrag an den Flow übergeben) oder neu zugewiesen (nicht mehr verwaist) – nicht mehr auswählbar */
   const gone = (i: IOrphan): boolean => !!done[i.key] && done[i.key].ok && (done[i.key].mode === 'delete' || done[i.key].mode === 'setowner');
   const selectable = (i: IOrphan): boolean => props.canAct && !i.blocked && !gone(i);
@@ -103,26 +105,26 @@ export const OrphansView: React.FC<IOrphansViewProps> = props => {
 
   // Ehemalige Besitzer
   interface IOwnerRow { id: string; name: string; apps: number; flows: number; solutions: number }
-  const owners: IOwnerRow[] = [];
-  const byOwner: { [id: string]: IOwnerRow } = {};
-  items.forEach(i => {
-    const id = i.ownerId || '—';
-    if (!byOwner[id]) {
-      byOwner[id] = { id, name: i.ownerName, apps: 0, flows: 0, solutions: 0 };
-      owners.push(byOwner[id]);
-    }
-    if (i.type === 'app') { byOwner[id].apps++; } else if (i.type === 'flow') { byOwner[id].flows++; } else { byOwner[id].solutions++; }
-  });
-
-  // Environments (Filter)
-  const envCounts: { [id: string]: { name: string; n: number } } = {};
-  items.forEach(i => {
-    const id = i.environmentId || '';
-    if (!envCounts[id]) {
-      envCounts[id] = { name: i.environment || '(ohne Environment)', n: 0 };
-    }
-    envCounts[id].n++;
-  });
+  const { owners, envCounts } = React.useMemo(() => {
+    const ownerRows: IOwnerRow[] = [];
+    const byOwner: { [id: string]: IOwnerRow } = {};
+    // Environments (Filter)
+    const counts: { [id: string]: { name: string; n: number } } = {};
+    items.forEach(i => {
+      const id = i.ownerId || '—';
+      if (!byOwner[id]) {
+        byOwner[id] = { id, name: i.ownerName, apps: 0, flows: 0, solutions: 0 };
+        ownerRows.push(byOwner[id]);
+      }
+      if (i.type === 'app') { byOwner[id].apps++; } else if (i.type === 'flow') { byOwner[id].flows++; } else { byOwner[id].solutions++; }
+      const env = i.environmentId || '';
+      if (!counts[env]) {
+        counts[env] = { name: i.environment || '(ohne Environment)', n: 0 };
+      }
+      counts[env].n++;
+    });
+    return { owners: ownerRows, envCounts: counts };
+  }, [items]);
   const envIds = Object.keys(envCounts).filter(id => !!id);
   const envOptions: IDropdownOption[] = [{ key: '', text: `Alle Environments (${formatNumber(envIds.length)})` }].concat(
     envIds

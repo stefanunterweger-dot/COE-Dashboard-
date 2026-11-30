@@ -202,6 +202,27 @@ function stateLabel(r: IRecord, field: string | undefined): string {
 }
 
 const BATCH = 25;
+/** Gleichzeitige Pakete (bei ~600 Environments sonst Dutzende Abfragen strikt nacheinander; der Begrenzer je Host deckelt) */
+const PARALLEL = 4;
+
+/** IDs in 25er-Paketen bearbeiten, höchstens PARALLEL Pakete gleichzeitig. */
+async function inBatches(ids: string[], fn: (part: string[]) => Promise<void>): Promise<void> {
+  const parts: string[][] = [];
+  for (let i = 0; i < ids.length; i += BATCH) {
+    parts.push(ids.slice(i, i + BATCH));
+  }
+  let next = 0;
+  const worker = async (): Promise<void> => {
+    while (next < parts.length) {
+      await fn(parts[next++]);
+    }
+  };
+  const workers: Promise<void>[] = [];
+  for (let w = 0; w < Math.min(PARALLEL, parts.length); w++) {
+    workers.push(worker());
+  }
+  await Promise.all(workers);
+}
 
 /**
  * Jüngstes Datum je Environment aus mehreren Spalten (App-Start, App-/Flow-Änderung, Bots, Desktop Flows).
@@ -219,8 +240,7 @@ async function lastActivityPerEnvironment(service: DataverseService, envIds: str
     ['admin_pva', '_admin_pvaenvironment_value', 'admin_pvadeleted', 'admin_pvamodifiedon'],
     ['admin_rpa', '_admin_desktopflowenvironment_value', 'admin_rpadeleted', 'admin_rpamodifiedon']
   ];
-  for (let i = 0; i < envIds.length; i += BATCH) {
-    const ids = envIds.slice(i, i + BATCH);
+  await inBatches(envIds, async ids => {
     const results = await Promise.all(sources.map(([table, envField, deletedField, dateField]) => service
       .getGroupedMax(table, envField, `(${deletedField} ne true) and (${ids.map(id => `${envField} eq ${id}`).join(' or ')})`, dateField)
       .catch((e: Error) => {
@@ -235,7 +255,7 @@ async function lastActivityPerEnvironment(service: DataverseService, envIds: str
         out[k] = r[k];
       }
     }));
-  }
+  });
   return { values: out, incomplete, errors };
 }
 
@@ -281,8 +301,7 @@ async function makersPerEnvironment(service: DataverseService, envIds: string[],
   const rpas: { [envId: string]: number } = {};
   const othersUnknown: { [envId: string]: boolean } = {};
   const failed: string[] = [];
-  for (let i = 0; i < envIds.length; i += BATCH) {
-    const ids = envIds.slice(i, i + BATCH);
+  await inBatches(envIds, async ids => {
     const results = await Promise.all(MAKER_SOURCES.map(src => service
       .getGroupedPairs(src.table, src.envField, src.ownerField, `(${src.baseFilter}) and (${ids.map(id => `${src.envField} eq ${id}`).join(' or ')})`)
       .catch((e: Error) => {
@@ -308,7 +327,7 @@ async function makersPerEnvironment(service: DataverseService, envIds: string[],
       perEnv[env] = perEnv[env] || {};
       perEnv[env][p.b.toLowerCase()] = (perEnv[env][p.b.toLowerCase()] || 0) + p.n;
     }));
-  }
+  });
   // Wer das Environment erstellt hat, gehört immer dazu (auch ohne eigene Apps oder Flows)
   Object.keys(creators).forEach(env => {
     const c = creators[env];
@@ -319,11 +338,11 @@ async function makersPerEnvironment(service: DataverseService, envIds: string[],
   });
   // Namen der Maker nachladen
   const makerIds: string[] = [];
-  Object.keys(perEnv).forEach(e => Object.keys(perEnv[e]).forEach(m => { if (makerIds.indexOf(m) < 0) { makerIds.push(m); } }));
+  const seenMaker: { [id: string]: boolean } = {};
+  Object.keys(perEnv).forEach(e => Object.keys(perEnv[e]).forEach(m => { if (!seenMaker[m]) { seenMaker[m] = true; makerIds.push(m); } }));
   const names: { [makerId: string]: string } = {};
   const emails: { [makerId: string]: string } = {};
-  for (let i = 0; i < makerIds.length; i += BATCH) {
-    const part = makerIds.slice(i, i + BATCH);
+  await inBatches(makerIds, async part => {
     const res = await service.getRecords({
       key: '_makers', title: 'Maker', logicalName: 'admin_maker', icon: 'People', strictFilter: true,
       filter: part.map(id => `admin_makerid eq ${id}`).join(' or '),
@@ -338,7 +357,7 @@ async function makersPerEnvironment(service: DataverseService, envIds: string[],
       names[id] = displayValue(r, 'admin_displayname');
       emails[id] = mailAddress(r);
     });
-  }
+  });
   const out: { [envId: string]: { name: string; email: string; count: number }[] } = {};
   Object.keys(perEnv).forEach(e => {
     out[e] = Object.keys(perEnv[e])
@@ -362,8 +381,7 @@ const APP_USER_TYPE = 597910002;
  */
 async function sysAdminsPerEnvironment(service: DataverseService, envIds: string[]): Promise<{ [envId: string]: string[] }> {
   const out: { [envId: string]: string[] } = {};
-  for (let i = 0; i < envIds.length; i += BATCH) {
-    const ids = envIds.slice(i, i + BATCH);
+  await inBatches(envIds, async ids => {
     const res = await service.getRecords({
       key: '_sysadmins', title: 'Sicherheitsrollen', logicalName: 'admin_environmentsecurityrolepermission', icon: 'Shield', strictFilter: true,
       filter: `(admin_securityroletemplateid eq '${SYSADMIN_TEMPLATE}' or admin_securityrolename eq 'System Administrator') and (${ids.map(id => `_admin_environment_value eq ${id}`).join(' or ')})`,
@@ -384,19 +402,18 @@ async function sysAdminsPerEnvironment(service: DataverseService, envIds: string
         out[env].push(name);
       }
     });
-  }
+  });
   Object.keys(out).forEach(e => out[e].sort((a, b) => a.localeCompare(b, 'de')));
   return out;
 }
 
 async function countPerEnvironment(service: DataverseService, table: string, envField: string, deletedField: string, envIds: string[]): Promise<{ [envId: string]: number }> {
   const out: { [envId: string]: number } = {};
-  for (let i = 0; i < envIds.length; i += BATCH) {
-    const ids = envIds.slice(i, i + BATCH);
+  await inBatches(envIds, async ids => {
     const filter = `(${deletedField} ne true) and (${ids.map(id => `${envField} eq ${id}`).join(' or ')})`;
     const counts = await service.getGroupedCounts(table, envField, filter);
     Object.keys(counts).forEach(k => { out[k.toLowerCase()] = (out[k.toLowerCase()] || 0) + counts[k]; });
-  }
+  });
   return out;
 }
 

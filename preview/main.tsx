@@ -145,6 +145,7 @@ const App: React.FC = () => {
   const [noPpApi, setNoPpApi] = React.useState<boolean>(false);
   const [notMember, setNotMember] = React.useState<boolean>(false);
   const [noUserRead, setNoUserRead] = React.useState<boolean>(false);
+  const [noCoeRead, setNoCoeRead] = React.useState<boolean>(false);
   (window as unknown as { __coeDenyUserRead?: boolean }).__coeDenyUserRead = noUserRead;
   React.useMemo(() => { resetPremiumCache(); resetUserLicenseCache(); resetMessageCache(); resetDlpCache(); resetPipelineCache(true); }, [noUserRead, noAdmin]);
   (window as unknown as { __spNotMember?: boolean }).__spNotMember = notMember;
@@ -153,7 +154,7 @@ const App: React.FC = () => {
   (window as unknown as { __coePpApiDeny?: string }).__coePpApiDeny = noPpApi ? 'consent' : noAdmin ? 'forbidden' : '';
   React.useMemo(() => resetCreditsCache(), [noAdmin, noPpApi]);
   (window as unknown as { __coeDenyMailSend?: boolean }).__coeDenyMailSend = noMailSend;
-  (window as unknown as { __coeDenyHosts?: string[] }).__coeDenyHosts = noAdmin ? [DEFAULT_HOST, PIPELINES_HOST, PLATFORM_HOST] : [];
+  (window as unknown as { __coeDenyHosts?: string[] }).__coeDenyHosts = (noAdmin ? [DEFAULT_HOST, PIPELINES_HOST, PLATFORM_HOST] : []).concat(noCoeRead ? [COE_HOST] : []);
   const factory = React.useMemo(() => new AadHttpClientFactory(), []);
   const tokenFactory = React.useMemo(() => new AadTokenProviderFactory(), []);
   (window as unknown as { __coeRoleInactive?: boolean }).__coeRoleInactive = noAdmin;
@@ -216,10 +217,11 @@ const App: React.FC = () => {
         <Toggle inlineLabel label="PP-API nicht freigegeben" checked={noPpApi} onChange={(_e, v) => setNoPpApi(!!v)} styles={{ root: { margin: 0 } }} />
         <Toggle inlineLabel label="Nicht in der Admin-Gruppe" checked={notMember} onChange={(_e, v) => setNotMember(!!v)} styles={{ root: { margin: 0 } }} />
         <Toggle inlineLabel label="Lizenzen nicht lesbar" checked={noUserRead} onChange={(_e, v) => setNoUserRead(!!v)} styles={{ root: { margin: 0 } }} />
+        <Toggle inlineLabel label="Kein CoE-Dataverse-Zugriff" checked={noCoeRead} onChange={(_e, v) => setNoCoeRead(!!v)} styles={{ root: { margin: 0 } }} />
       </div>
       <div className={`section ${dark ? 'sectionDark' : ''}`}>
         <CoeCockpit
-          key={`${noAdmin ? 'noadmin' : 'admin'}-${noPpApi ? 'noppapi' : 'ppapi'}-${notMember ? 'guest' : 'member'}-${noUserRead ? 'nolic' : 'lic'}`}
+          key={`${noAdmin ? 'noadmin' : 'admin'}-${noPpApi ? 'noppapi' : 'ppapi'}-${notMember ? 'guest' : 'member'}-${noUserRead ? 'nolic' : 'lic'}-${noCoeRead ? 'nocoe' : 'coe'}`}
           instanceId="preview"
           title={p.title}
           subtitle={p.subtitle}
@@ -238,6 +240,7 @@ const App: React.FC = () => {
           spHttpClient={spClient as never}
           webUrl="https://contoso.sharepoint.com/sites/powerplatform"
           currentUser={{ displayName: 'Alex Admin', email: 'alex.admin@contoso.com' }}
+          tenantId="8f3c2a1d-6b4e-4c7a-9d2f-1e5b7a9c3d40"
           showDefaultEnvironment={p.showDefaultEnvironment}
           defaultEnvironmentId={p.defaultEnvironmentId}
           defaultEnvironmentDataverseUrl={p.defaultEnvironmentDataverseUrl}

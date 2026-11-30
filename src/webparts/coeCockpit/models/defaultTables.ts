@@ -637,3 +637,32 @@ export function getDefaultTables(): ITableConfig[] {
     }
   ];
 }
+
+/** Eingebaute Ansicht „Gelöschte Flows (Papierkorb)“: im CoE als gelöscht markierte Flows – bis 21 Tage nach dem Löschen wiederherstellbar. */
+export const DELETED_FLOWS_KEY = 'recyclebin:flows';
+export function buildDeletedFlowsTable(): ITableConfig {
+  return {
+    key: DELETED_FLOWS_KEY,
+    title: 'Gelöschte Flows',
+    logicalName: 'admin_flow',
+    icon: 'RecycleBin',
+    filter: 'admin_flowdeleted eq true',
+    showInKpis: false,
+    defaultSort: { field: 'admin_flowdeletedon', desc: true },
+    columns: [
+      { field: 'admin_displayname', label: 'Flow', type: 'title' },
+      { field: 'admin_flowdeletedon', label: 'Gelöscht am', type: 'datetime' },
+      { field: '_admin_derivedowner_value', label: 'Besitzer', type: 'person' },
+      { field: '_admin_flowenvironment_value', label: 'Environment', type: 'text' },
+      { field: 'admin_flowmodifiedon', label: 'Zuletzt geändert', type: 'date' },
+      { field: 'admin_issolutionflow', label: 'In Solution', type: 'boolean', hidden: true },
+      { field: 'admin_flowidstring', label: 'Flow-ID', type: 'text', hidden: true },
+      { field: 'admin_flowenvironmentid', label: 'Environment-ID', type: 'text', hidden: true },
+      // für die Aktionen (Wiederherstellen statt Ein/Aus), falls das Nachladen der Aktionsfelder scheitert
+      { field: 'admin_flowdeleted', label: 'Gelöscht', type: 'boolean', hidden: true },
+      { field: 'admin_flowstate', label: 'Status', type: 'text', hidden: true }
+    ],
+    links: [],
+    related: []
+  };
+}

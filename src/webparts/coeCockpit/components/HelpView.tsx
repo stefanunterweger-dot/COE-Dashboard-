@@ -1,0 +1,429 @@
+import * as React from 'react';
+import { Icon } from '@fluentui/react/lib/Icon';
+import { SearchBox } from '@fluentui/react/lib/SearchBox';
+import { DefaultButton } from '@fluentui/react/lib/Button';
+import styles from './CoeCockpit.module.scss';
+import { Pill } from './Cells';
+import { ACTION_GROUP, ACTION_GROUP_ICON, ACTION_GROUP_ORDER, ACTION_HINT, ACTION_ICON, ACTION_LABEL, ActionCode, BULK_CODES, GROUP_COMMUNICATION } from '../models/actions';
+
+/**
+ * „Hilfe & Anleitung“: alles, was man zum Arbeiten mit dem Cockpit wissen muss – in einfachen Worten, auch für Personen,
+ * die noch wenig mit der Power-Platform-Administration zu tun hatten. Mit persönlichem Zugangs-Check, Beschreibung jedes
+ * Bereichs (aus der tatsächlichen Navigation, mit Sprung dorthin), allen Aktionen, Begriffen und häufigen Fragen.
+ */
+export const HELP_KEY = 'help';
+
+export interface IHelpNavItem {
+  key: string;
+  title: string;
+  group: string;
+  icon: string;
+  open: () => void;
+}
+
+export interface IHelpAccess {
+  /** Lesezugriff auf das CoE-Dataverse (ohne ihn wäre die Hilfe gar nicht sichtbar) */
+  coeHost: string;
+  groupName: string;
+  /** undefined = noch nicht geprüft */
+  isGroupMember?: boolean;
+  /** active | inactive | eligible | unknown … (Rollenprüfung) */
+  roleState?: string;
+  roleChecking: boolean;
+  actionsEnabled: boolean;
+  /** undefined = noch nicht geprüft */
+  listExists?: boolean;
+  canAct: boolean;
+}
+
+export interface IHelpViewProps {
+  themeVars: React.CSSProperties;
+  nav: IHelpNavItem[];
+  access: IHelpAccess;
+  /** Bereich, aus dem die Hilfe geöffnet wurde (Navigationsschlüssel) – wird hervorgehoben */
+  focusKey?: string;
+  onOpenRoles?: () => void;
+}
+
+interface IEntry {
+  title: string;
+  text: string;
+  icon?: string;
+  /** zusätzliche Zeile (klein), z. B. „Apps, Flows · auch als Sammel-Aktion“ */
+  meta?: string;
+}
+
+/** Beschreibung je Bereich (Titel wie in der Navigation). Unbekannte Titel (eigene Tabellen) bekommen einen allgemeinen Text. */
+const AREA_TEXT: { [title: string]: string } = {
+  'Übersicht': 'Startseite mit Kennzahlen und Diagrammen über das ganze Inventar: wie viele Environments, Apps, Flows und Maker es gibt, was pro Monat neu dazukommt und wie sich alles verteilt. Ein Klick auf eine Zahl oder einen Balken öffnet die passende, bereits gefilterte Liste.',
+  'Was ändert Microsoft?': 'Meldungen aus dem Microsoft 365 Message Center zur Power Platform (Power Apps, Power Automate, Copilot Studio, Dataverse) – live aus Microsoft. So siehst du früh, welche Änderungen, Fristen oder Abkündigungen kommen.',
+  'Apps': 'Alle Power Apps im Unternehmen (Canvas-Apps und modellgesteuerte Apps): wem sie gehören, in welchem Environment sie liegen, für wen sie freigegeben sind und wann sie zuletzt verwendet wurden.',
+  'Flows': 'Alle Cloud-Flows (automatische Abläufe in Power Automate): Besitzer, ob sie ein- oder ausgeschaltet sind, wodurch sie starten und welche Connectors sie verwenden.',
+  'Environments': 'Alle Environments (Umgebungen) – die „Container“, in denen Apps, Flows, Agents und Daten liegen. Mit Typ (Produktion, Sandbox, Developer …), Region, Managed-Status, Sicherheitsgruppe und Anzahl der Apps und Flows.',
+  'Connectors': 'Schnittstellen zu anderen Diensten (z. B. SharePoint, SQL Server, Salesforce, HTTP) – Standard, Premium oder selbst gebaut (Custom). In der Detailansicht siehst du, welche Apps und Flows einen Connector verwenden.',
+  'Bots': 'Agents bzw. Chatbots aus Copilot Studio (früher Power Virtual Agents).',
+  'Desktop Flows': 'Automatisierungen am PC (RPA mit Power Automate Desktop), die Programme wie ein Mensch bedienen.',
+  'Power Pages Sites': 'Websites aus Power Pages – oft auch für Besucher außerhalb des Unternehmens erreichbar.',
+  'Business Process Flows': 'Geführte Prozessschritte in modellgesteuerten Apps (z. B. „Antrag → Prüfung → Freigabe“).',
+  'Solutions': 'Pakete, in denen Apps, Flows, Tabellen und mehr gemeinsam von einem Environment in ein anderes transportiert werden. Die Detailansicht zeigt den Inhalt einer Solution.',
+  'AI-Modelle': 'Modelle aus AI Builder (z. B. Dokumente auslesen, Texte einordnen).',
+  'DLP-Richtlinien': 'Data-Loss-Prevention-Richtlinien laut CoE-Inventar: welche Connectors miteinander verwendet werden dürfen (Business bzw. Non-Business), welche blockiert sind und für welche Environments die Richtlinie gilt.',
+  'DLP-Auswirkungsanalyse': 'DLP-Richtlinien live ansehen, als Entwurf durchspielen und vorab prüfen, welche Apps und Flows eine Änderung treffen würde – erst danach ändern oder neu anlegen (mit Begründung, im Aktionsprotokoll).',
+  'Aktionsprotokoll': 'Jede Aktion aus dem Cockpit mit Zeitpunkt, Person, Begründung und Ergebnis – nachvollziehbar für das ganze Admin-Team.',
+  'Tenant-Einstellungen': 'Die wichtigsten tenantweiten Schalter der Power Platform (z. B. wer Environments anlegen darf, Teilen mit „Jeder“, Copilot) mit Empfehlung – ändern mit Begründung.',
+  'Maker': 'Personen, die Apps, Flows, Agents oder Environments erstellt haben – mit Abteilung, Anzahl ihrer Ressourcen und ob sie noch im Unternehmen sind.',
+  'Power Platform User': 'Personen, die Zugriff auf Ressourcen haben (z. B. weil eine App für sie freigegeben ist).',
+  'Benutzerrollen': 'Wer welche Rolle auf welcher Ressource hat (Besitzer, Mitbesitzer, Benutzer).',
+  'Sicherheitsrollen': 'Sicherheitsrollen in den Dataverse-Environments (z. B. System-Administrator) und wem sie zugewiesen sind.',
+  'Verbindungsidentitäten': 'Mit welchen Konten die Verbindungen (Connections) von Apps und Flows angemeldet sind.',
+  'Environment-Kapazität': 'Speicherverbrauch je Environment (Datenbank, Datei, Log).',
+  'Audit-Log': 'Wer hat welche App wann geöffnet (aus dem Microsoft-365-Audit-Log).',
+  'Default Environment': 'Eigene Auswertung des Standard-Environments: Dort kann jede Person im Unternehmen automatisch Apps und Flows bauen – deshalb entsteht dort oft Wildwuchs.',
+  'Betroffen ab 15.12.': 'Nicht verwaltete (unmanaged) Developer-Environments: Microsoft sperrt sie ab 15.12.2026 und löscht sie ab 15.01.2027. Du siehst Maker, System-Administratoren und letzte Aktivität, kannst die Maker verständigen oder das Environment auf Managed umstellen (dann bleibt es erhalten).',
+  'Gelöschte Flows': 'Papierkorb: Flows, die gelöscht wurden. Bis 21 Tage nach dem Löschen kann ein Flow wiederhergestellt werden.',
+  'Betroffen ab Februar 2027': 'Apps in Managed Environments öffnen ab Februar 2027 nur noch für Personen mit Premium-Lizenz. Die Auswertung zeigt je App alle Berechtigten, ihre Lizenzen (live aus Microsoft) und wer die App in den letzten 30 Tagen tatsächlich verwendet hat.',
+  'Verwaiste Ressourcen': 'Apps, Flows und Solutions, deren Besitzer das Unternehmen verlassen hat. Hier lassen sie sich gesammelt einer neuen Person zuweisen, deaktivieren oder löschen.',
+  'Sicherheit & Freigaben': 'Risiken auf einen Blick: Apps, die für alle freigegeben sind (Oversharing), Gäste, unverschlüsselte Custom Connectors, Environments ohne Sicherheitsgruppe oder DLP-Richtlinie, deaktivierte Konten, denen noch Ressourcen gehören.',
+  'Copilot-Credits': 'Verbrauch der Copilot-Credits (früher „Messages“) für Agents – live aus der Power Platform API.',
+  'Abrechnungspläne': 'Pay-as-you-go-Abrechnungspläne (Verrechnung über ein Azure-Abonnement) und welche Environments daran hängen.',
+  'Lizenzen je Benutzer': 'Lizenzen aller Benutzer live aus Microsoft: filtern nach Lizenz, Personen ohne Lizenz, deaktivierte Konten mit Lizenz, Gäste – mit Export.',
+  'Lizenz-Optimierung': 'Premium-Lizenzen ohne erkennbare Nutzung (keine App geöffnet, kein Flow aktiv) – Kandidaten zum Einsparen.',
+  'Dataverse-Speicher': 'Speicherkontingent des Tenants (Datenbank, Datei, Log) und Verbrauch je Environment, mit Ampel ab 80 % und 100 %.',
+  'Pipelines-Hosts': 'Findet die Environments, in denen Power Platform Pipelines eingerichtet sind (Hosts). Darunter Pipelines, Stufen und Bereitstellungen.',
+  'Pipelines': 'Bereitstellungs-Pipelines (ALM): über welche Stufen eine Solution von Entwicklung über Test nach Produktion gebracht wird.',
+  'Bereitstellungen': 'Einzelne Bereitstellungen einer Pipeline: wann, von wem, mit welchem Ergebnis.',
+  'Pipeline-Environments': 'Environments, die in Pipelines als Quelle oder Ziel eingetragen sind.',
+  'Hilfe & Anleitung': 'Diese Seite.'
+};
+
+/** Wo es die Aktion gibt (Detailansicht dieser Bereiche). */
+const ACTION_WHERE: { [c in ActionCode]?: string } = {
+  quarantine: 'Apps', unquarantine: 'Apps', appunshare: 'Apps', appbypasson: 'Apps', appbypassoff: 'Apps', addviewer: 'Apps',
+  delete: 'Apps, Flows', setowner: 'Apps, Flows', addeditor: 'Apps, Flows', removeuser: 'Apps, Flows',
+  flowoff: 'Flows', flowon: 'Flows', flowrestore: 'Gelöschte Flows',
+  soldelete: 'Solutions', tenantsetting: 'Tenant-Einstellungen',
+  dlpupdate: 'DLP-Auswirkungsanalyse', dlpcreate: 'DLP-Auswirkungsanalyse', dlpdelete: 'DLP-Auswirkungsanalyse'
+};
+
+/** Rückgängig machen? (nur für die wichtigsten, zur schnellen Einschätzung) */
+const ACTION_UNDO: { [c in ActionCode]?: string } = {
+  quarantine: 'umkehrbar', unquarantine: 'umkehrbar', flowoff: 'umkehrbar', flowon: 'umkehrbar', envdisable: 'umkehrbar', envenable: 'umkehrbar',
+  envadminon: 'umkehrbar', envadminoff: 'umkehrbar', envmanaged: 'umkehrbar', envunmanaged: 'umkehrbar', appbypasson: 'umkehrbar', appbypassoff: 'umkehrbar',
+  delete: 'endgültig (Flows 21 Tage wiederherstellbar)', envdelete: 'endgültig (Microsoft: bis 7 Tage im Admin Center wiederherstellbar)',
+  soldelete: 'endgültig', dlpdelete: 'endgültig', envtosandbox: 'umkehrbar', envtoprod: 'umkehrbar'
+};
+
+const isBulk = (c: ActionCode): boolean => Object.keys(BULK_CODES).some(t => ((BULK_CODES as { [t: string]: ActionCode[] })[t] || []).indexOf(c) >= 0);
+
+const GLOSSARY: IEntry[] = [
+  { title: 'Power Platform', text: 'Microsofts Werkzeuge, mit denen Fachabteilungen selbst Apps (Power Apps), Automatisierungen (Power Automate), Agents (Copilot Studio) und Websites (Power Pages) bauen – meist ohne klassische Programmierung.' },
+  { title: 'Tenant', text: 'Der gesamte Microsoft-Cloud-Bereich des Unternehmens. Tenant-Einstellungen gelten für alle Environments.' },
+  { title: 'Environment (Umgebung)', text: 'Ein abgegrenzter Bereich mit eigenen Apps, Flows, Daten, Berechtigungen und Regeln – vergleichbar mit einem eigenen Projektordner samt Zugangskontrolle.' },
+  { title: 'Default Environment', text: 'Das Standard-Environment, das jeder Tenant automatisch hat. Jede Person im Unternehmen kann dort bauen – deshalb besonders im Blick behalten.' },
+  { title: 'Environment-Typen', text: 'Produktion (für den echten Betrieb), Sandbox (Test und Entwicklung, kann zurückgesetzt werden), Developer (persönlich für eine Person), Testversion/Trial (läuft nach 30 Tagen ab), Teams (gehört zu einem Microsoft Team).' },
+  { title: 'Managed Environment', text: 'Environment mit zusätzlichen Governance-Funktionen (z. B. Freigaben begrenzen, Lösungsprüfer, Wochenberichte). Wer dort Apps verwendet, braucht eine Premium-Lizenz (ab Februar 2027 erzwungen).' },
+  { title: 'Dataverse', text: 'Die Datenbank der Power Platform. Ein Environment kann eine Dataverse-Datenbank haben; viele Funktionen (Sicherheitsrollen, Solutions, Administrationsmodus) gibt es nur dann.' },
+  { title: 'CoE Starter Kit / CoE-Inventar', text: 'Eine Sammlung von Microsoft (Center of Excellence), die regelmäßig alle Environments, Apps, Flows usw. des Tenants einsammelt und in einem eigenen Dataverse speichert. Das Cockpit liest dieses Inventar.' },
+  { title: 'Maker', text: 'Eine Person, die Apps, Flows oder Agents baut.' },
+  { title: 'Canvas-App / modellgesteuerte App', text: 'Canvas-Apps werden frei gestaltet (wie eine Folie), modellgesteuerte Apps entstehen aus Dataverse-Tabellen und Formularen.' },
+  { title: 'Cloud-Flow / Desktop-Flow', text: 'Ein Cloud-Flow läuft automatisch in der Cloud (z. B. „bei neuer E-Mail …“). Ein Desktop-Flow bedient Programme auf einem PC (RPA).' },
+  { title: 'Solution', text: 'Ein Paket aus Apps, Flows, Tabellen usw. Unmanaged = in Bearbeitung, Managed = fertig installiert (nur über die Solution änderbar).' },
+  { title: 'Connector', text: 'Schnittstelle zu einem Dienst (SharePoint, Outlook, SQL Server …). Standard-Connectors sind in Microsoft 365 enthalten, Premium-Connectors brauchen eine Premium-Lizenz, Custom Connectors sind selbst gebaut.' },
+  { title: 'DLP-Richtlinie', text: 'Data Loss Prevention: legt fest, welche Connectors gemeinsam in einer App oder einem Flow verwendet werden dürfen (Gruppe „Business“ bzw. „Non-Business“) und welche ganz blockiert sind. Verhindert z. B., dass Firmendaten per HTTP nach außen geschickt werden.' },
+  { title: 'Quarantäne (App)', text: 'Die App bleibt erhalten, aber Benutzer können sie nicht mehr starten. Maker können sie weiter bearbeiten. Jederzeit aufhebbar.' },
+  { title: 'Administrationsmodus', text: 'Nur System-Administratoren können das Environment verwenden – z. B. für Wartung. Hintergrundvorgänge (Flows) können zusätzlich angehalten werden.' },
+  { title: 'Deaktiviertes Environment', text: 'Niemand kann das Environment verwenden, Apps und Flows laufen nicht – die Daten bleiben aber erhalten. Erst nach 30 Tagen im deaktivierten Zustand lässt es sich im Cockpit löschen.' },
+  { title: 'Sicherheitsgruppe', text: 'Eine Entra-ID-Gruppe, die festlegt, wer ein Environment überhaupt betreten darf.' },
+  { title: 'System-Administrator', text: 'Die höchste Sicherheitsrolle innerhalb eines Dataverse-Environments.' },
+  { title: 'Rolle „Power Platform Administrator“', text: 'Entra-ID-Rolle für die Verwaltung der ganzen Power Platform im Tenant. Sie wird meist über PIM nur bei Bedarf und zeitlich begrenzt aktiviert.' },
+  { title: 'PIM (Privileged Identity Management)', text: 'Admin-Rollen sind nicht dauerhaft aktiv, sondern werden bei Bedarf mit Begründung für einige Stunden eingeschaltet. Im Cockpit über „Meine Rollen“ rechts oben.' },
+  { title: 'Copilot-Credits', text: 'Verrechnungseinheit für Agents (Copilot Studio); jeder Agent-Aufruf verbraucht Credits.' },
+  { title: 'Pay-as-you-go / Abrechnungsplan', text: 'Abrechnung nach Verbrauch über ein Azure-Abonnement statt über vorab gekaufte Lizenzen.' },
+  { title: 'Kapazität', text: 'Gekaufter Speicher für Dataverse, aufgeteilt in Datenbank, Datei und Log.' },
+  { title: 'Pipelines (ALM)', text: 'Application Lifecycle Management: Solutions werden kontrolliert von Entwicklung über Test nach Produktion bereitgestellt.' },
+  { title: 'Verwaist', text: 'Eine Ressource, deren Besitzer nicht mehr im Unternehmen ist – niemand kümmert sich mehr darum.' },
+  { title: 'Oversharing', text: 'Eine App oder Verbindung ist für zu viele Personen freigegeben, z. B. für „Jeder im Unternehmen“.' }
+];
+
+const FAQ: IEntry[] = [
+  { title: 'Ich sehe keine Aktions-Schaltflächen.', text: 'Aktionen gibt es nur, wenn alle Voraussetzungen erfüllt sind – siehe oben „Dein Zugang“. Meist fehlt die aktive Rolle „Power Platform Administrator“: rechts oben auf das Rollen-Abzeichen klicken, unter „Meine Rollen“ aktivieren und 1–2 Minuten warten. Ausgegraute Schaltflächen nennen beim Darüberfahren den Grund.' },
+  { title: 'Ich habe etwas geändert, sehe es aber nicht sofort.', text: 'Das CoE-Inventar wird von den CoE-Flows meist einmal täglich aktualisiert. Das Cockpit trägt Änderungen aus eigenen Aktionen sofort im CoE-Inventar nach, wenn du dort Schreibrechte hast (Rolle „Power Platform Admin SR“). Sonst ist die Änderung trotzdem im Tenant passiert und erscheint nach dem nächsten Lauf der CoE-Flows – im Aktionsprotokoll steht sie sofort.' },
+  { title: 'Kann ich eine Aktion rückgängig machen?', text: 'Quarantäne, Flow aus/ein, Environment deaktivieren/aktivieren, Administrationsmodus und Managed/Unmanaged lassen sich jederzeit umkehren. Gelöschte Flows sind 21 Tage wiederherstellbar (Bereich „Gelöschte Flows“), Canvas-Apps 28 Tage per PowerShell, gelöschte Environments laut Microsoft bis 7 Tage im Power Platform Admin Center. Gelöschte Solutions und DLP-Richtlinien sind endgültig weg.' },
+  { title: 'Warum kann ich ein Environment nicht löschen?', text: 'Zum Schutz vor Versehen: Ein Environment muss zuerst über das Cockpit deaktiviert werden und mindestens 30 Tage deaktiviert bleiben. Das Default Environment und das Environment des CoE-Inventars können gar nicht gelöscht werden. Zur Bestätigung tippst du den Namen des Environments ein.' },
+  { title: 'Wie ändere ich viele Einträge auf einmal?', text: 'In der Tabelle links die Häkchen setzen (oder das Häkchen im Tabellenkopf für alle sichtbaren Zeilen). Darüber erscheint die Leiste mit „Aktion für Auswahl“. Es werden nur die gerade sichtbaren (gefilterten) Zeilen verwendet, höchstens 250 je Durchgang. Einträge, bei denen die Aktion nicht möglich ist, werden mit Grund übersprungen.' },
+  { title: 'Wer hat was geändert?', text: 'Im Aktionsprotokoll (Governance) steht jede Aktion mit Person, Zeitpunkt, Begründung und Ergebnis. In der Detailansicht einer Ressource siehst du oben die letzten Aktionen dazu.' },
+  { title: 'Wie teile ich eine Ansicht mit Kolleginnen und Kollegen?', text: 'Rechts oben auf das Ketten-Symbol („Link kopieren“) klicken. Der Link öffnet denselben Bereich mit denselben Filtern und derselben Suche.' },
+  { title: 'Ein Bereich meldet „kein Zugriff“.', text: 'Manche Bereiche lesen live aus Admin-Schnittstellen von Microsoft (Lizenzen, Credits, DLP, Pipelines, Tenant-Einstellungen). Dafür braucht es die aktive Rolle „Power Platform Administrator“. Nach dem Aktivieren auf „Erneut prüfen“ klicken.' },
+  { title: 'Das Laden dauert lange.', text: 'Bei großen Tenants (hunderte Environments, zehntausende Benutzer) holen einige Auswertungen sehr viele Daten. Das Cockpit lädt deshalb in Paketen und parallel und merkt sich Ergebnisse für einige Minuten. Mit dem Pfeil-Symbol rechts oben („Daten neu laden“) wird alles frisch gelesen.' },
+  { title: 'Wie exportiere ich eine Liste nach Excel?', text: 'In jeder Tabelle rechts oben auf das Excel-Symbol klicken. Exportiert wird genau das, was gerade gefiltert sichtbar ist (als CSV-Datei, die Excel öffnet).' }
+];
+
+const norm = (s: string): string => s.toLowerCase();
+
+function matches(q: string, ...texts: (string | undefined)[]): boolean {
+  if (!q) {
+    return true;
+  }
+  const hay = norm(texts.filter(t => !!t).join(' '));
+  return q.split(/\s+/).filter(w => !!w).every(w => hay.indexOf(w) >= 0);
+}
+
+const HelpView: React.FC<IHelpViewProps> = props => {
+  const { access } = props;
+  const [query, setQuery] = React.useState<string>('');
+  const q = norm(query.trim());
+  const rootRef = React.useRef<HTMLDivElement>(null);
+
+  // Aus einem Bereich geöffnet: dorthin springen
+  React.useEffect(() => {
+    const root = rootRef.current;
+    if (!root || !props.focusKey) {
+      return;
+    }
+    const el = root.querySelector(`[data-help-area="${props.focusKey.replace(/"/g, '')}"]`) as HTMLElement | null;
+    if (el && el.scrollIntoView) {
+      el.scrollIntoView({ block: 'center' });
+    }
+  }, [props.focusKey]);
+
+  const jump = (id: string): void => {
+    const el = rootRef.current ? rootRef.current.querySelector(`[data-help-section="${id}"]`) as HTMLElement | null : null;
+    if (el && el.scrollIntoView) {
+      el.scrollIntoView({ block: 'start', behavior: 'smooth' });
+    }
+  };
+
+  // ---------- Dein Zugang ----------
+  const roleActive = access.roleState === 'active';
+  const checks: { label: string; ok: boolean | undefined; text: string }[] = [
+    { label: 'CoE-Inventar lesen', ok: true, text: `Du darfst das CoE-Dataverse (${access.coeHost}) lesen – Voraussetzung, damit das Cockpit überhaupt angezeigt wird.` },
+    {
+      label: `Mitglied der Gruppe „${access.groupName}“`, ok: access.isGroupMember,
+      text: access.isGroupMember === undefined ? 'Wird noch geprüft …'
+        : access.isGroupMember ? 'Du gehörst zum Admin-Team dieser Seite: Aktionen und Aktionsprotokoll sind für dich vorgesehen.'
+          : 'Ohne Mitgliedschaft in dieser SharePoint-Gruppe gibt es keine Aktionen – du kannst alles ansehen, aber nichts ändern. Die Besitzer der SharePoint-Seite nehmen dich in die Gruppe auf.'
+    },
+    {
+      label: 'Rolle „Power Platform Administrator“ aktiv', ok: access.roleChecking ? undefined : roleActive,
+      text: access.roleChecking ? 'Wird gerade geprüft …'
+        : roleActive ? 'Die Admin-Rolle ist aktiv – Aktionen und die Live-Bereiche (Lizenzen, Credits, DLP, Tenant-Einstellungen) funktionieren.'
+          : 'Die Admin-Rolle ist gerade nicht aktiv. Aktiviere sie über „Meine Rollen“ (PIM); danach dauert es 1–2 Minuten, bis Microsoft sie überall kennt.'
+    },
+    {
+      label: 'Aktionen eingerichtet', ok: access.actionsEnabled ? access.listExists : false,
+      text: !access.actionsEnabled ? 'Aktionen sind in den Webpart-Einstellungen ausgeschaltet.'
+        : access.listExists === undefined ? 'Wird noch geprüft …'
+          : access.listExists ? 'Die Liste für das Aktionsprotokoll ist vorhanden.'
+            : 'Die Liste „CoE Cockpit Aktionen“ fehlt – ein Seitenbesitzer richtet sie in den Webpart-Einstellungen ein.'
+    }
+  ];
+
+  // ---------- Bereiche (aus der tatsächlichen Navigation) ----------
+  const areaGroups: { name: string; items: IHelpNavItem[] }[] = [];
+  props.nav.forEach(n => {
+    if (!matches(q, n.title, n.group, AREA_TEXT[n.title])) {
+      return;
+    }
+    let g = areaGroups.filter(x => x.name === n.group)[0];
+    if (!g) {
+      g = { name: n.group, items: [] };
+      areaGroups.push(g);
+    }
+    g.items.push(n);
+  });
+
+  // ---------- Aktionen ----------
+  const codes = Object.keys(ACTION_LABEL) as ActionCode[];
+  const communication: IEntry[] = [
+    { title: 'Nachfrage Verwendung', icon: 'Mail', text: 'Fragt die Besitzer per E-Mail, ob eine App, ein Flow oder ein Environment noch gebraucht wird. Die Vorlage ist in den Webpart-Einstellungen anpassbar.', meta: 'Apps, Flows, Environments und weitere Inventar-Bereiche' },
+    { title: 'Maker per E-Mail verständigen', icon: 'Mail', text: 'Schreibt den Makern eines Environments (z. B. vor der Sperre der Developer-Environments); im Bereich „Betroffen ab 15.12.“ auch als Serienversand. Wer wann verständigt wurde, steht in der Liste.', meta: 'Environments, Betroffen ab 15.12.' }
+  ];
+  const actionGroups = ACTION_GROUP_ORDER.map(g => {
+    const entries: IEntry[] = (g === GROUP_COMMUNICATION ? communication : []).concat(codes.filter(c => ACTION_GROUP[c] === g).map(c => ({
+      title: ACTION_LABEL[c],
+      icon: ACTION_ICON[c],
+      text: ACTION_HINT[c],
+      meta: [ACTION_WHERE[c] || (c.indexOf('env') === 0 ? 'Environments' : ''), isBulk(c) ? 'auch als Sammel-Aktion' : '', ACTION_UNDO[c] || ''].filter(t => !!t).join(' · ')
+    })));
+    return { name: g, entries: entries.filter(e => matches(q, g, e.title, e.text, e.meta)) };
+  }).filter(g => g.entries.length > 0);
+
+  const glossary = GLOSSARY.filter(e => matches(q, e.title, e.text));
+  const faq = FAQ.filter(e => matches(q, e.title, e.text));
+
+  const start: IEntry[] = [
+    { title: 'Was ist das CoE Cockpit?', icon: 'Org', text: 'Eine Übersicht über alles, was im Unternehmen mit der Power Platform gebaut wurde – Environments, Apps, Flows, Agents, Connectors und Personen. Admins sehen Risiken, Lizenzthemen und Fristen auf einen Blick und können vieles direkt hier erledigen, ohne in mehrere Admin-Portale zu wechseln.' },
+    { title: 'Woher kommen die Daten?', icon: 'Database', text: 'Grundlage ist das CoE-Inventar (CoE Starter Kit) in Dataverse. Es wird von den CoE-Flows regelmäßig – meist täglich – aktualisiert. Einige Bereiche lesen zusätzlich live direkt bei Microsoft (z. B. Lizenzen, Copilot-Credits, DLP, Tenant-Einstellungen, Message Center); das steht jeweils im Kopf des Bereichs.' },
+    { title: 'Aufbau des Bildschirms', icon: 'ViewDashboard', text: 'Oben: Suche über alle Bereiche, das Rollen-Abzeichen (zeigt, ob deine Admin-Rolle aktiv ist), „Link kopieren“ und „Daten neu laden“. Links: die Navigation, nach Themen gruppiert (Gruppen lassen sich auf- und zuklappen). Darüber Kennzahlen; in der Mitte die Liste des gewählten Bereichs.' },
+    { title: 'Detailansicht', icon: 'OpenPane', text: 'Ein Klick auf eine Zeile öffnet rechts die Detailansicht mit allen Angaben und verknüpften Daten (z. B. die Apps eines Environments). Verknüpfte Einträge lassen sich wieder anklicken; mit „Zurück“ geht es eine Ebene zurück. Unten stehen die Aktionen, nach Themen gruppiert.' }
+  ].filter(e => matches(q, e.title, e.text));
+
+  const tables: IEntry[] = [
+    { title: 'Suchen', icon: 'Search', text: 'Das Suchfeld über der Tabelle durchsucht alle sichtbaren Spalten des Bereichs. Die Suche ganz oben findet Einträge in allen Bereichen gleichzeitig.' },
+    { title: 'Sortieren', icon: 'Sort', text: 'Auf eine Spaltenüberschrift klicken – nochmal klicken dreht die Reihenfolge um.' },
+    { title: 'Filtern', icon: 'Filter', text: 'Das Trichter-Symbol in einer Spaltenüberschrift öffnet eine Auswahl der vorhandenen Werte (mit Anzahl). Bei Datumsspalten gibt es Zeiträume wie „Letzte 30 Tage“ oder „Älter als 1 Jahr“. Aktive Filter stehen als Chips über der Tabelle und lassen sich dort einzeln oder alle entfernen.' },
+    { title: 'Spalten', icon: 'ColumnOptions', text: 'Das Spalten-Symbol über der Tabelle blendet weitere Spalten ein oder aus.' },
+    { title: 'Export', icon: 'ExcelDocument', text: 'Das Excel-Symbol exportiert die aktuell gefilterte Liste als CSV-Datei.' },
+    { title: 'Mehrfachauswahl', icon: 'CheckboxComposite', text: 'Mit den Häkchen links wählst du mehrere Zeilen aus und führst eine Aktion für alle gemeinsam aus (nur mit Aktionsrechten sichtbar).' }
+  ].filter(e => matches(q, e.title, e.text));
+
+  const actionRules: IEntry[] = [
+    { title: 'Voraussetzungen', icon: 'Permissions', text: 'Mitglied der Admin-Gruppe dieser Seite, aktive Rolle „Power Platform Administrator“ und eingeschaltete Aktionen – siehe „Dein Zugang“.' },
+    { title: 'Ablauf', icon: 'Flow', text: 'Aktion wählen → kurz begründen → bestätigen. Das Cockpit führt die Aktion mit deinem eigenen Konto direkt bei Microsoft aus, zeigt das Ergebnis und schreibt alles ins Aktionsprotokoll. „Solution löschen“ wird als Auftrag an den CoE-Flow übergeben.' },
+    { title: 'Schutzregeln', icon: 'Shield', text: 'Löschen muss bei Sammel-Aktionen mit dem Wort LÖSCHEN bestätigt werden, ein Environment mit seinem Namen. Environments lassen sich erst 30 Tage nach dem Deaktivieren löschen; das Default Environment und das CoE-Environment sind geschützt. Developer-Environments müssen Managed bleiben. Was nicht möglich ist, ist ausgegraut – der Grund steht beim Darüberfahren dabei.' },
+    { title: 'Sammel-Aktionen', icon: 'CheckboxComposite', text: 'Für Apps, Flows, Environments und Solutions: Zeilen ankreuzen, dann „Aktion für Auswahl“. Es gelten dieselben Regeln wie bei der einzelnen Aktion; jeder Eintrag wird einzeln protokolliert. Höchstens 250 je Durchgang, 4 gleichzeitig.' },
+    { title: 'CoE-Inventar sofort aktuell', icon: 'Sync', text: 'Hast du im CoE-Dataverse Schreibrechte (Rolle „Power Platform Admin SR“), trägt das Cockpit die Änderung sofort im Inventar nach – du musst nicht auf die CoE-Flows warten. Ohne diese Rechte wird nur im Tenant geändert und ein Hinweis angezeigt.' }
+  ].filter(e => matches(q, e.title, e.text));
+
+  const roles: IEntry[] = [
+    { title: 'Lesezugriff auf das CoE-Dataverse', icon: 'Database', text: `Ohne ihn zeigt das Cockpit nichts an – auch nicht für Personen, die nur Rechte auf diese SharePoint-Seite haben. Vergeben wird er im CoE-Environment (${access.coeHost}) über die Sicherheitsrolle „Power Platform Admin SR“ aus dem CoE Starter Kit.` },
+    { title: `SharePoint-Gruppe „${access.groupName}“`, icon: 'Group', text: 'Legt fest, wer im Cockpit Aktionen ausführen und das Aktionsprotokoll sehen darf. Die Gruppe wird von den Besitzern dieser SharePoint-Seite gepflegt.' },
+    { title: 'Rolle „Power Platform Administrator“ (oder „Globaler Administrator“)', icon: 'Permissions', text: 'Wird für alle Aktionen und die Live-Bereiche gebraucht. Ist sie per PIM nur „berechtigt“, aktivierst du sie rechts oben über das Rollen-Abzeichen → „Meine Rollen“ mit kurzer Begründung. Läuft sie ab, verschwinden die Aktions-Schaltflächen wieder.' },
+    { title: 'Schreibrechte im CoE-Dataverse', icon: 'Edit', text: 'Optional: Damit trägt das Cockpit Änderungen sofort im CoE-Inventar nach (Rolle „Power Platform Admin SR“ mit Schreibrecht auf alle Datensätze).' },
+    { title: 'Was das Cockpit nie tut', icon: 'Lock', text: 'Es arbeitet immer mit deinem eigenen, angemeldeten Konto – ohne gespeicherte Passwörter oder geheime Schlüssel. Was du in den Admin-Portalen nicht darfst, darfst du auch hier nicht.' }
+  ].filter(e => matches(q, 'rollen berechtigungen', e.title, e.text));
+
+  const sections: { id: string; title: string; icon: string; empty: boolean }[] = [
+    { id: 'access', title: 'Dein Zugang', icon: 'Permissions', empty: !matches(q, 'zugang rechte rolle gruppe berechtigung', ...checks.map(c => `${c.label} ${c.text}`)) },
+    { id: 'start', title: 'Erste Schritte', icon: 'Rocket', empty: start.length === 0 },
+    { id: 'tables', title: 'Listen bedienen', icon: 'Table', empty: tables.length === 0 },
+    { id: 'areas', title: 'Bereiche', icon: 'GlobalNavButton', empty: areaGroups.length === 0 },
+    { id: 'actions', title: 'Aktionen', icon: 'LightningBolt', empty: actionRules.length === 0 && actionGroups.length === 0 },
+    { id: 'roles', title: 'Rollen & Berechtigungen', icon: 'Contact', empty: roles.length === 0 },
+    { id: 'glossary', title: 'Begriffe', icon: 'Dictionary', empty: glossary.length === 0 },
+    { id: 'faq', title: 'Häufige Fragen', icon: 'Unknown', empty: faq.length === 0 }
+  ];
+  const visible = sections.filter(s => !s.empty);
+
+  const renderEntries = (entries: IEntry[]): JSX.Element => (
+    <div className={styles.helpEntries}>
+      {entries.map(e => (
+        <div key={e.title} className={styles.helpEntry}>
+          {e.icon && <Icon iconName={e.icon} className={styles.helpEntryIcon} />}
+          <div>
+            <div className={styles.helpEntryTitle}>{e.title}</div>
+            <div className={styles.helpEntryText}>{e.text}</div>
+            {e.meta && <div className={styles.helpEntryMeta}>{e.meta}</div>}
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+
+  const section = (id: string, body: JSX.Element): JSX.Element | null => {
+    const s = sections.filter(x => x.id === id)[0];
+    if (!s || s.empty) {
+      return null;
+    }
+    return (
+      <section key={id} className={`${styles.ovCard} ${styles.helpSection}`} data-help-section={id}>
+        <h3 className={styles.helpSectionTitle}><Icon iconName={s.icon} /> {s.title}</h3>
+        {body}
+      </section>
+    );
+  };
+
+  return (
+    <div className={styles.ov} style={props.themeVars} data-help="1" ref={rootRef}>
+      <section className={`${styles.ovHero} ${styles.secHero}`}>
+        <div className={styles.ovHeroGlow} aria-hidden="true" />
+        <div className={styles.ovHeroMain}>
+          <div className={styles.ovHeroEyebrow}><Icon iconName="Help" /> Hilfe & Anleitung</div>
+          <div className={styles.secHeroTitle}>So findest du dich im CoE Cockpit zurecht</div>
+          <div className={styles.ovHeroLabel}>
+            Alles Wichtige in einfachen Worten: was die einzelnen Bereiche zeigen, wie du Listen filterst und exportierst, welche Aktionen es gibt,
+            was sie bewirken und was du dafür brauchst. Auch ohne viel Erfahrung in der Power-Platform-Administration.
+          </div>
+        </div>
+      </section>
+
+      <div className={styles.helpSearch}>
+        <SearchBox placeholder="In der Hilfe suchen (z. B. „Quarantäne“, „PIM“, „löschen“)" value={query} onChange={(_e, v) => setQuery(v || '')} />
+      </div>
+
+      <div className={styles.helpLayout}>
+        <nav className={styles.helpToc} aria-label="Inhalt der Hilfe">
+          {visible.map(s => (
+            <button key={s.id} type="button" className={styles.helpTocItem} onClick={() => jump(s.id)} data-help-toc={s.id}>
+              <Icon iconName={s.icon} /> <span>{s.title}</span>
+            </button>
+          ))}
+        </nav>
+
+        <div className={styles.helpBody}>
+          {visible.length === 0 && <div className={styles.ovCard}><span className={styles.muted}>Nichts gefunden zu „{query}“.</span></div>}
+
+          {section('access', (
+            <div>
+              <p className={styles.helpEntryText}>
+                Was du im Cockpit tun kannst, hängt von drei Dingen ab. Hier siehst du deinen aktuellen Stand:
+              </p>
+              <div className={styles.helpEntries}>
+                {checks.map(c => (
+                  <div key={c.label} className={styles.helpEntry} data-help-check={c.ok === undefined ? 'pending' : c.ok ? 'ok' : 'missing'}>
+                    <Icon iconName={c.ok === undefined ? 'Clock' : c.ok ? 'CompletedSolid' : 'StatusErrorFull'} className={`${styles.helpEntryIcon} ${c.ok === false ? styles.toneDanger : ''}`} />
+                    <div>
+                      <div className={styles.helpEntryTitle}>{c.label}</div>
+                      <div className={styles.helpEntryText}>{c.text}</div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+              <div className={styles.helpVerdict}>
+                {access.canAct
+                  ? <Pill tone="success">Du kannst ansehen und Aktionen ausführen.</Pill>
+                  : <Pill tone="warning">Du kannst alles ansehen – Aktionen sind für dich gerade nicht freigeschaltet.</Pill>}
+                {!roleActive && props.onOpenRoles && <DefaultButton text="Meine Rollen öffnen" iconProps={{ iconName: 'Permissions' }} onClick={props.onOpenRoles} />}
+              </div>
+            </div>
+          ))}
+
+          {section('start', renderEntries(start))}
+          {section('tables', renderEntries(tables))}
+
+          {section('areas', (
+            <div>
+              <p className={styles.helpEntryText}>Alle Bereiche, die in diesem Cockpit eingerichtet sind – ein Klick auf „Öffnen“ springt direkt hin.</p>
+              {areaGroups.map(g => (
+                <div key={g.name} className={styles.helpGroup}>
+                  <div className={styles.helpGroupTitle}>{g.name}</div>
+                  <div className={styles.helpEntries}>
+                    {g.items.map(n => (
+                      <div key={n.key} className={`${styles.helpEntry} ${props.focusKey === n.key ? styles.helpEntryFocus : ''}`} data-help-area={n.key}>
+                        <Icon iconName={n.icon} className={styles.helpEntryIcon} />
+                        <div style={{ flex: '1 1 auto', minWidth: 0 }}>
+                          <div className={styles.helpEntryTitle}>{n.title}</div>
+                          <div className={styles.helpEntryText}>{AREA_TEXT[n.title] || 'Eigene Tabelle aus Dataverse, die in den Webpart-Einstellungen hinzugefügt wurde. Bedienung wie bei allen Listen.'}</div>
+                        </div>
+                        <button type="button" className={styles.helpOpen} onClick={n.open}>Öffnen <Icon iconName="ChevronRight" /></button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ))}
+            </div>
+          ))}
+
+          {section('actions', (
+            <div>
+              {renderEntries(actionRules)}
+              {actionGroups.map(g => (
+                <div key={g.name} className={styles.helpGroup} data-help-action-group={g.name}>
+                  <div className={styles.helpGroupTitle}><Icon iconName={ACTION_GROUP_ICON[g.name] || 'Settings'} /> {g.name}</div>
+                  {renderEntries(g.entries)}
+                </div>
+              ))}
+            </div>
+          ))}
+
+          {section('roles', renderEntries(roles))}
+
+          {section('glossary', renderEntries(glossary))}
+          {section('faq', renderEntries(faq))}
+        </div>
+      </div>
+    </div>
+  );
+};
+
+export default HelpView;

@@ -49,6 +49,8 @@ protokolliert jede in einer SharePoint-Liste; nur „Solution löschen“ läuft
 | Tabellen-Editor | Tabellen **aus einer Liste wählen** (alle Admin-View-Tabellen als Vorlagen oder jede andere Tabelle der Umgebung), Spalten aus Dataverse auswählen, JSON-Import/-Export |
 | SharePoint-App-Leiste | Die Leiste am linken Rand (z. B. „Discover, Publish, Build, OneDrive“) wird auf der Seite mit dem Cockpit ausgeblendet (Webpart-Einstellungen → Darstellung, Standard: an). Microsoft bietet dafür keinen offiziellen Schalter mehr; das Cockpit setzt einen Stil auf `#sp-appBar` – ändert Microsoft die Seite, bleibt die Leiste einfach sichtbar. |
 | Robustheit | Spalten, die es in der eigenen CoE-Version nicht gibt, werden übersprungen und als Hinweis angezeigt |
+| Hilfe & Anleitung | Eigener Navigationspunkt und „?“ im Kopf: Zugangs-Check, Bedienung, alle Bereiche mit „Öffnen“, alle Aktionen mit Wirkung, Rollen, Begriffe, häufige Fragen – mit Suche. Siehe [Hilfe & Anleitung](#hilfe--anleitung). |
+| Zugangssperre | Ohne Lesezugriff auf das CoE-Dataverse zeigt das Cockpit nichts an (auch nicht mit SharePoint-Rechten), sondern erklärt, was fehlt. Siehe [Berechtigungen](#berechtigungen). |
 
 ## Fertiges Paket & Vorschau
 
@@ -64,6 +66,16 @@ protokolliert jede in einer SharePoint-Liste; nur „Solution löschen“ läuft
 - Datensätze werden seitenweise (je 5.000) geladen und schon während des Ladens angezeigt.
 - Ladelimit pro Tabelle: Standard 20.000, einstellbar bis 50.000. Ist eine Tabelle größer, zeigt das Webpart einen Hinweis;
   Suche und Spaltenfilter wirken dann nur auf die geladenen Einträge (nach Standardsortierung, z. B. zuletzt geändert).
+
+### Große Tenants (hunderte Environments, zehntausende Benutzer)
+
+Ausgelegt und getestet für etwa 600 Environments und 60.000 Benutzer:
+
+- Abfragen je Environment (z. B. „Betroffen ab 15.12.“: letzte Aktivität, Maker, System-Administratoren, Anzahl Apps/Flows)
+  laufen in 25er-Paketen, **4 Pakete gleichzeitig** statt nacheinander; ein Begrenzer je Host verhindert Drosselung durch Dataverse.
+- „Verwaiste Ressourcen“ lädt Apps, Flows und Solutions gleichzeitig; Filter und Suche werden nur bei Änderungen neu gerechnet.
+- Die DLP-Auswirkungsanalyse prüft Environment-Listen über Nachschlagetabellen statt Listenvergleich (sonst Millionen Vergleiche).
+- Spaltenfilter vergleichen gewählte Werte über Nachschlagetabellen; Werte werden mit einem gemeinsamen Sortierer sortiert.
 
 ## Build
 
@@ -153,7 +165,37 @@ Das Berechtigungsskript `Grant-CoeCockpitPermissions.ps1` läuft dagegen im Kont
 
 Das Webpart liest mit den Rechten des angemeldeten Benutzers. Benutzer brauchen in der CoE-Umgebung eine Sicherheitsrolle
 mit Lesezugriff auf die CoE-Tabellen (z. B. **Power Platform Admin SR** aus dem CoE Starter Kit oder System Administrator).
-Benutzer ohne Rechte sehen eine verständliche Fehlermeldung statt Daten.
+
+**Zugangssperre:** Beim Start prüft das Cockpit mit einer kleinen Probe-Abfrage (ein Datensatz der Tabelle „Environments“),
+ob die angemeldete Person das CoE-Dataverse lesen darf. **Ohne diesen Lesezugriff wird das Cockpit nicht angezeigt** – auch
+nicht die Teile aus SharePoint (Aktionsprotokoll, Versandprotokoll) oder Microsoft Graph; Rechte auf die SharePoint-Seite allein
+reichen nicht. Stattdessen erscheint die Seite „Kein Zugriff auf das CoE-Inventar“ mit den nötigen Schritten (Sicherheitsrolle,
+Sicherheitsgruppe, PIM), „Erneut prüfen“ und „Meine Rollen“ (wird die Admin-Rolle per PIM aktiviert, prüft das Cockpit den
+Zugang automatisch neu). Ist die Prüfung nicht möglich (Netzwerk, API-Zugriff „Dynamics CRM“ nicht genehmigt), bleibt das
+Cockpit ebenfalls gesperrt und zeigt den Grund. Bis zur Bestätigung lädt das Cockpit keine Daten.
+
+**Abgestufte Rechte im Cockpit:**
+
+| Voraussetzung | Ergebnis |
+|---|---|
+| Lesezugriff auf das CoE-Dataverse | Cockpit sichtbar (nur ansehen) |
+| + Mitglied der SharePoint-Gruppe „CoE Cockpit Admins“ | Aktionsprotokoll sichtbar, Aktions-Schaltflächen vorgesehen |
+| + aktive Rolle „Power Platform Administrator“ bzw. „Globaler Administrator“ (PIM) | Aktionen ausführbar, Live-Bereiche (Lizenzen, Credits, DLP, Tenant-Einstellungen) |
+| + Schreibrecht im CoE-Dataverse (Power Platform Admin SR, Organisation) | Änderungen werden sofort im CoE-Inventar nachgezogen |
+
+## Hilfe & Anleitung
+
+Eigener Navigationspunkt **„Hilfe & Anleitung“** (Gruppe „Hilfe“) und das **„?“** im Kopf (öffnet die Hilfe direkt beim Bereich,
+in dem man gerade ist). Für Anwender ohne viel Erfahrung in der Power-Platform-Administration geschrieben:
+
+- **Dein Zugang** – persönlicher Check: CoE-Lesezugriff, Gruppe, aktive Admin-Rolle, Aktionsliste; Ergebnis „nur ansehen“ bzw.
+  „ansehen und Aktionen ausführen“, bei fehlender Rolle „Meine Rollen öffnen“.
+- **Erste Schritte** und **Listen bedienen** (Suchen, Sortieren, Filtern, Spalten, Export, Mehrfachauswahl).
+- **Bereiche** – jeder Navigationspunkt dieses Cockpits mit Erklärung und „Öffnen“ (eigene Tabellen bekommen einen allgemeinen Text).
+- **Aktionen** – Voraussetzungen, Ablauf, Schutzregeln, Sammel-Aktionen, CoE-Rückschreiben und **jede Aktion** nach Themen mit
+  Wirkung, Bereich, „auch als Sammel-Aktion“ und ob sie umkehrbar ist (die Texte kommen aus denselben Quellen wie die Dialoge).
+- **Rollen & Berechtigungen**, **Begriffe** (Glossar: Environment, Managed Environment, DLP, Quarantäne, PIM …) und **häufige Fragen**.
+- Suche über die ganze Hilfe.
 
 ## Aktionen für Apps, Flows und Environments
 
@@ -161,11 +203,27 @@ Im Bereich **„Aktionen“** der Detailansicht (unten):
 
 | Ressource | Aktionen | Ausführung |
 |---|---|---|
-| App | In Quarantäne stellen / Aus Quarantäne holen, Besitzer ändern, Freigabe hinzufügen (Benutzer/Mitbesitzer), Freigabe entfernen, Löschen | direkt im Webpart |
-| Flow | Ausschalten / Einschalten, Besitzer ändern, Mitbesitzer hinzufügen, Freigabe entfernen, Löschen | direkt im Webpart |
-| Environment („Environments“ und „Betroffen ab 15.12.“) | Environment deaktivieren / aktivieren, **Environment löschen** (frühestens 30 Tage nach dem Deaktivieren, siehe unten), Auf Managed / **Unmanaged** umstellen, **In Produktion / In Sandbox umwandeln** (in „Betroffen ab 15.12.“ dazu „Maker per E-Mail verständigen“) | direkt im Webpart |
+| App | In Quarantäne stellen / Aus Quarantäne holen, Besitzer ändern, Freigabe hinzufügen (Benutzer/Mitbesitzer), Freigabe entfernen, **Freigabe für alle entfernen**, **Zustimmungsdialog überspringen ein/aus**, Löschen | direkt im Webpart |
+| Flow | Ausschalten / Einschalten, Besitzer ändern, Mitbesitzer hinzufügen, Freigabe entfernen, Löschen; gelöschte Flows (Ansicht **„Gelöschte Flows“**): **Wiederherstellen** bis 21 Tage nach dem Löschen | direkt im Webpart |
+| Environment („Environments“ und „Betroffen ab 15.12.“) | Environment deaktivieren / aktivieren, **Administrationsmodus ein/aus** (optional mit angehaltenen Hintergrundvorgängen), **Mich als Systemadministrator hinzufügen** („Rechte erhöhen“), **Sicherheitsgruppe festlegen** (Suche über Microsoft Graph), **Umbenennen**, **Environment löschen** (frühestens 30 Tage nach dem Deaktivieren, siehe unten), Auf Managed / **Unmanaged** umstellen, **Freigabe begrenzen** und **Lösungsprüfer** (Managed Environments), **In Produktion / In Sandbox umwandeln** (in „Betroffen ab 15.12.“ dazu „Maker per E-Mail verständigen“) | direkt im Webpart |
+| Tenant (Governance → **„Tenant-Einstellungen“**) | Wichtige tenantweite Schalter ändern: wer Produktions-/Sandbox-, Test- und Developer-Environments, Websites und Abrechnungspläne anlegen darf, Environment-Routing, Add-on-Kapazität, Teilen von Apps/Verbindungen mit „Jeder“, Gäste als Maker, Copilot in Power Apps/Automate, AI-Builder-Credits, Berichte für Environment-Admins, Auto-Claim, Admin-Digest (mit Empfehlung); Mandantenisolation (nur Anzeige) | direkt im Webpart |
 | DLP-Richtlinie (nur „DLP-Auswirkungsanalyse“) | Änderungen übernehmen, Als neue Richtlinie anlegen (z. B. nach „Kopieren“), Löschen | direkt im Webpart |
 | Solution | Solution löschen – nur **nicht verwaltete** Solutions (nur der Container; Apps, Flows und andere Komponenten bleiben im Environment). Verwaltete und System-/Microsoft-Solutions sind gesperrt. | Flow (Dienstkonto) |
+
+**Themenbereiche:** In der Detailansicht stehen die Aktionen nach Themen gruppiert: Kommunikation, Zustand, Besitz & Freigaben, Governance,
+Löschen & Wiederherstellen.
+
+**Sammel-Aktionen:** In allen Inventar-Tabellen (Apps, Flows, Environments, Solutions, „Betroffen ab 15.12.“, „Gelöschte Flows“) lassen sich Zeilen
+auswählen (Kontrollkästchen, „Alle gefilterten auswählen“) und über **„Aktionen für Auswahl“** gesammelt bearbeiten – das Menü ist nach denselben
+Themen gruppiert. Für jeden Eintrag gelten dieselben Regeln wie bei der Einzel-Aktion (was nicht erlaubt ist, wird mit Grund übersprungen), jede
+Ausführung steht einzeln im Aktionsprotokoll; Eingaben (Person, Sicherheitsgruppe, Freigabelimit, Lösungsprüfer …) gelten für alle. Bearbeitet werden
+nur Einträge, die der aktuelle Filter zeigt, höchstens 250 pro Durchlauf (4 gleichzeitig), Löschen mit Bestätigung „LÖSCHEN“.
+
+**CoE-Inventar sofort aktualisiert:** Was das Cockpit live bei Microsoft ändert, schreibt es sofort in die passende CoE-Tabelle (Apps, Flows,
+Environments – z. B. Managed-Status, Zustand, Name, Sicherheitsgruppe, Quarantäne, Freigabe für alle, gelöscht/wiederhergestellt); die CoE-Sync-Flows
+laufen ja nicht laufend. Vorher prüft es, ob die angemeldete Person in der CoE-Tabelle schreiben darf (Privileg `prvWrite<Tabelle>` mit
+Organisations- bzw. Geschäftsbereichs-Reichweite). Fehlt das Recht, steht im Ergebnis ein Hinweis (Abhilfe: im CoE-Environment die Rolle
+„Power Platform Admin SR“) – im Cockpit ist die Änderung trotzdem über das Aktionsprotokoll sichtbar, bis der nächste Sync sie nachzieht.
 
 **Grundsatz:** Was die Rolle **Power Platform Administrator** kann, führt das Cockpit **direkt** aus – im Namen der angemeldeten Person,
 ohne Flow und ohne Dienstkonto. Microsoft prüft dabei bei jedem Aufruf selbst, ob die Rolle **aktiv** ist (PIM wird also erzwungen), und im
@@ -208,7 +266,9 @@ erkennen weder das Cockpit noch der Flow.
 - **Typ umwandeln** nur Sandbox ↔ Produktion (wie „Convert to production/sandbox“ im Admin Center); Testversionen nur im Admin Center.
 - Erledigte Environment-Aktionen, die das CoE-Inventar noch nicht zeigt, berücksichtigt die Detailansicht schon (Hinweis „Laut Aktionsprotokoll
   erledigt …“) – bis zum nächsten CoE-Sync des Environments. Eine Typ-Umwandlung wird nicht vorweggenommen (Microsoft kann sie noch ablehnen).
-- Pro Ressource immer nur ein offener Auftrag; eine erledigte Environment-Aktion wird bis zum nächsten CoE-Sync (max. 60 Minuten) nicht noch einmal angeboten.
+- Pro Ressource immer nur ein offener Auftrag; eine erledigte Environment-Aktion wird 60 Minuten lang nicht noch einmal angeboten (außer danach wurde das
+  Gegenteil erledigt, z. B. Administrationsmodus ein → aus; Aktionen mit Eingaben wie Umbenennen oder Sicherheitsgruppe sind als Korrektur jederzeit möglich).
+  Dieselbe Regel gilt für Sammel-Aktionen; im CoE als gelöscht markierte Einträge werden dort übersprungen.
   Ein Eintrag, der länger als 15 Minuten auf „In Arbeit“ steht (z. B. Protokoll nicht abgeschlossen), sperrt die Ressource nicht mehr; das Cockpit
   meldet es, wenn ein Protokolleintrag nicht abgeschlossen werden konnte.
 - **Quarantäne:** Das Cockpit setzt im CoE „App Is Quarantined“. Ist im CoE der Flow „Admin | Set app quarantine status“ eingeschaltet, reagiert er darauf
@@ -223,15 +283,24 @@ erkennen weder das Cockpit noch der Flow.
 | In Quarantäne / Aus Quarantäne | `POST api.powerapps.com/…/scopes/admin/environments/{env}/apps/{app}/setPowerAppQuarantineState` | „Quarantine App“ + Datum, „App Is Quarantined“ |
 | Löschen (App) | `DELETE …/apps/{app}` | „App Deleted“ + Datum |
 | Besitzer ändern (App) | `POST …/apps/{app}/modifyAppOwner` (bisheriger Besitzer wird Mitbesitzer) | „App Owner“ |
-| Freigabe hinzufügen / entfernen (App) | `POST …/apps/{app}/modifyPermissions` | – (nächster CoE-Sync) |
+| Freigabe hinzufügen / entfernen (App) | `POST …/apps/{app}/modifyPermissions`, danach `GET …/apps/{app}/permissions` (Freigaben neu gelesen) | „App Shared Users“ / „App Shared Groups“ (Anzahl ohne Besitzer, sofort) |
 | Flow aus / ein | `POST api.flow.microsoft.com/…/scopes/admin/environments/{env}/flows/{flow}/stop` bzw. `/start` | „Flow State“ |
 | Löschen (Flow) | `DELETE …/flows/{flow}` | „Flow Deleted“ + Datum |
 | Besitzer / Mitbesitzer / Freigabe entfernen (Flow) | `POST …/flows/{flow}/modifyOwners` (als Mitbesitzer – den Ersteller kann Power Automate nicht ändern) | „Derived Owner“ (Besitzer ändern) |
-| Auf Managed umstellen | Power Platform API `POST /environmentmanagement/environments/{id}/governanceSetting/enableManaged`; lehnt sie ab (eigenes Rollenmodell/RBAC – eine gerade per PIM aktivierte Rolle kommt dort ggf. später an), zweiter Weg über die Verwaltungsschnittstelle `POST api.bap.microsoft.com/providers/Microsoft.BusinessAppPlatform/environments/{id}/governanceConfiguration?api-version=2021-04-01` (genau wie `Set-AdminPowerAppEnvironmentGovernanceConfiguration`, `protectionLevel` „Standard“). Liegt das Environment in einer **Umgebungsgruppe**, antwortet Microsoft mit 409 („… is in an environment group“) – Umgebungsgruppen enthalten nur Managed Environments, das Cockpit meldet daher „Keine Änderung nötig: bereits Managed“ (Einstellungen kommen von der Gruppe) | – (nächster CoE-Sync) |
-| Environment deaktivieren / aktivieren | Verwaltungsschnittstelle `PATCH api.bap.microsoft.com/providers/Microsoft.BusinessAppPlatform/scopes/admin/environments/{id}?api-version=2021-04-01` mit `properties.states.runtime.id` „Disabled“/„Enabled“ (wie `Set-AdminPowerAppEnvironmentRuntimeState` und Microsofts Terraform-Provider); bei „Zugriff verweigert“ zweiter Weg über die Power Platform API (`…/Disable` bzw. `/Enable`, von Microsoft als veraltet markiert). Danach liest das Cockpit bis zu 45 Sekunden den Zustand nach („Microsoft bestätigt: deaktiviert“) | – (nächster CoE-Sync) |
-| Auf Unmanaged umstellen | `POST api.bap.microsoft.com/providers/Microsoft.BusinessAppPlatform/environments/{id}/governanceConfiguration?api-version=2021-04-01` mit `{"protectionLevel":"Basic"}` (wie die Microsoft-Doku per PowerShell und der Terraform-Provider); vorher live geprüft (Typ, Umgebungsgruppe, von Microsoft gesperrt) – ohne Live-Prüfung keine Umstellung | – (nächster CoE-Sync) |
-| Environment löschen | `DELETE api.bap.microsoft.com/providers/Microsoft.BusinessAppPlatform/scopes/admin/environments/{id}?api-version=2023-06-01` mit `{"code":"7","message":"Deleted via CoE Cockpit"}` (wie Microsofts Terraform-Provider); vorher `GET` desselben Environments (Zustand, Typ, Dataverse-Adresse, `lifecycleOperationsEnforcement`) | – (nächster CoE-Sync) |
-| In Produktion / In Sandbox umwandeln | `POST api.bap.microsoft.com/providers/Microsoft.BusinessAppPlatform/scopes/admin/environments/{id}/modifySku?api-version=2021-04-01` mit `{"environmentSku":"Production"}` bzw. `"Sandbox"` (wie der Terraform-Provider); vorher live geprüft (Typ, laufender Vorgang, „Convert“ gesperrt) | – (nächster CoE-Sync) |
+| Auf Managed umstellen | Power Platform API `POST /environmentmanagement/environments/{id}/governanceSetting/enableManaged`; lehnt sie ab (eigenes Rollenmodell/RBAC – eine gerade per PIM aktivierte Rolle kommt dort ggf. später an), zweiter Weg über die Verwaltungsschnittstelle `POST api.bap.microsoft.com/providers/Microsoft.BusinessAppPlatform/environments/{id}/governanceConfiguration?api-version=2021-04-01` (genau wie `Set-AdminPowerAppEnvironmentGovernanceConfiguration`, `protectionLevel` „Standard“). Liegt das Environment in einer **Umgebungsgruppe**, antwortet Microsoft mit 409 („… is in an environment group“) – Umgebungsgruppen enthalten nur Managed Environments, das Cockpit meldet daher „Keine Änderung nötig: bereits Managed“ (Einstellungen kommen von der Gruppe) | Managed-Spalte (sofort) |
+| Environment deaktivieren / aktivieren | Verwaltungsschnittstelle `PATCH api.bap.microsoft.com/providers/Microsoft.BusinessAppPlatform/scopes/admin/environments/{id}?api-version=2021-04-01` mit `properties.states.runtime.id` „Disabled“/„Enabled“ (wie `Set-AdminPowerAppEnvironmentRuntimeState` und Microsofts Terraform-Provider); bei „Zugriff verweigert“ zweiter Weg über die Power Platform API (`…/Disable` bzw. `/Enable`, von Microsoft als veraltet markiert). Danach liest das Cockpit bis zu 45 Sekunden den Zustand nach („Microsoft bestätigt: deaktiviert“) | „Environment Runtime State“ (sofort, wenn Microsoft bestätigt) |
+| Auf Unmanaged umstellen | `POST api.bap.microsoft.com/providers/Microsoft.BusinessAppPlatform/environments/{id}/governanceConfiguration?api-version=2021-04-01` mit `{"protectionLevel":"Basic"}` (wie die Microsoft-Doku per PowerShell und der Terraform-Provider); vorher live geprüft (Typ, Umgebungsgruppe, von Microsoft gesperrt) – ohne Live-Prüfung keine Umstellung | Managed-Spalte (sofort) |
+| Environment löschen | `DELETE api.bap.microsoft.com/providers/Microsoft.BusinessAppPlatform/scopes/admin/environments/{id}?api-version=2023-06-01` mit `{"code":"7","message":"Deleted via CoE Cockpit"}` (wie Microsofts Terraform-Provider); vorher `GET` desselben Environments (Zustand, Typ, Dataverse-Adresse, `lifecycleOperationsEnforcement`) | „Environment Deleted“ (sofort) |
+| In Produktion / In Sandbox umwandeln | `POST api.bap.microsoft.com/providers/Microsoft.BusinessAppPlatform/scopes/admin/environments/{id}/modifySku?api-version=2021-04-01` mit `{"environmentSku":"Production"}` bzw. `"Sandbox"` (wie der Terraform-Provider); vorher live geprüft (Typ, laufender Vorgang, „Convert“ gesperrt); danach bis zu 45 Sekunden nachgelesen | „Environment SKU“ (sofort, wenn Microsoft den neuen Typ bestätigt) |
+| Administrationsmodus ein/aus | `PATCH …/scopes/admin/environments/{id}?api-version=2021-04-01` mit `states.runtime.id` „AdminMode“ bzw. „Enabled“ (optional `linkedEnvironmentMetadata.backgroundOperationsState`), danach Zustand nachgelesen; Einschalten nie für Default/CoE (Ausschalten immer), nur Produktion/Sandbox/Testversion mit Dataverse | „Environment Runtime State“ |
+| Mich als Systemadministrator hinzufügen | Power Platform API `POST /usermanagement/environments/{id}/user/applyAdminRole?api-version=2022-03-01-preview` (Microsofts „Rechte erhöhen“; die Rolle läuft mit der PIM-Aktivierung ab) | – |
+| Sicherheitsgruppe festlegen / entfernen | `PATCH …/scopes/admin/environments/{id}?api-version=2021-04-01` mit `linkedEnvironmentMetadata.securityGroupId` (Entfernen: Null-GUID); Gruppe per Microsoft-Graph-Suche (Sicherheitsgruppen); für das CoE-Environment nicht über das Cockpit | „Security Group Name“ |
+| Umbenennen | `PATCH …/scopes/admin/environments/{id}?api-version=2021-04-01` mit `displayName` (nachgelesen, bei Bedarf wiederholt – wie Microsofts Terraform-Provider) | „Display Name“ |
+| Freigabe begrenzen / Lösungsprüfer (Managed) | `POST …/environments/{id}/governanceConfiguration?api-version=2021-04-01` mit `protectionLevel` „Standard“ und **allen** bisherigen `extendedSettings` plus `limitSharingMode`/`maxLimitUserSharing`/`isGroupSharingDisabled` bzw. `solutionCheckerMode` | – |
+| Freigabe für alle entfernen (App) | `POST api.powerapps.com/…/apps/{app}/modifyPermissions?api-version=2022-11-01` mit `{"delete":[{"id":"tenant-{Tenant-ID}"}]}` | „App Shared With Tenant“ |
+| Zustimmungsdialog überspringen (App) | `POST …/apps/{app}/setPowerAppConnectionDirectConsentBypass?api-version=2021-02-01` mit `{"bypassconsent":true/false}` | – |
+| Gelöschten Flow wiederherstellen | `POST api.flow.microsoft.com/…/flows/{flow}/restore?api-version=2016-11-01` (bis 21 Tage nach dem Löschen; der Flow ist danach aus) | „Flow Deleted“ = Nein, „Flow State“ = Stopped |
+| Tenant-Einstellung ändern | Lesen `POST …/BusinessAppPlatform/listtenantsettings?api-version=2020-10-01`, ändern `POST …/scopes/admin/updateTenantSettings?api-version=2020-10-01` (nur die geänderte Einstellung, Vorher/Nachher im Protokoll); Mandantenisolation `GET …/PowerPlatform.Governance/v1/tenants/{id}/tenantIsolationPolicy` | – |
 | DLP-Richtlinie ändern / anlegen / löschen | `PATCH` / `POST` / `DELETE api.bap.microsoft.com/providers/PowerPlatform.Governance/v2/policies[/{id}]` (immer die vollständige Richtlinie) | – (nächster CoE-Sync) |
 
 Die Power-Apps- und Power-Automate-Aufrufe sind dieselben Admin-Schnittstellen, die die Connectors „Power Apps for Admins“ / „Power Automate

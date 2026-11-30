@@ -104,6 +104,10 @@ export interface IOrphanData { items: IOrphan[]; warnings: string[]; truncated: 
 const bool = (v: unknown): boolean | undefined => (v === true ? true : v === false ? false : undefined);
 
 export async function loadOrphans(service: DataverseService, maxRecords: number): Promise<IOrphanData> {
+  // Solutions-Teil gleich mitstarten (nicht erst nach Apps/Flows) – Fehler dort sind nur ein Hinweis
+  const solutionPhase = Promise.all([
+    service.getRecords(DEPARTED_TABLE, maxRecords), service.getRecords(SOLUTION_TABLE, maxRecords), service.getRecords(ENV_URLS, maxRecords)
+  ]).then(r => ({ r, error: undefined as unknown }), (error: unknown) => ({ r: undefined, error }));
   const [apps, flows] = await Promise.all([service.getRecords(APP_TABLE, maxRecords), service.getRecords(FLOW_TABLE, maxRecords)]);
   const items: IOrphan[] = [];
   apps.records.forEach(r => {
@@ -133,9 +137,11 @@ export async function loadOrphans(service: DataverseService, maxRecords: number)
   let truncated = apps.truncated || flows.truncated;
   // Solutions: nicht verwaltet, Ersteller laut CoE nicht mehr aktiv (Fehler hier = nur ein Hinweis, Apps/Flows bleiben)
   try {
-    const [departed, solutions, envs] = await Promise.all([
-      service.getRecords(DEPARTED_TABLE, maxRecords), service.getRecords(SOLUTION_TABLE, maxRecords), service.getRecords(ENV_URLS, maxRecords)
-    ]);
+    const phase = await solutionPhase;
+    if (!phase.r) {
+      throw phase.error;
+    }
+    const [departed, solutions, envs] = phase.r;
     const gone: { [id: string]: string } = {};
     departed.records.forEach(m => { gone[rawValue(m, departed.meta.primaryId).toLowerCase()] = displayValue(m, 'admin_displayname'); });
     const urls: { [id: string]: string } = {};

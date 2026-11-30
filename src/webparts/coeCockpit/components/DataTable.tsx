@@ -23,6 +23,13 @@ export interface IDataTableProps {
   onOpen: (record: IRecord) => void;
   /** Optionale Aktion je Zeile (Symbol-Schaltfläche vor dem Pfeil), z. B. „Maker verständigen“. */
   rowAction?: { icon: string; label: string; isDisabled?: (record: IRecord) => boolean; onClick: (record: IRecord) => void };
+  /** Mehrfachauswahl für Sammel-Aktionen (Kontrollkästchen vor jeder Zeile) */
+  selection?: {
+    isSelected: (record: IRecord) => boolean;
+    onToggle: (record: IRecord) => void;
+    /** Kopfzeile: alle Zeilen dieser Seite an- bzw. abwählen */
+    onTogglePage: (records: IRecord[], select: boolean) => void;
+  };
 }
 
 const SKELETON_WIDTHS = [72, 55, 64, 40, 80, 48, 60, 52];
@@ -45,6 +52,16 @@ export const DataTable: React.FC<IDataTableProps> = props => {
       <table className={`${styles.table} ${compact ? styles.compact : ''}`}>
         <thead>
           <tr>
+            {props.selection && (() => {
+              const sel = props.selection;
+              const all = records.length > 0 && records.every(r => sel.isSelected(r));
+              return (
+                <th className={`${styles.th} ${styles.thAction}`}>
+                  <input type="checkbox" aria-label="Alle Zeilen dieser Seite auswählen" checked={all} disabled={!records.length}
+                    onChange={() => sel.onTogglePage(records, !all)} data-select-page="1" />
+                </th>
+              );
+            })()}
             {props.rowAction && <th className={`${styles.th} ${styles.thAction}`} aria-label={props.rowAction.label} />}
             {columns.map(c => {
               const sorted = !!sort && sort.field === c.field;
@@ -82,6 +99,7 @@ export const DataTable: React.FC<IDataTableProps> = props => {
         <tbody>
           {loading && SKELETON_WIDTHS.map((w, i) => (
             <tr key={`sk${i}`}>
+              {props.selection && <td className={styles.td} />}
               {props.rowAction && <td className={styles.td} />}
               {columns.map((c, ci) => (
                 <td key={c.field} className={styles.td}>
@@ -99,6 +117,11 @@ export const DataTable: React.FC<IDataTableProps> = props => {
               onClick={() => onOpen(r)}
               onKeyDown={e => onRowKey(e, r)}
             >
+              {props.selection && (
+                <td className={`${styles.td} ${styles.tdAction}`} onClick={e => e.stopPropagation()} onKeyDown={e => e.stopPropagation()}>
+                  <input type="checkbox" aria-label="Zeile auswählen" checked={props.selection.isSelected(r)} onChange={() => props.selection!.onToggle(r)} data-select-row="1" />
+                </td>
+              )}
               {props.rowAction && (() => {
                 const action = props.rowAction;
                 const disabled = !!action.isDisabled && action.isDisabled(r);

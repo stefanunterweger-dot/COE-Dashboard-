@@ -253,6 +253,7 @@ for (let i = 0; i < 12460; i++) {
     admin_flowmodifiedon: daysAgo(modified),
     admin_flowcreatedon: daysAgo(created),
     admin_flowdeleted: chance(0.04),
+    admin_flowdeletedon: null as string | null,
     admin_flowispublished: true
   });
 }
@@ -267,6 +268,8 @@ apps.forEach(a => {
   (envById[String(a._admin_appenvironment_value)].admin_numberofapps as number)++;
   (makerById[String(a._admin_appowner_value)].admin_numberofapps as number)++;
 });
+// gelöschte Flows: Löschdatum ohne Zufall (daysAgo zieht Zufallszahlen – sonst verschieben sich alle folgenden Testdaten) – einige älter als 21 Tage
+flows.forEach((f, i) => { if (f.admin_flowdeleted) { f.admin_flowdeletedon = new Date(NOW - (1 + (i % 34)) * DAY - 3600000).toISOString().replace(/\.\d{3}Z$/, 'Z'); } });
 flows.forEach(f => {
   if (f.admin_flowdeleted) { return; }
   (envById[String(f._admin_flowenvironment_value)].admin_numberofflows as number)++;
@@ -749,7 +752,7 @@ export const DATABASES: IDatabase[] = [
       A('admin_displayname', 'String', 'Display Name'), MAKER_LK('admin_flowcreator', 'Maker'), MAKER_LK('admin_derivedowner', 'Derived Owner'),
       ENV_LK('admin_flowenvironment'), A('admin_flowenvironmentid', 'String', 'Flow Environment Id'), A('admin_flowidstring', 'String', 'Flow ID String'),
       A('admin_flowstate', 'String', 'Flow State'), A('cr5d5_flowisorphaned', 'String', 'Flow is Orphaned'), A('cr5d5_flowtrigger', 'String', 'Trigger'),
-      A('admin_flowmodifiedon', 'DateTime', 'Flow Modified On'), A('admin_flowcreatedon', 'DateTime', 'Flow Created On'), A('admin_flowdeleted', 'Boolean', 'Flow Deleted'), A('admin_flowispublished', 'Boolean', 'Flow Is Published'),
+      A('admin_flowmodifiedon', 'DateTime', 'Flow Modified On'), A('admin_flowcreatedon', 'DateTime', 'Flow Created On'), A('admin_flowdeleted', 'Boolean', 'Flow Deleted'), A('admin_flowdeletedon', 'DateTime', 'Flow Deleted On'), A('admin_flowispublished', 'Boolean', 'Flow Is Published'),
       A('admin_flowsharedguestuser', 'Boolean', 'Flow Shared With Guest User'),
       A('admin_issolutionflow', 'Boolean', 'Is Solution Flow'), A('admin_flowconnections', 'Memo', 'Flow Connections')
     ], flows),

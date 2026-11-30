@@ -1,6 +1,7 @@
 import { AadHttpClient, AadHttpClientFactory, HttpClientResponse } from '@microsoft/sp-http';
-import { ActionCode, ENV_CONFIRMED, IActionRequest, UNMANAGED_DEVELOPER } from '../models/actions';
-import { DataverseService } from './DataverseService';
+import { ActionCode, COE_WRITTEN, ENV_CONFIRMED, IActionRequest, UNMANAGED_DEVELOPER } from '../models/actions';
+import { DataverseService, IAttributeMeta } from './DataverseService';
+import { chooseManagedAttribute, detectStateAttribute, environmentAttributes } from '../models/devEnvironments';
 import { PowerPlatformApiService, PpApiError } from './PowerPlatformApiService';
 
 /**
@@ -40,6 +41,8 @@ interface ILiveEnvironment {
   group: string;
   /** properties.lastModifiedTime – letzte Änderung am Environment laut Microsoft */
   modified: string;
+  /** Managed-Einstellungen (governanceConfiguration.settings.extendedSettings) – werden beim Ändern vollständig mitgeschickt */
+  extendedSettings: { [k: string]: string };
   /** Von Microsoft gesperrte Vorgänge (lifecycleOperationsEnforcement): Vorgang (klein) → Grund */
   disallowed: { [op: string]: string };
 }
@@ -199,7 +202,9 @@ export class DirectActionService {
     /** CoE-Environment (für das Nachziehen des Inventars und die Solution-Prüfung) */
     private coe: DataverseService | undefined,
     /** E-Mail-Adresse → Entra-Objekt-ID (Microsoft Graph) */
-    private resolveUser?: (mail: string) => Promise<string | undefined>
+    private resolveUser?: (mail: string) => Promise<string | undefined>,
+    /** managedField: gewählte CoE-Spalte für den Managed-Status; tenantId: Entra-Tenant (Freigabe „Alle im Unternehmen“) */
+    private opts: { managedField?: string; tenantId?: string } = {}
   ) {}
 
   private client(resource: string): Promise<AadHttpClient> {
@@ -230,7 +235,8 @@ export class DirectActionService {
     let p: {
       displayName?: string; environmentSku?: string; isDefault?: boolean; states?: { runtime?: { id?: string }; management?: { id?: string } };
       linkedEnvironmentMetadata?: { instanceUrl?: string }; lifecycleOperationsEnforcement?: { disallowedOperations?: IOp[] };
-      governanceConfiguration?: { protectionLevel?: string }; parentEnvironmentGroup?: { id?: string }; lastModifiedTime?: string;
+      governanceConfiguration?: { protectionLevel?: string; settings?: { extendedSettings?: { [k: string]: string } } };
+      parentEnvironmentGroup?: { id?: string }; lastModifiedTime?: string;
     } = {};
     let parsed: { properties?: typeof p } | undefined;
     try {
@@ -252,7 +258,8 @@ export class DirectActionService {
     });
     return {
       sku: p.isDefault === true ? 'Default' : String(p.environmentSku || ''),
-      runtime: String((p.states && p.states.runtime && p.states.runtime.id) || ''),
+      // ohne Administrationsmodus lässt Microsoft states.runtime oft weg – dann „Enabled“ (wie Microsofts Terraform-Provider)
+      runtime: String((p.states && p.states.runtime && p.states.runtime.id) || 'Enabled'),
       management: String((p.states && p.states.management && p.states.management.id) || ''),
       name: String(p.displayName || ''),
       instanceUrl: String((p.linkedEnvironmentMetadata && p.linkedEnvironmentMetadata.instanceUrl) || ''),
@@ -260,8 +267,29 @@ export class DirectActionService {
       // „00000000-…“ = in keiner Gruppe (so liefert Microsoft es nach dem Entfernen aus einer Gruppe)
       group: String((p.parentEnvironmentGroup && p.parentEnvironmentGroup.id) || '').replace(/^0{8}-0{4}-0{4}-0{4}-0{12}$/, ''),
       modified: String(p.lastModifiedTime || ''),
+      extendedSettings: (p.governanceConfiguration && p.governanceConfiguration.settings && p.governanceConfiguration.settings.extendedSettings) || {},
       disallowed
     };
+  }
+
+  /**
+   * Freigaben einer App nach einer Änderung neu lesen und die Anzahl (Benutzer, Gruppen – ohne Besitzer) ins CoE schreiben.
+   * Nicht lesbar = kein Hinweis (der nächste CoE-Sync zieht es nach).
+   */
+  private async coeAppShareCounts(app: string, coeId: string): Promise<string> {
+    if (!this.coe || !coeId) {
+      return '';
+    }
+    let list: { properties?: { roleName?: string; principal?: { type?: string } } }[];
+    try {
+      const text = await adminRequest(() => this.client(POWERAPPS_RESOURCE), POWERAPPS_RESOURCE, 'GET', `${app}/permissions?api-version=2016-11-01`);
+      list = ((text ? JSON.parse(text) : {}) as { value?: typeof list }).value || [];
+    } catch {
+      return '';
+    }
+    const count = (type: string): number => list.filter(p => p.properties && p.properties.roleName !== 'Owner'
+      && p.properties.principal && String(p.properties.principal.type || '').toLowerCase() === type).length;
+    return this.coeUpdate('admin_apps', coeId, { admin_appsharedusers: count('user'), admin_appsharedgroups: count('group') });
   }
 
   /** Neuen Zustand bei Microsoft abwarten (Microsoft setzt ihn im Hintergrund um) – Ergebnis als Satz für das Protokoll. */
@@ -279,6 +307,30 @@ export class DirectActionService {
         return `Von Microsoft angenommen; nach ${Math.round(ENV_CONFIRM.maxMs / 1000)} Sekunden war es noch nicht ${word} – der Vorgang läuft weiter, bitte im Admin Center prüfen.`;
       }
       await wait(ENV_CONFIRM.pollMs);
+    }
+  }
+
+  /** Tenant-Einstellungen (wie Get-TenantSettings bzw. Microsofts Terraform-Provider) – vollständiges Objekt. */
+  public async tenantSettings(): Promise<{ [key: string]: unknown }> {
+    const text = await adminRequest(() => this.client(POWERAPPS_RESOURCE), POWERAPPS_RESOURCE, 'POST', `${BAP_BASE}/listtenantsettings?api-version=2020-10-01`, {});
+    return JSON.parse(text || '{}') as { [key: string]: unknown };
+  }
+
+  /** Mandantenisolation (Tenant-Isolation-Richtlinie). undefined = keine Richtlinie angelegt. */
+  public async tenantIsolation(): Promise<{ isDisabled?: boolean; allowedTenants?: { tenantId?: string; direction?: { inbound?: boolean; outbound?: boolean } }[] } | undefined> {
+    const tenant = String(this.opts.tenantId || '');
+    if (!GUID.test(tenant)) {
+      return undefined;
+    }
+    try {
+      const text = await adminRequest(() => this.client(POWERAPPS_RESOURCE), POWERAPPS_RESOURCE, 'GET',
+        `https://api.bap.microsoft.com/providers/PowerPlatform.Governance/v1/tenants/${tenant}/tenantIsolationPolicy`);
+      return ((JSON.parse(text || '{}') as { properties?: unknown }).properties || {}) as { isDisabled?: boolean };
+    } catch (e) {
+      if (e instanceof DirectActionError && e.kind === 'notFound') {
+        return undefined;
+      }
+      throw e;
     }
   }
 
@@ -317,17 +369,97 @@ export class DirectActionService {
     }
   }
 
-  /** CoE-Inventar nachziehen – Fehler dabei sind nur ein Hinweis (der nächste CoE-Sync korrigiert es ohnehin). */
+  /**
+   * CoE-Inventar sofort nachziehen (die CoE-Sync-Flows laufen nicht laufend) – vorher prüfen, ob die angemeldete Person in der
+   * CoE-Tabelle schreiben darf. Fehler sind nur ein Hinweis: das Cockpit zeigt die Änderung über das Aktionsprotokoll ohnehin an.
+   */
   private async coeUpdate(entitySet: string, id: string, values: { [field: string]: unknown }): Promise<string> {
-    if (!this.coe || !id) {
+    if (!this.coe || !id || !Object.keys(values).length) {
       return '';
+    }
+    const logical = entitySet.replace(/s$/, '');
+    const access = await this.coe.canWrite(logical);
+    if (access === 'no' || access === 'own') {
+      return ` (CoE-Inventar nicht sofort aktualisiert: Du hast im CoE keine Schreibrechte auf die Tabelle „${logical}“${access === 'own' ? ' (nur auf eigene Datensätze)' : ''}. `
+        + 'Im Cockpit siehst du die Änderung trotzdem (Aktionsprotokoll); das CoE zieht sie beim nächsten Sync nach. Abhilfe: im CoE-Environment die '
+        + 'Sicherheitsrolle „Power Platform Admin SR“ zuweisen.)';
     }
     try {
       await this.coe.update(entitySet, id, values);
-      return '';
+      return ` ${COE_WRITTEN}`;
     } catch (e) {
       return ` (CoE-Inventar nicht aktualisiert: ${errorText(e)} – der nächste CoE-Sync zieht es nach.)`;
     }
+  }
+
+  /**
+   * Environment-Änderung ins CoE schreiben (Tabelle admin_environment). Die Spalten werden über die Metadaten bestimmt: Managed-Spalte
+   * wie in den Webpart-Einstellungen (sonst automatisch), Zustand („Environment Runtime State“), Typ, Name, gelöscht. Werte passend
+   * zum Spaltentyp (Text, Ja/Nein, Auswahl).
+   */
+  private async coeEnvUpdate(req: IActionRequest, change: { managed?: boolean; runtime?: 'Enabled' | 'Disabled' | 'AdminMode'; deleted?: boolean; name?: string; sku?: string }): Promise<string> {
+    if (!this.coe || !req.coeRecordId || !GUID.test(req.coeRecordId)) {
+      return '';
+    }
+    const coe = this.coe;
+    let attrs: IAttributeMeta[] = [];
+    try {
+      attrs = await environmentAttributes(coe);
+    } catch {
+      attrs = [];
+    }
+    const has = (f: string): IAttributeMeta | undefined => attrs.filter(a => a.logicalName === f)[0];
+    const pick = async (attr: IAttributeMeta | undefined, on: RegExp, text: string, bool?: boolean): Promise<unknown> => {
+      if (!attr) {
+        return undefined;
+      }
+      if (attr.type === 'Boolean') {
+        return bool;
+      }
+      if (attr.type === 'Picklist' || attr.type === 'State' || attr.type === 'Status') {
+        const opt = (await coe.getOptions('admin_environment', attr.logicalName)).filter(o => on.test(o.label))[0];
+        return opt ? opt.value : undefined;
+      }
+      return attr.type === 'String' || attr.type === 'Memo' ? text : undefined;
+    };
+    const values: { [field: string]: unknown } = {};
+    if (change.managed !== undefined) {
+      const attr = chooseManagedAttribute(attrs, this.opts.managedField || '');
+      const isLevel = !!attr && /protectionlevel/i.test(attr.logicalName);
+      const v = await pick(attr, change.managed ? /^(standard|managed|yes|ja|true|verwaltet)$/i : /^(basic|unmanaged|no|nein|false|nicht verwaltet)$/i,
+        isLevel ? (change.managed ? 'Standard' : 'Basic') : (change.managed ? 'Yes' : 'No'), change.managed);
+      if (attr && v !== undefined) {
+        values[attr.logicalName] = v;
+      }
+    }
+    if (change.runtime) {
+      const attr = detectStateAttribute(attrs);
+      if (attr && /runtime/i.test(attr.logicalName)) {
+        const label = change.runtime === 'AdminMode' ? /^admin ?mode$/i : change.runtime === 'Disabled' ? /^disabled$/i : /^enabled$/i;
+        const v = await pick(attr, label, change.runtime, change.runtime !== 'Disabled');
+        if (v !== undefined) {
+          values[attr.logicalName] = v;
+        }
+      }
+    }
+    if (change.sku && has('admin_environmentsku')) {
+      const v = await pick(has('admin_environmentsku'), new RegExp(`^${change.sku}$`, 'i'), change.sku);
+      if (v !== undefined) {
+        values.admin_environmentsku = v;
+      }
+    }
+    if (change.name && has('admin_displayname')) {
+      values.admin_displayname = change.name;
+    }
+    if (change.deleted) {
+      if (has('admin_environmentdeleted')) {
+        values.admin_environmentdeleted = true;
+      }
+      if (has('admin_environmentdeletedon')) {
+        values.admin_environmentdeletedon = new Date().toISOString();
+      }
+    }
+    return this.coeUpdate('admin_environments', req.coeRecordId, values);
   }
 
   public async run(req: IActionRequest): Promise<IDirectResult> {
@@ -340,7 +472,7 @@ export class DirectActionService {
     const isApp = req.resourceType === 'app';
     const isFlow = req.resourceType === 'flow';
     const ptype = req.targetIsGroup ? 'group' : 'user';
-    if (!req.environmentId || (!req.resourceId && req.resourceType !== 'environment')) {
+    if (req.resourceType !== 'tenant' && (!req.environmentId || (!req.resourceId && req.resourceType !== 'environment'))) {
       throw new DirectActionError('rejected', 'Environment oder ID der Ressource ist im CoE nicht erfasst.');
     }
 
@@ -353,7 +485,8 @@ export class DirectActionService {
         const on = req.action === 'quarantine';
         await this.call(POWERAPPS_RESOURCE, 'POST', `${app}/setPowerAppQuarantineState?api-version=2021-02-01`, { quarantineStatus: on ? 'Quarantined' : 'Unquarantined' });
         const note = await this.coeUpdate('admin_apps', req.coeRecordId, on ? { admin_quarantineapp: true, admin_quarantineappdate: now } : { admin_quarantineapp: false });
-        if (!note) {
+        if (note.indexOf(COE_WRITTEN) >= 0) {
+          // zweites Quarantäne-Feld eigens schreiben (fehlt in älteren CoE-Versionen – dann bleibt es beim ersten)
           await this.coeUpdate('admin_apps', req.coeRecordId, { admin_appisquarantined: on });
         }
         return { text: on ? 'Die App ist jetzt in Quarantäne.' : 'Die App ist nicht mehr in Quarantäne.', note };
@@ -402,7 +535,7 @@ export class DirectActionService {
           await this.call(POWERAPPS_RESOURCE, 'POST', `${app}/modifyPermissions?${v2016}`, {
             put: [{ properties: { roleName: role, principal: { id: who, type: ptype, tenantId: null } } }]
           });
-          return { text: `Freigabe für ${req.targetName || who} hinzugefügt (${role === 'CanEdit' ? 'Mitbesitzer' : 'Benutzer'}).`, note: '' };
+          return { text: `Freigabe für ${req.targetName || who} hinzugefügt (${role === 'CanEdit' ? 'Mitbesitzer' : 'Benutzer'}).`, note: await this.coeAppShareCounts(app, req.coeRecordId) };
         }
         if (isFlow) {
           await this.call(FLOW_RESOURCE, 'POST', `${flow}/modifyOwners?${v2016}`, { put: [{ properties: { principal: { id: who, type: ptype }, roleName: 'CanEdit' } }] });
@@ -415,13 +548,47 @@ export class DirectActionService {
         const who = await this.target(req);
         if (isApp) {
           await this.call(POWERAPPS_RESOURCE, 'POST', `${app}/modifyPermissions?${v2016}`, { delete: [{ id: who }] });
-          return { text: `Freigabe für ${req.targetName || who} entfernt.`, note: '' };
+          return { text: `Freigabe für ${req.targetName || who} entfernt.`, note: await this.coeAppShareCounts(app, req.coeRecordId) };
         }
         if (isFlow) {
           await this.call(FLOW_RESOURCE, 'POST', `${flow}/modifyOwners?${v2016}`, { delete: [{ id: who }] });
           return { text: `Freigabe für ${req.targetName || who} entfernt.`, note: '' };
         }
         break;
+      }
+
+      case 'appunshare': {
+        if (!isApp) {
+          break;
+        }
+        const tenant = String(this.opts.tenantId || '').trim();
+        if (!GUID.test(tenant)) {
+          throw new DirectActionError('rejected', 'Die Tenant-ID ist nicht bekannt – Freigabe für alle nicht entfernt.');
+        }
+        await this.call(POWERAPPS_RESOURCE, 'POST', `${app}/modifyPermissions?api-version=2022-11-01`, { delete: [{ id: `tenant-${tenant}` }] });
+        return { text: 'Die Freigabe „Alle im Unternehmen“ wurde entfernt.', note: await this.coeUpdate('admin_apps', req.coeRecordId, { admin_appsharedwithtenant: false }) };
+      }
+
+      case 'appbypasson':
+      case 'appbypassoff': {
+        if (!isApp) {
+          break;
+        }
+        const on = req.action === 'appbypasson';
+        await this.call(POWERAPPS_RESOURCE, 'POST', `${app}/setPowerAppConnectionDirectConsentBypass?api-version=2021-02-01`, { bypassconsent: on });
+        return { text: on ? 'Der Zustimmungsdialog für Verbindungen wird übersprungen.' : 'Benutzer stimmen den Verbindungen wieder selbst zu.', note: '' };
+      }
+
+      case 'flowrestore': {
+        if (!isFlow) {
+          break;
+        }
+        // Wiederherstellen aus dem Papierkorb (bis 21 Tage nach dem Löschen) – der Flow ist danach ausgeschaltet
+        await this.call(FLOW_RESOURCE, 'POST', `${flow}/restore?${v2016}`);
+        return {
+          text: 'Der Flow wurde wiederhergestellt und ist ausgeschaltet – bei Bedarf „Flow einschalten“.',
+          note: await this.coeUpdate('admin_flows', req.coeRecordId, { admin_flowdeleted: false, admin_flowdeletedon: null, admin_flowstate: 'Stopped' })
+        };
       }
 
       case 'flowoff':
@@ -443,7 +610,7 @@ export class DirectActionService {
         } catch (e) {
           const err = fromPpApi(e);
           if (inEnvironmentGroup(err)) {
-            return { text: ALREADY_MANAGED_IN_GROUP, note: '' };
+            return { text: ALREADY_MANAGED_IN_GROUP, note: await this.coeEnvUpdate(req, { managed: true }) };
           }
           if (err.kind !== 'forbidden' && err.kind !== 'consent') {
             throw err;
@@ -455,13 +622,13 @@ export class DirectActionService {
               { protectionLevel: 'Standard', settings: { extendedSettings: {} } });
           } catch (e2) {
             if (inEnvironmentGroup(e2)) {
-              return { text: ALREADY_MANAGED_IN_GROUP, note: '' };
+              return { text: ALREADY_MANAGED_IN_GROUP, note: await this.coeEnvUpdate(req, { managed: true }) };
             }
             throw new DirectActionError(err.kind, `${err.message} Zweiter Versuch über die Verwaltungsschnittstelle: ${errorText(e2)}`, err.detail);
           }
-          return { text: 'Das Environment wird zum Managed Environment (über die Verwaltungsschnittstelle; Vorgang läuft bei Microsoft weiter, Dauer wenige Minuten).', note: '' };
+          return { text: 'Das Environment wird zum Managed Environment (über die Verwaltungsschnittstelle; Vorgang läuft bei Microsoft weiter, Dauer wenige Minuten).', note: await this.coeEnvUpdate(req, { managed: true }) };
         }
-        return { text: 'Das Environment wird zum Managed Environment (Vorgang läuft bei Microsoft weiter, Dauer wenige Minuten).', note: '' };
+        return { text: 'Das Environment wird zum Managed Environment (Vorgang läuft bei Microsoft weiter, Dauer wenige Minuten).', note: await this.coeEnvUpdate(req, { managed: true }) };
       }
 
       case 'envdisable':
@@ -490,7 +657,7 @@ export class DirectActionService {
           throw new DirectActionError('rejected', 'In diesem Environment liegt das CoE (die Datenquelle des Cockpits) – Deaktivieren abgelehnt.');
         }
         if (live && live.runtime.toLowerCase() === target.toLowerCase()) {
-          return { text: `Keine Änderung nötig: Das Environment ist laut Microsoft bereits ${word}. Das CoE-Inventar zeigt das nach dem nächsten Sync.`, note: '' };
+          return { text: `Keine Änderung nötig: Das Environment ist laut Microsoft bereits ${word}.`, note: await this.coeEnvUpdate(req, { runtime: target }) };
         }
         // Wie Set-AdminPowerAppEnvironmentRuntimeState bzw. Microsofts Terraform-Provider: Zustand über die Verwaltungsschnittstelle (BAP).
         // Die Power Platform API (Enable/Disable, von Microsoft als veraltet markiert) nur als zweiter Weg.
@@ -509,7 +676,9 @@ export class DirectActionService {
             throw new DirectActionError(err.kind, `${err.message} Zweiter Versuch über die Power Platform API: ${fromPpApi(e2).message}`, err.detail);
           }
         }
-        return { text: `Das Environment wird ${word}${via}. ${await this.confirmRuntime(env, target, word)}`, note: '' };
+        const confirmed = await this.confirmRuntime(env, target, word);
+        // ins CoE nur, was Microsoft bestätigt hat
+        return { text: `Das Environment wird ${word}${via}. ${confirmed}`, note: confirmed.indexOf(ENV_CONFIRMED) === 0 ? await this.coeEnvUpdate(req, { runtime: target }) : '' };
       }
 
       case 'envunmanaged': {
@@ -519,7 +688,7 @@ export class DirectActionService {
         // Wie Microsofts Terraform-Provider bzw. Set-AdminPowerAppEnvironmentGovernanceConfiguration mit protectionLevel „Basic“
         const IN_GROUP = 'Das Environment liegt in einer Umgebungsgruppe (Environment group) – dort sind nur Managed Environments erlaubt. '
           + 'Zum Umstellen zuerst im Power Platform Admin Center unter „Umgebungsgruppen“ aus der Gruppe entfernen.';
-        const ALREADY = 'Keine Änderung nötig: Das Environment ist laut Microsoft bereits nicht Managed. Das CoE-Inventar zeigt das nach dem nächsten Sync.';
+        const ALREADY = 'Keine Änderung nötig: Das Environment ist laut Microsoft bereits nicht Managed.';
         // Ohne Live-Prüfung (Typ, Gruppe) wird nicht umgestellt
         let live: ILiveEnvironment;
         try {
@@ -532,7 +701,7 @@ export class DirectActionService {
           throw new DirectActionError('rejected', UNMANAGED_DEVELOPER);
         }
         if (/^basic$/i.test(live.protection)) {
-          return { text: ALREADY, note: '' };
+          return { text: ALREADY, note: await this.coeEnvUpdate(req, { managed: false }) };
         }
         if (live.group) {
           throw new DirectActionError('rejected', IN_GROUP);
@@ -550,7 +719,7 @@ export class DirectActionService {
           if (e instanceof DirectActionError && /^409:/.test(e.message)) {
             const again = await this.liveEnvironment(env).catch(() => undefined);
             if (again && /^basic$/i.test(again.protection)) {
-              return { text: ALREADY, note: '' };
+              return { text: ALREADY, note: await this.coeEnvUpdate(req, { managed: false }) };
             }
             throw new DirectActionError('failed', 'Nicht umgestellt: Microsoft hat die Änderung abgelehnt, weil gerade ein anderer Vorgang läuft (409). '
               + `Bitte in ein paar Minuten erneut versuchen. (Meldung von Microsoft: ${e.detail || e.message})`, e.detail);
@@ -559,8 +728,8 @@ export class DirectActionService {
         }
         return {
           text: 'Das Environment wird auf „nicht Managed“ umgestellt (Vorgang läuft bei Microsoft weiter, Dauer wenige Minuten). Managed-Funktionen wie '
-            + 'Freigabelimits und Nutzungseinblicke entfallen. Das CoE-Inventar zeigt das nach dem nächsten Sync.',
-          note: ''
+            + 'Freigabelimits und Nutzungseinblicke entfallen.',
+          note: await this.coeEnvUpdate(req, { managed: false })
         };
       }
 
@@ -578,7 +747,7 @@ export class DirectActionService {
           live = await this.liveEnvironment(env);
         } catch (e) {
           if (e instanceof DirectActionError && e.kind === 'notFound') {
-            return { text: 'Keine Änderung nötig: Das Environment gibt es laut Microsoft nicht mehr (bereits gelöscht). Das CoE-Inventar zeigt das nach dem nächsten Sync.', note: '' };
+            return { text: 'Keine Änderung nötig: Das Environment gibt es laut Microsoft nicht mehr (bereits gelöscht).', note: await this.coeEnvUpdate(req, { deleted: true }) };
           }
           throw e;
         }
@@ -616,9 +785,171 @@ export class DirectActionService {
         return {
           text: 'Das Environment wird gelöscht (Vorgang läuft bei Microsoft weiter, meist einige Minuten). Ein Admin kann es 7 Tage lang wiederherstellen '
             + '(Produktion mit Dynamics-365-Apps: 28 Tage) – Admin Center → Environments → „Kürzlich gelöschte Environments“. Die Adresse ist 24 Stunden lang nicht '
-            + 'wieder verwendbar. Das CoE-Inventar zeigt die Löschung nach dem nächsten Sync.',
+            + 'wieder verwendbar.',
+          note: await this.coeEnvUpdate(req, { deleted: true })
+        };
+      }
+
+      case 'envadminon':
+      case 'envadminoff': {
+        if (req.resourceType !== 'environment') {
+          break;
+        }
+        const on = req.action === 'envadminon';
+        const live = await this.liveEnvironment(env);
+        // nur das Einschalten ist gesperrt – Ausschalten stellt den Normalbetrieb wieder her
+        if (on && (/^default$/i.test(live.sku) || this.isCoeEnvironment(live.instanceUrl))) {
+          throw new DirectActionError('rejected', 'Default Environment bzw. CoE-Environment – Administrationsmodus nicht über das Cockpit einschalten.');
+        }
+        if (on && !/^(production|sandbox|trial|subscriptionbasedtrial)$/i.test(live.sku)) {
+          throw new DirectActionError('rejected', `Den Administrationsmodus gibt es nur für Produktion, Sandbox und Testversion (hier: „${live.sku}“).`);
+        }
+        if (on && !live.instanceUrl) {
+          throw new DirectActionError('rejected', 'Das Environment hat kein Dataverse – Administrationsmodus nicht möglich.');
+        }
+        if (/^disabled$/i.test(live.runtime)) {
+          throw new DirectActionError('rejected', 'Das Environment ist deaktiviert – erst aktivieren.');
+        }
+        const target = on ? 'AdminMode' : 'Enabled';
+        if (live.runtime.toLowerCase() === target.toLowerCase()) {
+          return { text: `Keine Änderung nötig: Der Administrationsmodus ist laut Microsoft bereits ${on ? 'eingeschaltet' : 'ausgeschaltet'}.`, note: await this.coeEnvUpdate(req, { runtime: target }) };
+        }
+        const stopBackground = on && req.param && req.param.background === 'off';
+        const body: { properties: { states: { runtime: { id: string } }; linkedEnvironmentMetadata?: { backgroundOperationsState: string } } } = { properties: { states: { runtime: { id: target } } } };
+        if (stopBackground || !on) {
+          body.properties.linkedEnvironmentMetadata = { backgroundOperationsState: on ? 'Disabled' : 'Enabled' };
+        }
+        try {
+          await this.call(POWERAPPS_RESOURCE, 'PATCH', `${BAP_ENVIRONMENTS}/${env}?api-version=2021-04-01`, body);
+        } catch (e) {
+          throw envBusy(e);
+        }
+        const confirmed = await this.confirmRuntime(env, target, on ? 'im Administrationsmodus' : 'wieder für alle verfügbar');
+        return {
+          text: `Der Administrationsmodus wird ${on ? `eingeschaltet${stopBackground ? ' (Hintergrundvorgänge angehalten)' : ''}` : 'ausgeschaltet'}. ${confirmed}`,
+          note: confirmed.indexOf(ENV_CONFIRMED) === 0 ? await this.coeEnvUpdate(req, { runtime: target }) : ''
+        };
+      }
+
+      case 'envselfadmin': {
+        if (req.resourceType !== 'environment') {
+          break;
+        }
+        // Microsofts „Rechte erhöhen“ (wie „Add me“ im Admin Center): nur für die angemeldete Person, Rolle läuft mit der PIM-Aktivierung ab
+        let res: { errors?: unknown[]; information?: { Code?: string; Description?: string }[] } | undefined;
+        try {
+          res = await this.ppApi.post<{ errors?: unknown[]; information?: { Code?: string; Description?: string }[] }>(
+            `/usermanagement/environments/${env}/user/applyAdminRole`, {}, ['2022-03-01-preview']);
+        } catch (e) {
+          throw fromPpApi(e);
+        }
+        const already = ((res && res.information) || []).some(i => /userexists/i.test(String(i.Code || '')));
+        return {
+          text: already ? 'Du bist in diesem Environment bereits Systemadministrator bzw. hast die Rolle jetzt erhalten (Microsoft: „UserExists“).'
+            : 'Du hast in diesem Environment die Sicherheitsrolle „Systemadministrator“ erhalten. Sie wird entfernt, wenn deine PIM-Aktivierung abläuft.',
           note: ''
         };
+      }
+
+      case 'envsecgroup':
+      case 'envrename': {
+        if (req.resourceType !== 'environment') {
+          break;
+        }
+        const live = await this.liveEnvironment(env);
+        if (/^disabled$/i.test(live.runtime)) {
+          throw new DirectActionError('rejected', 'Das Environment ist deaktiviert – Änderungen erst nach dem Aktivieren.');
+        }
+        if (live.disallowed.edit) {
+          throw new DirectActionError('rejected', `Microsoft lässt Änderungen an diesem Environment derzeit nicht zu: ${live.disallowed.edit}`);
+        }
+        if (req.action === 'envrename') {
+          const name = String((req.param && req.param.name) || '').trim();
+          if (!name || name.length > 100) {
+            throw new DirectActionError('rejected', 'Bitte einen neuen Namen angeben (höchstens 100 Zeichen).');
+          }
+          if (name === live.name) {
+            return { text: 'Keine Änderung nötig: Das Environment heißt bereits so.', note: await this.coeEnvUpdate(req, { name }) };
+          }
+          const patch = (): Promise<void> => this.call(POWERAPPS_RESOURCE, 'PATCH', `${BAP_ENVIRONMENTS}/${env}?api-version=2021-04-01`, { properties: { displayName: name } });
+          try {
+            await patch();
+            // Microsoft übernimmt den Namen nicht immer beim ersten Mal (so auch Microsofts Terraform-Provider) – nachlesen, einmal wiederholen
+            const again = await this.liveEnvironment(env).catch(() => undefined);
+            if (again && again.name !== name) {
+              await wait(ENV_CONFIRM.pollMs);
+              await patch();
+            }
+          } catch (e) {
+            throw envBusy(e);
+          }
+          return { text: `Das Environment heißt jetzt „${name}“ (vorher „${live.name}“).`, note: await this.coeEnvUpdate(req, { name }) };
+        }
+        // Sicherheitsgruppe: nur mit Dataverse, nicht Default/Developer/Teams
+        if (!live.instanceUrl || /^(default|developer|teams)$/i.test(live.sku)) {
+          throw new DirectActionError('rejected', `Eine Sicherheitsgruppe lässt sich nur für Environments mit Dataverse festlegen (nicht Default, Developer oder Teams; hier: „${live.sku}“).`);
+        }
+        const groupId = String(req.targetUser || '').trim();
+        if (groupId && this.isCoeEnvironment(live.instanceUrl)) {
+          throw new DirectActionError('rejected', 'CoE-Environment (Datenquelle des Cockpits) – Sicherheitsgruppe nicht über das Cockpit festlegen, sonst verlieren Cockpit-Benutzer außerhalb der Gruppe den Zugriff.');
+        }
+        if (groupId && !GUID.test(groupId)) {
+          throw new DirectActionError('rejected', 'Bitte eine Sicherheitsgruppe aus der Suche wählen.');
+        }
+        try {
+          await this.call(POWERAPPS_RESOURCE, 'PATCH', `${BAP_ENVIRONMENTS}/${env}?api-version=2021-04-01`,
+            { properties: { linkedEnvironmentMetadata: { securityGroupId: groupId || '00000000-0000-0000-0000-000000000000' } } });
+        } catch (e) {
+          throw envBusy(e);
+        }
+        return {
+          text: groupId ? `Sicherheitsgruppe „${req.targetName || groupId}“ festgelegt (Vorgang läuft bei Microsoft weiter). Benutzer außerhalb der Gruppe werden im Environment deaktiviert.`
+            : 'Die Sicherheitsgruppe wurde entfernt – das Environment steht wieder allen lizenzierten Benutzern offen (Vorgang läuft bei Microsoft weiter).',
+          note: await this.coeUpdate('admin_environments', req.coeRecordId, { admin_securitygroupname: groupId ? (req.targetName || groupId) : 'Not assigned' })
+        };
+      }
+
+      case 'envsharing':
+      case 'envchecker': {
+        if (req.resourceType !== 'environment') {
+          break;
+        }
+        // Managed-Einstellungen: alle vorhandenen Einstellungen mitschicken (sonst gehen sie verloren), nur die gewählten ändern
+        const live = await this.liveEnvironment(env);
+        if (!/^standard$/i.test(live.protection)) {
+          throw new DirectActionError('rejected', 'Das Environment ist laut Microsoft kein Managed Environment – erst „Auf Managed umstellen“.');
+        }
+        if (live.group) {
+          throw new DirectActionError('rejected', 'Das Environment liegt in einer Umgebungsgruppe – diese Einstellungen kommen von der Gruppe (Admin Center → Umgebungsgruppen).');
+        }
+        const p = req.param || {};
+        const changes: { [k: string]: string } = {};
+        if (req.action === 'envsharing') {
+          if (p.mode === 'limit') {
+            const max = Math.max(1, Math.min(10000, parseInt(p.max || '20', 10) || 20));
+            changes.isGroupSharingDisabled = 'true';
+            changes.limitSharingMode = 'excludeSharingToSecurityGroups';
+            changes.maxLimitUserSharing = String(max);
+          } else {
+            changes.isGroupSharingDisabled = 'false';
+            changes.limitSharingMode = 'noLimit';
+            changes.maxLimitUserSharing = '-1';
+          }
+        } else {
+          const mode = /^(none|warn|block)$/.test(p.mode || '') ? p.mode : 'warn';
+          changes.solutionCheckerMode = mode;
+        }
+        const settings: { [k: string]: string } = { ...live.extendedSettings, ...changes };
+        try {
+          await this.call(POWERAPPS_RESOURCE, 'POST', `${BAP_BASE}/environments/${env}/governanceConfiguration?api-version=2021-04-01`,
+            { protectionLevel: 'Standard', settings: { extendedSettings: settings } });
+        } catch (e) {
+          if (inEnvironmentGroup(e)) {
+            throw new DirectActionError('rejected', 'Das Environment liegt in einer Umgebungsgruppe – diese Einstellungen kommen von der Gruppe.');
+          }
+          throw envBusy(e);
+        }
+        return { text: `Managed-Einstellung geändert: ${req.targetName || Object.keys(changes).map(k => `${k} = ${changes[k]}`).join(', ')} (Vorgang läuft bei Microsoft weiter).`, note: '' };
       }
 
       case 'envtoprod':
@@ -632,7 +963,7 @@ export class DirectActionService {
         const label = target === 'Production' ? 'Produktion' : 'Sandbox';
         const live = await this.liveEnvironment(env);
         if (live.sku.toLowerCase() === target.toLowerCase()) {
-          return { text: `Keine Änderung nötig: Das Environment ist laut Microsoft bereits vom Typ ${label}. Das CoE-Inventar zeigt das nach dem nächsten Sync.`, note: '' };
+          return { text: `Keine Änderung nötig: Das Environment ist laut Microsoft bereits vom Typ ${label}.`, note: await this.coeEnvUpdate(req, { sku: target }) };
         }
         if (live.sku.toLowerCase() !== source.toLowerCase()) {
           throw new DirectActionError('rejected', `Das Environment ist laut Microsoft vom Typ „${live.sku || 'unbekannt'}“ – umgewandelt werden nur Sandbox ↔ Produktion.`);
@@ -652,10 +983,51 @@ export class DirectActionService {
         } catch (e) {
           throw envBusy(e);
         }
-        return {
-          text: `Die Umwandlung in ${label} ist bei Microsoft angestoßen und läuft im Hintergrund weiter. Ob sie gelungen ist, zeigt das Admin Center bzw. das CoE-Inventar nach dem nächsten Sync.`,
-          note: ''
-        };
+        // Ergebnis abwarten – ins CoE nur, was Microsoft bestätigt (die Umwandlung kann z. B. an der Kapazität scheitern)
+        const started = Date.now();
+        let confirmed = false;
+        for (;;) {
+          const now2 = await this.liveEnvironment(env).catch(() => undefined);
+          if (now2 && now2.sku.toLowerCase() === target.toLowerCase()) {
+            confirmed = true;
+            break;
+          }
+          if (!now2 || Date.now() - started >= ENV_CONFIRM.maxMs) {
+            break;
+          }
+          await wait(ENV_CONFIRM.pollMs);
+        }
+        return confirmed
+          ? { text: `${ENV_CONFIRMED} Das Environment ist jetzt vom Typ ${label}.`, note: await this.coeEnvUpdate(req, { sku: target }) }
+          : {
+            text: `Die Umwandlung in ${label} ist bei Microsoft angestoßen und läuft im Hintergrund weiter. Ob sie gelungen ist, zeigt das Admin Center bzw. das CoE-Inventar nach dem nächsten Sync.`,
+            note: ''
+          };
+      }
+
+      case 'tenantsetting': {
+        if (req.resourceType !== 'tenant') {
+          break;
+        }
+        // Nur die geänderte Einstellung senden (Teil-Objekt, wie CLI für Microsoft 365 und Terraform); Pfad z. B. powerPlatform.powerApps.disableShareWithEveryone
+        const path = String((req.param && req.param.path) || '');
+        const value = req.param && req.param.value;
+        if (!/^[A-Za-z][\w.]*$/.test(path) || (value !== 'true' && value !== 'false')) {
+          throw new DirectActionError('rejected', 'Unbekannte Tenant-Einstellung.');
+        }
+        const body: { [k: string]: unknown } = {};
+        let node = body;
+        const parts = path.split('.');
+        parts.forEach((part, i) => {
+          if (i === parts.length - 1) {
+            node[part] = value === 'true';
+          } else {
+            node[part] = {};
+            node = node[part] as { [k: string]: unknown };
+          }
+        });
+        await this.call(POWERAPPS_RESOURCE, 'POST', `${BAP_BASE}/scopes/admin/updateTenantSettings?api-version=2020-10-01`, body);
+        return { text: `Tenant-Einstellung geändert: ${req.targetName || `${path} = ${value}`}. Gilt sofort für den ganzen Tenant.`, note: '' };
       }
 
       default:

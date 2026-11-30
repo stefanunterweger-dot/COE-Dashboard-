@@ -12,6 +12,7 @@ import { IRecord, IRelatedConfig, ITableConfig } from '../models/ITableConfig';
 import { DataverseService, IAttributeMeta, IEntityMeta } from '../services/DataverseService';
 import { displayValue, fillTemplate, FORMATTED, formatNumber, hashColor, hostOf, isSafeLink } from '../utils/format';
 import { CellValue, Pill, resolveTone } from './Cells';
+import { ACTION_GROUP_ICON, ACTION_GROUP_ORDER } from '../models/actions';
 
 export interface IRecordPanelProps {
   record: IRecord | undefined;
@@ -29,7 +30,7 @@ export interface IRecordPanelProps {
   onBack?: () => void;
   backLabel?: string;
   /** Zusätzliche Aktionen im Kopf der Detailansicht (z. B. „Maker per E-Mail verständigen“, Quarantäne …). */
-  actions?: { key: string; text: string; icon: string; disabled?: boolean; title?: string; primary?: boolean; onClick: () => void }[];
+  actions?: { key: string; text: string; icon: string; disabled?: boolean; title?: string; primary?: boolean; group?: string; onClick: () => void }[];
   /** Zusätzlicher Inhalt unter den Aktionen (z. B. letzte Aufträge). */
   headerExtra?: React.ReactNode;
   /** Hinweis im Bereich „Aktionen“, wenn keine Aktionen angeboten werden (z. B. fehlende Gruppe). */
@@ -234,24 +235,7 @@ export const RecordPanel: React.FC<IRecordPanelProps> = props => {
         <h3 className={styles.sectionTitle}>Aktionen</h3>
         {props.actions && props.actions.length > 0 ? (
           <>
-            <div className={styles.panelAction}>
-              {props.actions.map(a => (
-                <DefaultButton
-                  key={a.key}
-                  text={a.text}
-                  iconProps={{ iconName: a.icon }}
-                  disabled={a.disabled}
-                  title={a.title}
-                  primary={a.primary}
-                  onClick={a.onClick}
-                />
-              ))}
-            </div>
-            {props.actions.some(a => a.disabled && !!a.title) && (
-              <ul className={styles.actionReasons}>
-                {props.actions.filter(a => a.disabled && !!a.title).map(a => <li key={a.key}><b>{a.text}:</b> {a.title}</li>)}
-              </ul>
-            )}
+            {renderActionGroups(props.actions)}
             {props.actionsInfo && (
               <div className={styles.infoCard}>
                 <Icon iconName="ShieldAlert" className={styles.infoCardIcon} />
@@ -269,6 +253,41 @@ export const RecordPanel: React.FC<IRecordPanelProps> = props => {
       </div>}
     </>
   );
+
+  /** Schaltflächen + Gründe für gesperrte Aktionen; ab zwei Themen nach Themen gruppiert. */
+  const renderActionGroups = (actions: NonNullable<IRecordPanelProps['actions']>): JSX.Element => {
+    const buttons = (list: typeof actions): JSX.Element => (
+      <>
+        <div className={styles.panelAction}>
+          {list.map(a => (
+            <DefaultButton key={a.key} text={a.text} iconProps={{ iconName: a.icon }} disabled={a.disabled} title={a.title} primary={a.primary} onClick={a.onClick} />
+          ))}
+        </div>
+        {list.some(a => a.disabled && !!a.title) && (
+          <ul className={styles.actionReasons}>
+            {list.filter(a => a.disabled && !!a.title).map(a => <li key={a.key}><b>{a.text}:</b> {a.title}</li>)}
+          </ul>
+        )}
+      </>
+    );
+    const names: string[] = [];
+    actions.forEach(a => { const g = a.group || 'Weitere'; if (names.indexOf(g) < 0) { names.push(g); } });
+    if (names.length < 2) {
+      return buttons(actions);
+    }
+    const rank = (g: string): number => { const i = ACTION_GROUP_ORDER.indexOf(g); return i < 0 ? 99 : i; };
+    names.sort((a, b) => rank(a) - rank(b));
+    return (
+      <div className={styles.actionGroups}>
+        {names.map(g => (
+          <div key={g} className={`${styles.actionGroup} ${/löschen/i.test(g) ? styles.actionGroupDanger : ''}`} data-action-group={g}>
+            <div className={styles.actionGroupTitle}><Icon iconName={ACTION_GROUP_ICON[g] || 'More'} />{g}</div>
+            {buttons(actions.filter(a => (a.group || 'Weitere') === g))}
+          </div>
+        ))}
+      </div>
+    );
+  };
 
   const renderRelated = (rel: IRelatedConfig): JSX.Element => {
     const st = related[rel.key];

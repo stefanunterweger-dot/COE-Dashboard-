@@ -299,6 +299,14 @@ function handle(url: string, headers: { [k: string]: string }): IMockResponse {
   const prefer = headers.Prefer || headers.prefer || '';
   const maxPage = Number((/odata\.maxpagesize=(\d+)/.exec(prefer) || [])[1] || 5000);
 
+  // Schreibrecht auf eine CoE-Tabelle (RetrieveUserPrivilegeByPrivilegeName) – Test: window.__coeDenyCoeWrite
+  if (/^systemusers\([^)]+\)\/Microsoft\.Dynamics\.CRM\.RetrieveUserPrivilegeByPrivilegeName/.test(path)) {
+    const deny = !!(window as unknown as { __coeDenyCoeWrite?: boolean }).__coeDenyCoeWrite;
+    return respond(200, { RolePrivileges: deny ? [] : [{ Depth: 'Global', PrivilegeId: '00000000-0000-4000-8000-0000000000aa', PrivilegeName: 'prvWrite' }] });
+  }
+  if (/\/Microsoft\.Dynamics\.CRM\.PicklistAttributeMetadata$/.test(path)) {
+    return respond(404, { error: { code: '0x80040217', message: 'Keine Auswahlspalte (Vorschau)' } });
+  }
   if (path === 'WhoAmI') {
     return respond(200, { UserId: '6d1c3b2a-0000-4000-8000-00000000c0e0', BusinessUnitId: '6d1c3b2a-0000-4000-8000-0000000000b0', OrganizationId: '6d1c3b2a-0000-4000-8000-0000000000a0' });
   }

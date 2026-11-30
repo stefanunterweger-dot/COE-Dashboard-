@@ -17,7 +17,7 @@ const FIELD_LABELS: { [field: string]: Labels } = {
   admin_pvaisorphaned: YES_NO,
   admin_flowstate: { 'started': 'Aktiv', 'stopped': 'Angehalten', 'suspended': 'Gesperrt' },
   admin_governanceprotectionlevel: { 'basic': 'Nicht verwaltet', 'standard': 'Managed' },
-  admin_environmentruntimestate: { 'enabled': 'Aktiviert', 'disabled': 'Deaktiviert' },
+  admin_environmentruntimestate: { 'enabled': 'Aktiviert', 'disabled': 'Deaktiviert', 'adminmode': 'Administrationsmodus' },
   admin_environmentstate: { 'ready': 'Bereit', 'disabled': 'Deaktiviert', 'deleted': 'Gelöscht', 'notspecified': 'Nicht angegeben' },
   admin_environmentsku: { 'production': 'Produktion', 'sandbox': 'Sandbox', 'developer': 'Developer', 'default': 'Default', 'trial': 'Testversion', 'subscriptionbasedtrial': 'Testversion (Abo)', 'teams': 'Teams', 'support': 'Support' },
   admin_rolename: { 'owner': 'Besitzer', 'canedit': 'Mitbesitzer', 'canview': 'Benutzer', 'canviewwithcomponentimport': 'Benutzer (mit Komponentenimport)' },

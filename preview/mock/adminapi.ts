@@ -30,9 +30,10 @@ export function adminConsentError(resource: string): Error | undefined {
 }
 
 const ROUTES: RegExp[] = [
-  /^\/providers\/Microsoft\.PowerApps\/scopes\/admin\/environments\/[^/]+\/apps\/[^/]+(\/(setPowerAppQuarantineState|modifyAppOwner|modifyPermissions))?$/i,
-  /^\/providers\/Microsoft\.ProcessSimple\/scopes\/admin\/environments\/[^/]+\/flows\/[^/]+(\/(start|stop|modifyOwners))?$/i,
-  /^\/environmentmanagement\/environments\/[^/]+\/(governanceSetting\/enableManaged|Disable|Enable)$/i
+  /^\/providers\/Microsoft\.PowerApps\/scopes\/admin\/environments\/[^/]+\/apps\/[^/]+(\/(setPowerAppQuarantineState|modifyAppOwner|modifyPermissions|setPowerAppConnectionDirectConsentBypass|permissions))?$/i,
+  /^\/providers\/Microsoft\.ProcessSimple\/scopes\/admin\/environments\/[^/]+\/flows\/[^/]+(\/(start|stop|modifyOwners|restore))?$/i,
+  /^\/environmentmanagement\/environments\/[^/]+\/(governanceSetting\/enableManaged|Disable|Enable)$/i,
+  /^\/usermanagement\/environments\/[^/]+\/user\/applyAdminRole$/i
 ];
 
 export function mockAdminCall(method: string, url: string, body?: string): Promise<IMockResponse> {
@@ -54,6 +55,16 @@ export function mockAdminCall(method: string, url: string, body?: string): Promi
     }
     if (!ROUTES.some(r => r.test(u.pathname))) {
       resolve(respond(404, { error: { code: 'NotFound', message: `Keine simulierte Route für ${u.pathname}` } }));
+      return;
+    }
+    if (/\/applyAdminRole$/i.test(u.pathname)) {
+      resolve(respond(200, { errors: [], information: [{ Subject: 'Result', Description: 'Der Benutzer hat die Rolle Systemadministrator.', Code: 'UserExists' }] }));
+      return;
+    }
+    // Freigaben einer App (nach dem Ändern neu gelesen – für die Anzahl im CoE)
+    if (method === 'GET' && /\/apps\/[^/]+\/permissions$/i.test(u.pathname)) {
+      const p = (type: string, role: string): unknown => ({ properties: { roleName: role, principal: { type } } });
+      resolve(respond(200, { value: [p('User', 'Owner'), p('User', 'CanView'), p('User', 'CanView'), p('User', 'CanEdit'), p('Group', 'CanView')] }));
       return;
     }
     if (/powerplatform/.test(u.hostname)) {

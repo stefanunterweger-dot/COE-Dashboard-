@@ -171,6 +171,14 @@ export function mockGraphGet(url: string): Promise<IMockResponse> {
       })) }));
       return;
     }
+    // Sicherheitsgruppen suchen (Anfang des Namens)
+    if (/\/v1\.0\/groups\?/.test(url)) {
+      const f = decodeURIComponent((/[?&]\$filter=([^&]+)/.exec(url) || [])[1] || '');
+      const q = ((/startswith\(displayName,'((?:[^']|'')*)'\)/.exec(f) || [])[1] || '').replace(/''/g, "'").toLowerCase();
+      const value = GRAPH_GROUPS.filter(g => !q || g.name.toLowerCase().indexOf(q) === 0).slice(0, 10).map(g => ({ id: g.id, displayName: g.name, description: 'Sicherheitsgruppe (Vorschau)' }));
+      resolve(respond(200, { value }));
+      return;
+    }
     const m = /\/groups\/([^/]+)\/transitiveMembers/.exec(url);
     if (!m) {
       resolve(respond(404, { error: { code: 'ResourceNotFound', message: `Unsupported ${url}` } }));

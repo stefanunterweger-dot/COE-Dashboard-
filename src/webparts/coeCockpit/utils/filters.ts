@@ -69,21 +69,44 @@ export function listItems(text: string): string[] {
   return splitList(text);
 }
 
+/**
+ * Gewählte Werte als Objekt (Nachschlagen in O(1) statt indexOf über tausende Werte) – je Werte-Liste gemerkt.
+ * Präfix „$“, damit Werte wie „constructor“ nicht mit Objekt-Eigenschaften kollidieren.
+ */
+const setCache: { values: string[]; set: { [v: string]: boolean } }[] = [];
+function valueSet(values: string[]): { [v: string]: boolean } {
+  // mehrere Spaltenfilter wechseln sich je Zeile ab – deshalb die letzten Listen merken (Vergleich der Referenz)
+  for (let i = 0; i < setCache.length; i++) {
+    if (setCache[i].values === values) {
+      return setCache[i].set;
+    }
+  }
+  const set: { [v: string]: boolean } = {};
+  values.forEach(v => { set[`$${v}`] = true; });
+  setCache.unshift({ values, set });
+  setCache.splice(12);
+  return set;
+}
+
 export function matchesFilter(record: IRecord, column: IColumnConfig, filter: IColumnFilter): boolean {
   if (filter.date) {
     return matchesDate(record[column.field], filter.date);
   }
   if (filter.values && filter.values.length > 0) {
+    const set = valueSet(filter.values);
     const text = displayValue(record, column.field);
     if (column.type === 'list') {
       // Treffer, wenn einer der gewählten Werte in der Liste vorkommt (bzw. leer gewählt und Liste leer)
       const items = listItems(text);
-      return items.length === 0 ? filter.values.indexOf('') >= 0 : items.some(i => filter.values!.indexOf(i) >= 0);
+      return items.length === 0 ? !!set.$ : items.some(i => !!set[`$${i}`]);
     }
-    return filter.values.indexOf(text) >= 0;
+    return !!set[`$${text}`];
   }
   return true;
 }
+
+/** Ein gemeinsamer Vergleicher – deutlich schneller als localeCompare mit Sprachangabe bei jedem Vergleich. */
+const COLL = typeof Intl !== 'undefined' && Intl.Collator ? new Intl.Collator('de', { numeric: true }) : undefined;
 
 /** Eindeutige Werte einer Spalte mit Anzahl, sortiert. */
 export function buildOptions(records: IRecord[], column: IColumnConfig): IFilterOption[] {
@@ -106,7 +129,7 @@ export function buildOptions(records: IRecord[], column: IColumnConfig): IFilter
       if (column.type === 'number') {
         return Number(a.value) - Number(b.value);
       }
-      return a.label.localeCompare(b.label, 'de');
+      return COLL ? COLL.compare(a.label, b.label) : a.label.localeCompare(b.label, 'de');
     });
 }
 

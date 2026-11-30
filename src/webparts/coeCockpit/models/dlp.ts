@@ -365,11 +365,31 @@ export function toDefinition(w: IDlpWorking, connectors: IDlpConnector[], forCre
   return def;
 }
 
+/**
+ * Environment-Listen als Nachschlage-Objekt – je Liste gemerkt (Vergleich der Referenz). Die Auswirkungsanalyse fragt für
+ * zehntausende Apps/Flows dieselben wenigen Listen ab; ohne Merken wären das bei 600 Environments Millionen Vergleiche.
+ */
+const envSets: { envs: string[]; set: { [env: string]: boolean } }[] = [];
+function envSet(envs: string[]): { [env: string]: boolean } {
+  for (let i = 0; i < envSets.length; i++) {
+    if (envSets[i].envs === envs) {
+      return envSets[i].set;
+    }
+  }
+  const set: { [env: string]: boolean } = {};
+  envs.forEach(e => { set[`$${norm(e)}`] = true; });
+  envSets.unshift({ envs, set });
+  envSets.length = Math.min(envSets.length, 16);
+  return set;
+}
+
 /** Gilt die Richtlinie für dieses Environment? */
 export function appliesTo(scope: DlpScope, envs: string[], env: string): boolean {
-  const n = norm(env);
-  const listed = envs.some(e => norm(e) === n);
-  return scope === 'AllEnvironments' ? true : scope === 'ExceptEnvironments' ? !listed : listed;
+  if (scope === 'AllEnvironments') {
+    return true;
+  }
+  const listed = !!envSet(envs)[`$${norm(env)}`];
+  return scope === 'ExceptEnvironments' ? !listed : listed;
 }
 
 export function scopeText(item: { scope: DlpScope; envs: string[] }, envName: (name: string) => string): string {

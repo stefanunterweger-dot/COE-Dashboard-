@@ -179,6 +179,7 @@ export default class CoeCockpitWebPart extends BaseClientSideWebPart<ICoeCockpit
       spHttpClient: this.context.spHttpClient,
       webUrl: this.context.pageContext.web.absoluteUrl,
       currentUser: { displayName: this.context.pageContext.user.displayName, email: this.context.pageContext.user.email },
+      tenantId: this.context.pageContext.aadInfo && this.context.pageContext.aadInfo.tenantId ? this.context.pageContext.aadInfo.tenantId.toString() : '',
       onTablesChanged: (tables: ITableConfig[]) => {
         this.properties.tables = tables;
         this.render();

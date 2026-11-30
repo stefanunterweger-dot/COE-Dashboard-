@@ -15,8 +15,10 @@ export const ACTION_LOG_KEY = 'actions:log';
 /** Technische Codes (stehen im Aktionsprotokoll und werden vom Flow ausgewertet – nicht übersetzen). */
 export type ActionCode = 'quarantine' | 'unquarantine' | 'delete' | 'setowner' | 'addviewer' | 'addeditor' | 'removeuser' | 'flowoff' | 'flowon'
   | 'envmanaged' | 'envunmanaged' | 'envdisable' | 'envenable' | 'envdelete' | 'envtoprod' | 'envtosandbox'
+  | 'envadminon' | 'envadminoff' | 'envselfadmin' | 'envsecgroup' | 'envrename' | 'envsharing' | 'envchecker'
+  | 'appunshare' | 'appbypasson' | 'appbypassoff' | 'flowrestore' | 'tenantsetting'
   | 'soldelete' | 'dlpupdate' | 'dlpcreate' | 'dlpdelete';
-export type ResourceType = 'app' | 'flow' | 'environment' | 'solution' | 'dlppolicy';
+export type ResourceType = 'app' | 'flow' | 'environment' | 'solution' | 'dlppolicy' | 'tenant';
 
 export const ACTION_LABEL: { [c in ActionCode]: string } = {
   quarantine: 'In Quarantäne stellen',
@@ -35,6 +37,18 @@ export const ACTION_LABEL: { [c in ActionCode]: string } = {
   envdelete: 'Environment löschen',
   envtoprod: 'In Produktion umwandeln',
   envtosandbox: 'In Sandbox umwandeln',
+  envadminon: 'Administrationsmodus einschalten',
+  envadminoff: 'Administrationsmodus ausschalten',
+  envselfadmin: 'Mich als Systemadministrator hinzufügen',
+  envsecgroup: 'Sicherheitsgruppe festlegen',
+  envrename: 'Umbenennen',
+  envsharing: 'Freigabe begrenzen (Managed)',
+  envchecker: 'Lösungsprüfer (Managed)',
+  appunshare: 'Freigabe für alle entfernen',
+  appbypasson: 'Zustimmungsdialog überspringen: ein',
+  appbypassoff: 'Zustimmungsdialog überspringen: aus',
+  flowrestore: 'Gelöschten Flow wiederherstellen',
+  tenantsetting: 'Tenant-Einstellung ändern',
   soldelete: 'Solution löschen',
   dlpupdate: 'DLP-Richtlinie ändern',
   dlpcreate: 'DLP-Richtlinie anlegen',
@@ -46,14 +60,60 @@ export const ACTION_ICON: { [c in ActionCode]: string } = {
   addviewer: 'AddFriend', addeditor: 'AddFriend', removeuser: 'UserRemove', flowoff: 'Pause', flowon: 'Play',
   envmanaged: 'Shield', envunmanaged: 'ShieldAlert', envdisable: 'Blocked2', envenable: 'Play', envdelete: 'Delete',
   envtoprod: 'Rocket', envtosandbox: 'TestBeaker', soldelete: 'Delete',
+  envadminon: 'Lock', envadminoff: 'Unlock', envselfadmin: 'AddFriend', envsecgroup: 'Group', envrename: 'Rename',
+  envsharing: 'Share', envchecker: 'CheckList', appunshare: 'UserRemove', appbypasson: 'SkypeCheck', appbypassoff: 'Cancel',
+  flowrestore: 'Undo', tenantsetting: 'Settings',
   dlpupdate: 'Shield', dlpcreate: 'Copy', dlpdelete: 'Delete'
+};
+
+/** Themenbereiche der Aktionen in der Detailansicht (Reihenfolge = Anzeige). */
+export const GROUP_COMMUNICATION = 'Kommunikation';
+export const GROUP_STATE = 'Zustand';
+export const GROUP_ACCESS = 'Besitz & Freigaben';
+export const GROUP_GOVERNANCE = 'Governance';
+export const GROUP_DELETE = 'Löschen & Wiederherstellen';
+export const ACTION_GROUP_ICON: { [group: string]: string } = {
+  [GROUP_COMMUNICATION]: 'Mail', [GROUP_STATE]: 'PowerButton', [GROUP_ACCESS]: 'People', [GROUP_GOVERNANCE]: 'Shield', [GROUP_DELETE]: 'Delete'
+};
+/** Reihenfolge der Themen in der Detailansicht */
+export const ACTION_GROUP_ORDER = [GROUP_COMMUNICATION, GROUP_STATE, GROUP_ACCESS, GROUP_GOVERNANCE, GROUP_DELETE];
+/** Thema je Aktion */
+export const ACTION_GROUP: { [c in ActionCode]: string } = {
+  quarantine: GROUP_STATE, unquarantine: GROUP_STATE, flowoff: GROUP_STATE, flowon: GROUP_STATE, envdisable: GROUP_STATE, envenable: GROUP_STATE,
+  envadminon: GROUP_STATE, envadminoff: GROUP_STATE,
+  setowner: GROUP_ACCESS, addviewer: GROUP_ACCESS, addeditor: GROUP_ACCESS, removeuser: GROUP_ACCESS,
+  appunshare: GROUP_ACCESS, envselfadmin: GROUP_ACCESS, envsecgroup: GROUP_ACCESS,
+  envmanaged: GROUP_GOVERNANCE, envunmanaged: GROUP_GOVERNANCE, envtoprod: GROUP_GOVERNANCE, envtosandbox: GROUP_GOVERNANCE,
+  envrename: GROUP_GOVERNANCE, envsharing: GROUP_GOVERNANCE, envchecker: GROUP_GOVERNANCE, appbypasson: GROUP_GOVERNANCE, appbypassoff: GROUP_GOVERNANCE,
+  dlpupdate: GROUP_GOVERNANCE, dlpcreate: GROUP_GOVERNANCE, tenantsetting: GROUP_GOVERNANCE,
+  delete: GROUP_DELETE, envdelete: GROUP_DELETE, soldelete: GROUP_DELETE, dlpdelete: GROUP_DELETE, flowrestore: GROUP_DELETE
+};
+
+/** Aktionen, die sich für mehrere Einträge gesammelt ausführen lassen (je Ressourcentyp, Reihenfolge = Menü). */
+export const BULK_CODES: { [t in ResourceType]?: ActionCode[] } = {
+  app: ['quarantine', 'unquarantine', 'setowner', 'addviewer', 'addeditor', 'appunshare', 'appbypasson', 'appbypassoff', 'delete'],
+  flow: ['flowoff', 'flowon', 'setowner', 'addeditor', 'delete', 'flowrestore'],
+  environment: ['envdisable', 'envenable', 'envadminon', 'envadminoff', 'envselfadmin', 'envsecgroup', 'envmanaged', 'envunmanaged',
+    'envsharing', 'envchecker', 'envtoprod', 'envtosandbox', 'envdelete'],
+  solution: ['soldelete']
+};
+/** Sammel-Aktionen mit Zielperson (für alle Einträge dieselbe) */
+export const BULK_PERSON_CODES: ActionCode[] = ['setowner', 'addviewer', 'addeditor'];
+/** Sammel-Aktionen, die mit „LÖSCHEN“ bestätigt werden müssen */
+export const BULK_CONFIRM_CODES: ActionCode[] = ['delete', 'envdelete', 'soldelete'];
+
+/** Eingaben, die eine Aktion braucht (Einzel- und Sammel-Dialog). */
+export type ActionParamKind = 'text' | 'group' | 'sharing' | 'checker';
+export const ACTION_PARAM: { [c in ActionCode]?: ActionParamKind } = {
+  envrename: 'text', envsecgroup: 'group', envsharing: 'sharing', envchecker: 'checker'
 };
 
 /** Hinweis im Dialog – was die Aktion bewirkt. */
 export const ACTION_HINT: { [c in ActionCode]: string } = {
   quarantine: 'Benutzer, für die die App freigegeben ist, können sie nicht mehr starten. Maker können sie weiter bearbeiten. Jederzeit umkehrbar.',
   unquarantine: 'Benutzer können die App wieder starten.',
-  delete: 'Die Ressource wird im Tenant gelöscht – nicht nur aus dem Inventar. Das lässt sich nicht rückgängig machen.',
+  delete: 'Die Ressource wird im Tenant gelöscht – nicht nur aus dem Inventar. Flows lassen sich bis 21 Tage danach im Cockpit wiederherstellen, '
+    + 'Canvas-Apps bis 28 Tage danach nur per PowerShell (Microsoft).',
   setowner: 'Die gewählte Person wird Besitzer. Der bisherige Besitzer wird Mitbesitzer.',
   addviewer: 'Die gewählte Person oder Gruppe darf die Ressource verwenden.',
   addeditor: 'Die gewählte Person oder Gruppe darf die Ressource bearbeiten und freigeben.',
@@ -63,6 +123,24 @@ export const ACTION_HINT: { [c in ActionCode]: string } = {
   envmanaged: 'Das Environment wird zum Managed Environment und bleibt nach dem 15.12.2026 erhalten. Wer dort Apps oder Flows nutzt, braucht dann eine Premium-Lizenz (ab Februar 2027 werden Apps für Benutzer ohne Lizenz blockiert); für Agents (Copilot Studio) gilt auch eine Copilot-Studio-Lizenz bzw. Microsoft 365 Copilot.',
   envdisable: 'Das Environment wird deaktiviert: Apps, Flows und Bots darin laufen nicht mehr, niemand kann es verwenden. Die Daten bleiben erhalten – ein Admin kann es wieder aktivieren.',
   envenable: 'Das Environment wird wieder aktiviert; Apps, Flows und Bots laufen wieder.',
+  envadminon: 'Im Administrationsmodus können sich nur Systemadministratoren und System Customizer anmelden – alle anderen Benutzer sind ausgesperrt '
+    + '(z. B. für Wartung oder einen Notfall). Optional werden auch Hintergrundvorgänge (Flows mit Dataverse-Trigger, E-Mails) angehalten.',
+  envadminoff: 'Der Administrationsmodus wird beendet; alle Benutzer können das Environment wieder verwenden, Hintergrundvorgänge laufen wieder.',
+  envselfadmin: 'Du bekommst in diesem Environment die Sicherheitsrolle „Systemadministrator“ (Microsofts „Rechte erhöhen“, wie „Add me“ im Admin Center). '
+    + 'Microsoft protokolliert das und entfernt die Rolle wieder, wenn deine PIM-Aktivierung abläuft. Danach kannst du z. B. Solutions im Environment selbst bearbeiten.',
+  envsecgroup: 'Nur Mitglieder der Sicherheitsgruppe können das Environment verwenden. Achtung: Microsoft deaktiviert dabei alle Benutzer im Environment, '
+    + 'die nicht in der Gruppe sind. „Keine Gruppe“ öffnet das Environment wieder für alle lizenzierten Benutzer.',
+  envrename: 'Der Anzeigename des Environments wird geändert (auch im Admin Center und in den Dynamics-365-Apps, dort mit bis zu 5 Minuten Verzögerung).',
+  envsharing: 'Begrenzt, wie Maker in diesem Managed Environment Canvas-Apps freigeben dürfen (Freigabe an Sicherheitsgruppen verbieten und/oder höchstens '
+    + 'N Personen). Bestehende Freigaben bleiben erhalten.',
+  envchecker: 'Legt fest, ob der Lösungsprüfer beim Import von Solutions nur warnt oder Solutions mit kritischen Befunden blockiert. Pipelines bzw. ALM '
+    + 'vorher informieren – „Blockieren“ stoppt solche Importe.',
+  appunshare: 'Die Freigabe „Alle im Unternehmen“ wird entfernt. Wer die App nur darüber nutzen durfte, verliert sofort den Zugriff – vorher Nutzung prüfen '
+    + 'und bei Bedarf einer Sicherheitsgruppe freigeben. Damit Maker die App nicht gleich wieder für alle freigeben: Tenant-Einstellung „Teilen mit Jeder sperren“.',
+  appbypasson: 'Benutzer sehen beim Start der App keinen Zustimmungsdialog für die Verbindungen mehr (nur für Microsoft-Connectors mit Entra-Anmeldung).',
+  appbypassoff: 'Benutzer müssen den Verbindungen beim ersten Start der App wieder selbst zustimmen.',
+  flowrestore: 'Der gelöschte Flow wird wiederhergestellt (nur bis 21 Tage nach dem Löschen möglich). Er ist danach ausgeschaltet – bei Bedarf „Flow einschalten“.',
+  tenantsetting: 'Die Einstellung gilt sofort für den ganzen Tenant.',
   envunmanaged: 'Das Environment wird wieder ein normales, nicht verwaltetes Environment. Managed-Funktionen wie Freigabelimits, Nutzungseinblicke, '
     + 'Lösungsprüfer-Pflicht, IP-Firewall, verlängerte Sicherungen und Datenrichtlinien für Desktop Flows entfallen. Ist es Ziel einer Pipeline, werden '
     + 'Bereitstellungen dorthin blockiert (oder die Pipeline stellt es wieder auf Managed um). Liegt es in einer Umgebungsgruppe, muss es zuerst dort '
@@ -103,6 +181,8 @@ export interface IActionRequest {
   reason: string;
   /** Nur „Environment löschen“ (nicht gespeichert): laut Aktionsprotokoll deaktiviert seit (ms) – für den Abgleich mit Microsoft */
   disabledSince?: number;
+  /** Eingaben der Aktion (nicht gespeichert; lesbar steht der Wert in targetName), z. B. neuer Name, Freigabelimit */
+  param?: { [key: string]: string };
 }
 
 export interface IActionItem extends IActionRequest {
@@ -252,6 +332,8 @@ export function envSku(r: IRecord): string {
 
 /** Satzanfang im Ergebnis, wenn Microsoft den neuen Zustand (deaktiviert/aktiviert) bestätigt hat – Nachweis für die 30-Tage-Frist. */
 export const ENV_CONFIRMED = 'Microsoft bestätigt:';
+/** Hinweis im Ergebnis, wenn das Cockpit die Änderung selbst ins CoE-Inventar geschrieben hat. */
+export const COE_WRITTEN = 'Im CoE-Inventar sofort nachgezogen.';
 
 /** Offener Auftrag zu dieser Ressource? („Angefordert“ bis 30 Minuten bzw. „In Arbeit“ bis 15 Minuten – danach gilt er als hängengeblieben) */
 export function hasOpenRequest(items: IActionItem[] | undefined, resourceId: string, now: number = Date.now()): boolean {
@@ -268,12 +350,42 @@ function itemTime(i: IActionItem): number {
   return Date.parse(i.completedAt || i.created);
 }
 
+/** Gegenteil einer Environment-Aktion (hebt die 60-Minuten-Sperre auf) */
+const ENV_OPPOSITE: { [code: string]: string } = {
+  envdisable: 'envenable', envenable: 'envdisable', envmanaged: 'envunmanaged', envunmanaged: 'envmanaged',
+  envtoprod: 'envtosandbox', envtosandbox: 'envtoprod', envadminon: 'envadminoff', envadminoff: 'envadminon'
+};
+
+/**
+ * Environment-Aktion in den letzten 60 Minuten schon erledigt? Microsoft setzt sie im Hintergrund um, das CoE zeigt sie
+ * evtl. erst nach dem nächsten Sync – dieselbe Aktion deshalb nicht gleich noch einmal anbieten. Ausnahmen: danach wurde
+ * das Gegenteil erledigt, oder die Aktion hat Eingaben (Name, Gruppe …) – eine Wiederholung ist dann eine Korrektur.
+ */
+export function recentEnvAction(items: IActionItem[] | undefined, envId: string, code: ActionCode, now: number = Date.now()): IActionItem | undefined {
+  if (ACTION_PARAM[code] || code.indexOf('env') !== 0) {
+    return undefined;
+  }
+  const all = items || [];
+  const hit = all.filter(i => sameId(i.resourceId, envId) && i.action === code && i.status === 'Erledigt' && now - itemTime(i) < 3600000)[0];
+  const opposite = ENV_OPPOSITE[code];
+  // Reihenfolge nach der Listen-ID (steigt immer) – nicht nach Uhrzeiten verschiedener PCs
+  return hit && opposite && all.some(j => sameId(j.resourceId, envId) && j.action === opposite && j.status === 'Erledigt' && j.id > hit.id) ? undefined : hit;
+}
+
+/** Im CoE als gelöscht markiert (gelöschte Flows ausgenommen – für sie gibt es „Wiederherstellen“)? */
+export function isDeletedInCoe(type: ResourceType, r: IRecord): boolean {
+  return r.admin_appdeleted === true || (r.admin_flowdeleted === true && type !== 'flow') || r.admin_solutiondeleted === true
+    || r.admin_environmentdeleted === true || r.__envdeleted === true;
+}
+
 /** Wirkung einer erledigten Environment-Aktion auf die CoE-Felder (coe_* nur im Reiter „Betroffen ab 15.12.“). */
 const ENV_EFFECT: { [code: string]: IRecord } = {
   envdisable: { admin_environmentruntimestate: 'Disabled', coe_state: 'Deaktiviert' },
   envenable: { admin_environmentruntimestate: 'Enabled', coe_state: 'Aktiv' },
   envmanaged: { admin_governanceprotectionlevel: 'Standard', coe_managed: 'Ja' },
   envunmanaged: { admin_governanceprotectionlevel: 'Basic', coe_managed: 'Nein' },
+  envadminon: { admin_environmentruntimestate: 'AdminMode' },
+  envadminoff: { admin_environmentruntimestate: 'Enabled' },
   // Typ-Umwandlung: nicht vorwegnehmen – Microsoft kann den angestoßenen Vorgang noch ablehnen (Kapazität)
   envdelete: { __envdeleted: true }
 };
@@ -284,7 +396,11 @@ const ENV_EFFECT: { [code: string]: IRecord } = {
  * Datensatzes (modifiedon, mit 30 Minuten Puffer) erledigt wurden – ohne modifiedon die der letzten 24 Stunden.
  */
 export function withEnvActions(r: IRecord, items: IActionItem[], envId: string, now: number = Date.now()): { record: IRecord; applied: IActionItem[] } {
-  const synced = Date.parse(String(r.modifiedon || ''));
+  const modified = Date.parse(String(r.modifiedon || ''));
+  // „Geändert am“ durch das eigene Nachziehen ins CoE ist kein Sync – sonst fielen frühere, nicht nachgezogene Aktionen weg
+  const ownWrite = !isNaN(modified) && items.some(i => i.resourceType === 'environment' && sameId(i.resourceId, envId)
+    && i.status === 'Erledigt' && (i.result || '').indexOf(COE_WRITTEN) >= 0 && Math.abs(modified - itemTime(i)) < 5 * 60000);
+  const synced = ownWrite ? NaN : modified;
   const applied = items
     .filter(i => i.resourceType === 'environment' && sameId(i.resourceId, envId) && i.status === 'Erledigt' && !!ENV_EFFECT[i.action])
     .filter(i => {
@@ -418,13 +534,37 @@ export function actionsFor(type: ResourceType, r: IRecord, deleteRequiresStop: b
     out.push({ code: 'envdelete', disabled: envDeleteBlocked(r, env ? env.id : '', ctx) || undefined });
     // Ein deaktiviertes Environment lässt sich bei Microsoft nicht ändern (und jede Änderung würde den Löschnachweis zurücksetzen)
     const frozen = isEnvDisabled(r) ? 'Das Environment ist deaktiviert – Änderungen erst nach dem Aktivieren.' : undefined;
+    const dataverse = !!rawValue(r, 'admin_environmentcdsinstanceurl').trim();
+    const noDataverse = 'Das Environment hat kein Dataverse.';
+    // Administrationsmodus (nur Produktion/Sandbox/Testversion mit Dataverse; nie Default oder CoE)
+    if (/^adminmode$/i.test(rawValue(r, 'admin_environmentruntimestate'))) {
+      out.push({ code: 'envadminoff' });
+    } else if (/^(production|sandbox|trial|subscriptionbasedtrial)$/.test(sku)) {
+      out.push({ code: 'envadminon', disabled: frozen || (coe ? 'In diesem Environment liegt das CoE (die Datenquelle des Cockpits).' : !dataverse ? noDataverse : undefined) });
+    }
+    out.push({ code: 'envselfadmin', disabled: frozen || (!dataverse ? noDataverse : undefined) });
+    if (sku !== 'default' && sku !== 'developer' && sku !== 'teams') {
+      out.push({ code: 'envsecgroup', disabled: frozen || (coe ? 'In diesem Environment liegt das CoE (die Datenquelle des Cockpits) – Sicherheitsgruppe bitte im Admin Center festlegen.' : !dataverse ? noDataverse : undefined) });
+    }
+    out.push({ code: 'envrename', disabled: frozen });
     if (isManagedEnv(r)) {
       out.push({ code: 'envunmanaged', disabled: sku === 'developer' ? UNMANAGED_DEVELOPER : frozen });
+      out.push({ code: 'envsharing', disabled: frozen || (!dataverse ? noDataverse : undefined) });
+      out.push({ code: 'envchecker', disabled: frozen || (!dataverse ? noDataverse : undefined) });
     } else {
       out.push({ code: 'envmanaged', disabled: frozen });
     }
     typeActions(sku, coe).forEach(a => out.push(a.disabled || !frozen ? a : { code: a.code, disabled: frozen }));
     return out;
+  }
+  if (type === 'flow' && r.admin_flowdeleted === true) {
+    // gelöschter Flow: nur Wiederherstellen (bis 21 Tage nach dem Löschen)
+    const deletedOn = Date.parse(String(r.admin_flowdeletedon || ''));
+    const tooOld = !isNaN(deletedOn) && Date.now() - deletedOn > 21 * DAY_MS;
+    const sol = inSolution('flow', r) === true;
+    return [{ code: 'flowrestore', disabled: sol
+      ? 'Der Flow war Teil einer Solution – wiederherstellen nur über die Solution bzw. den Dataverse-Papierkorb im Environment.'
+      : tooOld ? 'Gelöscht vor mehr als 21 Tagen – Microsoft kann den Flow nicht mehr wiederherstellen.' : undefined }];
   }
   const del = deleteBlocked(type, r, deleteRequiresStop) || undefined;
   if (type === 'app' && rawValue(r, 'admin_powerappstype') === '597910001') {
@@ -438,6 +578,9 @@ export function actionsFor(type: ResourceType, r: IRecord, deleteRequiresStop: b
       { code: 'setowner' },
       { code: 'addviewer' },
       { code: 'removeuser' },
+      { code: 'appunshare', disabled: r.admin_appsharedwithtenant === true ? undefined : 'Die App ist laut CoE nicht für alle im Unternehmen freigegeben.' },
+      { code: 'appbypasson' },
+      { code: 'appbypassoff' },
       { code: 'delete', disabled: del }
     ];
   }

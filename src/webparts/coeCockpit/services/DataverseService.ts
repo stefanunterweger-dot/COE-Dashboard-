@@ -694,6 +694,68 @@ export class DataverseService {
     return this._get<{ UserId?: string }>('WhoAmI');
   }
 
+  /**
+   * Darf die angemeldete Person das CoE-Inventar lesen? Probe-Abfrage auf die Environments-Tabelle (ein Datensatz).
+   * ok = lesbar; denied = 401/403 (kein Mitglied der Umgebung bzw. keine Leserechte, z. B. Rolle „Power Platform Admin SR“ fehlt);
+   * missing = Tabelle fehlt (CoE Starter Kit nicht in dieser Umgebung); error = sonstiger Fehler (Text in message).
+   */
+  public async checkReadAccess(): Promise<{ status: 'ok' | 'denied' | 'missing' | 'error'; message?: string }> {
+    try {
+      await this._get('admin_environments?$select=admin_environmentid&$top=1');
+      return { status: 'ok' };
+    } catch (e) {
+      const code = e instanceof DataverseError ? e.status : 0;
+      const message = e instanceof Error ? e.message : String(e);
+      if (code === 401 || code === 403) {
+        return { status: 'denied', message };
+      }
+      if (code === 404) {
+        return { status: 'missing', message };
+      }
+      return { status: 'error', message };
+    }
+  }
+
+  private _writeAccess: { [logicalName: string]: Promise<'yes' | 'own' | 'no' | 'unknown'> } = {};
+
+  /**
+   * Darf die angemeldete Person Datensätze dieser Tabelle ändern? Über das Privileg „prvWrite<Tabelle>“ und dessen Reichweite:
+   * yes = Organisation/Geschäftsbereich (auch fremde Datensätze, z. B. die des CoE-Sync-Kontos), own = nur eigene Datensätze,
+   * no = kein Schreibrecht, unknown = nicht prüfbar. Ergebnis wird je Tabelle gemerkt.
+   */
+  public canWrite(logicalName: string): Promise<'yes' | 'own' | 'no' | 'unknown'> {
+    const key = logicalName.toLowerCase();
+    if (!this._writeAccess[key]) {
+      this._writeAccess[key] = (async (): Promise<'yes' | 'own' | 'no' | 'unknown'> => {
+        const me = await this.whoAmI();
+        if (!me || !me.UserId) {
+          return 'unknown';
+        }
+        const res = await this._get<{ RolePrivileges?: { Depth?: string | number }[] }>(
+          `systemusers(${me.UserId})/Microsoft.Dynamics.CRM.RetrieveUserPrivilegeByPrivilegeName(PrivilegeName='prvWrite${key}')`);
+        const depths = (res.RolePrivileges || []).map(p => String(p.Depth === undefined ? '' : p.Depth).toLowerCase());
+        if (!depths.length) {
+          return 'no';
+        }
+        // Depth: Basic (0) = nur eigene, Local (1) / Deep (2) / Global (3) = auch Datensätze anderer
+        return depths.some(d => /global|deep|local|^[123]$/.test(d)) ? 'yes' : 'own';
+      })().catch(() => 'unknown' as const);
+    }
+    return this._writeAccess[key];
+  }
+
+  /** Auswahlwerte (OptionSet) einer Spalte: Wert + Bezeichnung. Leer, wenn keine Auswahlspalte. */
+  public async getOptions(logicalName: string, attribute: string): Promise<{ value: number; label: string }[]> {
+    interface ILabel { UserLocalizedLabel?: { Label?: string }; LocalizedLabels?: { Label?: string }[] }
+    const res = await this._get<{ OptionSet?: { Options?: { Value: number; Label?: ILabel }[] } }>(
+      `EntityDefinitions(LogicalName='${logicalName.toLowerCase()}')/Attributes(LogicalName='${attribute.toLowerCase()}')/Microsoft.Dynamics.CRM.PicklistAttributeMetadata?$select=LogicalName&$expand=OptionSet($select=Options)`
+    ).catch(() => undefined);
+    return ((res && res.OptionSet && res.OptionSet.Options) || []).map(o => ({
+      value: o.Value,
+      label: (o.Label && ((o.Label.UserLocalizedLabel && o.Label.UserLocalizedLabel.Label) || (o.Label.LocalizedLabels && o.Label.LocalizedLabels[0] && o.Label.LocalizedLabels[0].Label))) || String(o.Value)
+    }));
+  }
+
   public getCountWithBase(table: ITableConfig, extraFilter?: string): Promise<ICountResult> {
     return this.getCount(table.logicalName, combineFilters(table.filter, extraFilter));
   }

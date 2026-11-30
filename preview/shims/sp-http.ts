@@ -84,7 +84,11 @@ export class MSGraphClientV3 {
       post: (b: unknown) => send(v, b),
       get: () => get(v),
       select: (s: string) => { query = query.concat(`$select=${s}`); return request(v); },
-      filter: (f: string) => { query = query.concat(`$filter=${encodeURIComponent(f)}`); return request(v); },
+      // wie der echte Graph-Client (hängt den Text roh an, der Browser kodiert den Rest): bereits kodierte %XX bleiben erhalten
+      filter: (f: string) => {
+        query = query.concat(`$filter=${f.split(/(%[0-9A-Fa-f]{2})/).map(part => (/^%[0-9A-Fa-f]{2}$/.test(part) ? part : encodeURIComponent(part))).join('')}`);
+        return request(v);
+      },
       top: (n: number) => { query = query.concat(`$top=${n}`); return request(v); }
     });
     return {

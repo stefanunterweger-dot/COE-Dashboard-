@@ -3,10 +3,11 @@ import { ThemeProvider, PartialTheme } from '@fluentui/react';
 import { SearchBox } from '@fluentui/react/lib/SearchBox';
 import { Dropdown } from '@fluentui/react/lib/Dropdown';
 import { IconButton, DefaultButton, PrimaryButton } from '@fluentui/react/lib/Button';
-import { IContextualMenuItem } from '@fluentui/react/lib/ContextualMenu';
+import { ContextualMenuItemType, IContextualMenuItem } from '@fluentui/react/lib/ContextualMenu';
 import { MessageBar, MessageBarType } from '@fluentui/react/lib/MessageBar';
 import { TooltipHost } from '@fluentui/react/lib/Tooltip';
 import { Icon } from '@fluentui/react/lib/Icon';
+import { Spinner, SpinnerSize } from '@fluentui/react/lib/Spinner';
 import { AadHttpClientFactory, AadTokenProviderFactory, MSGraphClientFactory, SPHttpClient } from '@microsoft/sp-http';
 import { IReadonlyTheme } from '@microsoft/sp-component-base';
 import styles from './CoeCockpit.module.scss';
@@ -20,13 +21,16 @@ import { OVERVIEW_KEY } from '../models/overview';
 import { buildPipelineTables, GROUP_ALM, PIPELINE_KEY_PREFIX } from '../models/pipelines';
 import { OverviewView } from './OverviewView';
 import { SECURITY_KEY, SecurityView } from './SecurityView';
+import { TENANT_KEY, TenantSettingsView } from './TenantSettingsView';
+import HelpView, { HELP_KEY, IHelpNavItem } from './HelpView';
 import { GlobalSearch } from './GlobalSearch';
 import { copyText, NotifyDialog } from './NotifyDialog';
 import { BulkNotifyPanel } from './BulkNotifyPanel';
 import { MailService } from '../services/MailService';
 import { describeEntry, INotifyLogMap, NotifyLogService, NotifyMethod } from '../services/NotifyLogService';
 import { ActionService, IActionSetupState } from '../services/ActionService';
-import { ACTION_ICON, ACTION_LABEL, ACTION_LOG_KEY, actionsFor, hasOpenRequest, IActionItem, resourceOf, withEnvActions } from '../models/actions';
+import { ACTION_GROUP, ACTION_GROUP_ORDER, DEFAULT_ACTION_GROUP, isDeletedInCoe, recentEnvAction, ACTION_ICON, ACTION_LABEL, ACTION_LOG_KEY, ActionCode, actionsFor, BULK_CODES, GROUP_COMMUNICATION, hasOpenRequest, IActionItem, resourceOf, withEnvActions } from '../models/actions';
+import { BulkActionDialog } from './BulkActionDialog';
 import { ActionDialog, IActionTarget } from './ActionDialog';
 import { ActionLogView } from './ActionLogView';
 import { CopilotCreditsView } from './CopilotCreditsView';
@@ -57,7 +61,7 @@ import { MessageCenterView } from './MessageCenterView';
 import { PowerPlatformApiService, PPAPI_RESOURCE } from '../services/PowerPlatformApiService';
 import { DirectActionService, FLOW_RESOURCE, POWERAPPS_RESOURCE } from '../services/DirectActionService';
 import { checkAdminRole, IRoleStatus, refreshTokens, ROLE_GLOBAL_ADMIN, ROLE_PP_ADMIN } from '../services/RoleCheckService';
-import { GROUP_GOVERNANCE } from '../models/defaultTables';
+import { buildDeletedFlowsTable, GROUP_GOVERNANCE } from '../models/defaultTables';
 import { INotifySettings } from '../models/notification';
 import { copyCurrentLink, IViewState, readViewState, writeViewState } from '../utils/deepLink';
 import {
@@ -92,6 +96,8 @@ export interface ICoeCockpitProps {
   spHttpClient: SPHttpClient;
   webUrl: string;
   currentUser: { displayName: string; email: string };
+  /** Entra-Tenant-ID (z. B. für „Freigabe für alle entfernen“) */
+  tenantId?: string;
   showDefaultEnvironment: boolean;
   /** Leer = automatisch erkennen (Umgebungstyp „Default“). */
   defaultEnvironmentId: string;
@@ -232,8 +238,9 @@ const PAGE_SIZES = [10, 25, 50, 100];
 const DEFAULT_GROUP = 'Inventar';
 /** Felder für die Aktionen je Tabelle (werden für den geöffneten Datensatz direkt nachgeladen). */
 const ACTION_FIELDS: { [logicalName: string]: string[] } = {
-  admin_app: ['admin_appid', 'admin_appenvironmentid', 'admin_issolutionapp', 'admin_appisquarantined', 'admin_quarantineapp', 'admin_appdeleted', 'admin_powerappstype'],
-  admin_flow: ['admin_flowid', 'admin_flowidstring', 'admin_flowenvironmentid', 'admin_issolutionflow', 'admin_flowstate', 'admin_flowdeleted'],
+  admin_app: ['admin_appid', 'admin_appenvironmentid', 'admin_issolutionapp', 'admin_appisquarantined', 'admin_quarantineapp', 'admin_appdeleted', 'admin_powerappstype',
+    'admin_appsharedwithtenant'],
+  admin_flow: ['admin_flowid', 'admin_flowidstring', 'admin_flowenvironmentid', 'admin_issolutionflow', 'admin_flowstate', 'admin_flowdeleted', 'admin_flowdeletedon'],
   admin_solution: ['admin_solutionid', 'admin_solutionenvtobjectguidstring', 'admin_solutionenvtguid', 'admin_solutionismanaged', 'admin_solutiondeleted', 'admin_name',
     'admin_solutiondisplayname', 'admin_solutionpublisher', '_admin_solutionenvironment_value'],
   admin_environment: ['admin_environmentid', 'admin_environmentname', 'admin_environmentsku', 'admin_environmenttype', 'admin_governanceprotectionlevel',
@@ -243,6 +250,7 @@ const ACTION_FIELDS: { [logicalName: string]: string[] } = {
 const START_GROUP = 'Start';
 /** Bereich für berechnete Ansichten (Default Environment, Betroffen ab 15.12.). */
 const ANALYSIS_GROUP = 'Auswertungen';
+const HELP_GROUP = 'Hilfe';
 /** Ab so vielen Einträgen wird statt der Reiterzeile die Seitenleiste verwendet. */
 const MAX_TABS = 7;
 /** Unter dieser Breite (px) wird die schmale Darstellung verwendet. */
@@ -261,10 +269,32 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
   const themeVars = React.useMemo(() => buildThemeVars(theme), [theme]);
   const envValid = isValidEnvironmentUrl(props.environmentUrl);
 
-  const service = React.useMemo(
+  const coeService = React.useMemo(
     () => (envValid ? new DataverseService(props.aadHttpClientFactory, props.environmentUrl) : undefined),
     [envValid, props.environmentUrl, props.aadHttpClientFactory]
   );
+  /**
+   * Zugang zum CoE-Dataverse (Lesen der Inventar-Tabellen). Ohne diesen Zugang zeigt das Cockpit nichts an –
+   * auch nicht die Teile aus SharePoint (Aktionsprotokoll) oder Graph; Rechte auf die SharePoint-Seite allein reichen nicht.
+   */
+  const [coeAccess, setCoeAccess] = React.useState<{ status: 'checking' | 'ok' | 'denied' | 'missing' | 'error'; message?: string }>({ status: 'checking' });
+  const [accessTick, setAccessTick] = React.useState<number>(0);
+  React.useEffect(() => {
+    if (!coeService) {
+      return;
+    }
+    let alive = true;
+    setCoeAccess({ status: 'checking' });
+    coeService.checkReadAccess().then(r => { if (alive) { setCoeAccess(r); } }, (e: unknown) => {
+      if (alive) {
+        setCoeAccess({ status: 'error', message: e instanceof Error ? e.message : String(e) });
+      }
+    });
+    return () => { alive = false; };
+  }, [coeService, accessTick]);
+  const hasCoeAccess = !!coeService && coeAccess.status === 'ok';
+  /** Erst nach bestätigtem Lesezugriff gesetzt – alle Ladevorgänge hängen daran, ohne Zugang wird nichts geladen. */
+  const service = hasCoeAccess ? coeService : undefined;
 
   const servicesRef = React.useRef<{ [url: string]: DataverseService }>({});
   /** Zuletzt angeforderter Ladeschlüssel je Tabelle (verhindert veraltete Ergebnisse). */
@@ -279,6 +309,12 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
   const pendingFiltersRef = React.useRef<{ [field: string]: IColumnFilter } | undefined>(initialViewRef.current && initialViewRef.current.f);
   const pendingSearchRef = React.useRef<string | undefined>(initialViewRef.current && initialViewRef.current.q);
   const [linkCopied, setLinkCopied] = React.useState<boolean>(false);
+  /** Bereich, aus dem die Hilfe geöffnet wurde – dort springt die Hilfe hin */
+  const [helpFrom, setHelpFrom] = React.useState<string | undefined>(undefined);
+  const openHelp = (from?: string): void => {
+    setHelpFrom(from && from !== HELP_KEY ? from : undefined);
+    setActiveKey(HELP_KEY);
+  };
   // Breite des Webparts messen: schmale Abschnitte/Handy bekommen die Klasse „narrow“
   // (CSS-Container-Abfragen werden vom SPFx-Build entfernt, daher per Script)
   const rootRef = React.useRef<HTMLElement>(null);
@@ -345,8 +381,9 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
   // Cockpit-Aktionen (Aufträge in der SharePoint-Liste, ausgeführt von einem Flow)
   const actionService = React.useMemo(
     // Auch bei ausgeschalteten Aktionen nötig: Mitgliedschaft in der Gruppe entscheidet über alle Aktions-Schaltflächen
-    () => (props.spHttpClient && props.webUrl ? new ActionService(props.spHttpClient, props.webUrl) : undefined),
-    [props.spHttpClient, props.webUrl]
+    // Erst mit Zugang zum CoE-Dataverse – sonst würde das Protokoll allein mit SharePoint-Rechten geladen
+    () => (hasCoeAccess && props.spHttpClient && props.webUrl ? new ActionService(props.spHttpClient, props.webUrl) : undefined),
+    [hasCoeAccess, props.spHttpClient, props.webUrl]
   );
   const [actionSetup, setActionSetup] = React.useState<IActionSetupState | undefined>(undefined);
   const [actionItems, setActionItems] = React.useState<IActionItem[] | undefined>(undefined);
@@ -361,6 +398,10 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
    */
   const [envHistory, setEnvHistory] = React.useState<{ [envId: string]: IActionItem[] | null }>({});
   const [envHistoryTick, setEnvHistoryTick] = React.useState<number>(0);
+  /** Mehrfachauswahl in der Tabelle (Sammel-Aktionen) und der offene Sammel-Dialog */
+  const [bulkSel, setBulkSel] = React.useState<{ [id: string]: true }>({});
+  const [bulk, setBulk] = React.useState<{ code: ActionCode; records: IRecord[]; total: number; logicalName: string } | undefined>(undefined);
+  const [bulkLoading, setBulkLoading] = React.useState<boolean>(false);
   const refreshActions = React.useCallback((): void => {
     if (!actionService) {
       return;
@@ -376,7 +417,7 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
   // Admin-Rolle (PIM) der angemeldeten Person – Anzeige rechts oben und Voraussetzung für alle Admin-Aktionen
   const [roleStatus, setRoleStatus] = React.useState<IRoleStatus | undefined>(undefined);
   const [roleChecking, setRoleChecking] = React.useState<boolean>(!!props.aadTokenProviderFactory);
-  const roleResources = [service ? service.baseUrl : '', 'https://graph.microsoft.com', PPAPI_RESOURCE];
+  const roleResources = [coeService ? coeService.baseUrl : '', 'https://graph.microsoft.com', PPAPI_RESOURCE];
   const roleStateRef = React.useRef<string>('');
   const checkRole = React.useCallback((fresh: boolean): void => {
     const factory = props.aadTokenProviderFactory;
@@ -424,6 +465,14 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
   }, [checkRole]);
   /** Rolle „Power Platform Administrator“ bzw. „Globaler Administrator“ gerade aktiv? */
   const adminRoleActive = !!roleStatus && roleStatus.state === 'active';
+  // Zugang fehlte und die Admin-Rolle ist jetzt aktiv (z. B. gerade per PIM aktiviert): Zugang gleich neu prüfen
+  const coeAccessRef = React.useRef<string>(coeAccess.status);
+  coeAccessRef.current = coeAccess.status;
+  React.useEffect(() => {
+    if (adminRoleActive && coeAccessRef.current === 'denied') {
+      setAccessTick(t => t + 1);
+    }
+  }, [adminRoleActive]);
   /**
    * Admin-Aktionen (Quarantäne, Löschen …) nur für Gruppenmitglieder mit AKTIVER Admin-Rolle, eingerichteter Liste
    * (Aktionsprotokoll) und eingeschalteten Aktionen. Ohne aktive Rolle sind die Schaltflächen ausgeblendet.
@@ -449,11 +498,11 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
       const list = (res && res.value) || [];
       return list.length === 1 && list[0].id ? list[0].id : undefined;
     }
-  ), [props.aadHttpClientFactory, ppApi, service, props.msGraphClientFactory]);
+  , { managedField: props.devEnvManagedField, tenantId: props.tenantId || '' }), [props.aadHttpClientFactory, ppApi, service, props.msGraphClientFactory, props.devEnvManagedField, props.tenantId]);
   // Gemeinsames Versandprotokoll (wer hat welches Environment wann verständigt)
   const notifyLogService = React.useMemo(
-    () => (props.spHttpClient && props.webUrl ? new NotifyLogService(props.spHttpClient, props.webUrl) : undefined),
-    [props.spHttpClient, props.webUrl]
+    () => (hasCoeAccess && props.spHttpClient && props.webUrl ? new NotifyLogService(props.spHttpClient, props.webUrl) : undefined),
+    [hasCoeAccess, props.spHttpClient, props.webUrl]
   );
   const [notifyLog, setNotifyLog] = React.useState<INotifyLogMap>({});
   const [notifyLogProblem, setNotifyLogProblem] = React.useState<string>('');
@@ -541,7 +590,9 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
     () => (props.pipelinesHostUrl ? buildPipelineTables(props.pipelinesHostUrl) : []),
     [props.pipelinesHostUrl]
   );
-  const allTables = tables.concat(defaultTables).concat(devTables).concat(pipelineTables);
+  /** Eingebaute Ansicht „Gelöschte Flows“ (Papierkorb, Wiederherstellen bis 21 Tage) */
+  const recycleTables = React.useMemo(() => [buildDeletedFlowsTable()], []);
+  const allTables = tables.concat(defaultTables).concat(devTables).concat(pipelineTables).concat(recycleTables);
   /** Tabellen für die Suche über alle Bereiche (ohne die gefilterten Kopien fürs Default Environment). */
   const searchTables = React.useMemo(() => tables.concat(pipelineTables), [tablesSig, pipelineTables]);
   const inDevView = props.showDevEnvironments && activeKey === DEV_ENV_KEY;
@@ -609,12 +660,13 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
 
   React.useEffect(() => {
     const waitingForDefault = (props.showDefaultEnvironment && isDefaultEnvKey(activeKey)) || (props.showOverview && activeKey === OVERVIEW_KEY)
-      || (props.showSecurity && activeKey === SECURITY_KEY) || (props.showActions && activeKey === ACTION_LOG_KEY)
+      || (props.showSecurity && activeKey === SECURITY_KEY) || (props.showActions && (activeKey === ACTION_LOG_KEY || activeKey === TENANT_KEY))
       || (props.showCopilotCredits && (activeKey === CREDITS_KEY || activeKey === BILLING_KEY))
       || (props.showPremium2027 !== false && activeKey === PREMIUM_KEY) || (props.showUserLicenses !== false && activeKey === USER_LICENSES_KEY)
       || (props.showOrphans !== false && activeKey === ORPHANS_KEY) || (props.showLicenseOptimization !== false && activeKey === LICENSE_OPT_KEY)
       || (props.showStorage !== false && activeKey === STORAGE_KEY) || (props.showMessageCenter !== false && activeKey === MESSAGES_KEY)
-      || (props.showDlp !== false && activeKey === DLP_KEY) || (props.showPipelineHosts !== false && activeKey === PIPELINES_KEY);
+      || (props.showDlp !== false && activeKey === DLP_KEY) || (props.showPipelineHosts !== false && activeKey === PIPELINES_KEY)
+      || activeKey === HELP_KEY;
     if (!activeTable && tables.length && !waitingForDefault) {
       setActiveKey(tables[0].key);
     }
@@ -648,6 +700,7 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
     }
     setPage(0);
     setPanelStack(prev => (prev.length && prev[0].table.key === (activeTable && activeTable.key) ? prev : []));
+    setBulkSel({});
     setSort(activeTable && activeTable.defaultSort ? { ...activeTable.defaultSort } : undefined);
   }, [activeKey, activeTableSig]);
 
@@ -951,6 +1004,18 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
     return rows;
   }, [records, searchIndex, search, filters, sort, columnsSig]);
 
+  /** Datensätze für die Werteliste eines Spaltenfilters – gemerkt, solange sich Daten, Suche und Filter nicht ändern (DataTable fragt bei jedem Render) */
+  const filterSourceRef = React.useRef<{ records: IRecord[]; filters: unknown; search: string; field: string; rows: IRecord[] } | undefined>(undefined);
+  const filterSource = (field: string): IRecord[] => {
+    const c = filterSourceRef.current;
+    if (c && c.records === records && c.filters === filters && c.search === search && c.field === field) {
+      return c.rows;
+    }
+    const rows = applyFilters(records, field);
+    filterSourceRef.current = { records, filters, search, field, rows };
+    return rows;
+  };
+
   const pageCount = Math.max(1, Math.ceil(filtered.length / pageSize));
   const safePage = Math.min(page, pageCount - 1);
   const pageRows = filtered.slice(safePage * pageSize, safePage * pageSize + pageSize);
@@ -984,6 +1049,87 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
     setHidden(value);
     writeHidden(storageKey, value);
   };
+
+  // ---------- Sammel-Aktionen (mehrere Datensätze der Tabelle) ----------
+  const bulkIdField = state && state.meta ? state.meta.primaryId : '';
+  const bulkType = activeTable && !activeTable.environmentUrl ? (resourceOf(activeTable.logicalName, {}) || { type: undefined }).type : undefined;
+  const bulkCodes = bulkType ? BULK_CODES[bulkType] || [] : [];
+  const bulkEnabled = canAct && !!bulkIdField && bulkCodes.length > 0;
+  const bulkKey = (r: IRecord): string => String(r[bulkIdField] || '');
+  // nur sichtbare (gefilterte) Einträge – was ein Filter ausblendet, bleibt ausgewählt, wird aber nicht bearbeitet
+  const bulkRows = bulkEnabled ? filtered.filter(r => !!bulkSel[bulkKey(r)]) : [];
+  const BULK_MAX = 250;
+
+  /** Aktionsfelder der ausgewählten Datensätze nachladen (Solution-Kennzeichen, Quarantäne, Zustand …) – in 25er-Blöcken, 4 parallel. */
+  const enrichForBulk = async (logical: string, rows: IRecord[]): Promise<IRecord[]> => {
+    const fields = ACTION_FIELDS[logical];
+    if (!service || !fields || !activeTable || activeTable.virtual) {
+      return rows;
+    }
+    const extra: { [id: string]: IRecord } = {};
+    const ids = rows.map(bulkKey).filter(id => /^[0-9a-f-]{36}$/i.test(id));
+    const parts: string[][] = [];
+    for (let i = 0; i < ids.length; i += 25) {
+      parts.push(ids.slice(i, i + 25));
+    }
+    const columns = fields.filter(f => f !== bulkIdField).map(f => ({ field: f, label: f, type: 'text' as const }));
+    let next = 0;
+    const worker = async (): Promise<void> => {
+      while (next < parts.length) {
+        const part = parts[next++];
+        const res = await service.getRecords({ key: '_bulk', title: 'Auswahl', logicalName: logical, icon: 'Table', strictFilter: true,
+          filter: part.map(id => `${bulkIdField} eq ${id}`).join(' or '), columns }, part.length).catch(() => undefined);
+        (res ? res.records : []).forEach(r => { extra[String(r[bulkIdField] || '').toLowerCase()] = r; });
+      }
+    };
+    await Promise.all([worker(), worker(), worker(), worker()]);
+    // Solutions: Dataverse-Adresse des Environments (für „Solution löschen“)
+    const envUrls: { [id: string]: string } = {};
+    if (logical === 'admin_solution') {
+      const envIds = Object.keys(extra).map(k => String(extra[k]._admin_solutionenvironment_value || '').toLowerCase()).filter((v, i, a) => !!v && a.indexOf(v) === i);
+      for (let i = 0; i < envIds.length; i += 25) {
+        const part = envIds.slice(i, i + 25);
+        const res = await service.getRecords({ key: '_bulkenv', title: 'Environments', logicalName: 'admin_environment', icon: 'Globe', strictFilter: true,
+          filter: part.map(id => `admin_environmentid eq ${id}`).join(' or '), columns: [{ field: 'admin_environmentcdsinstanceurl', label: 'URL', type: 'text' }] }, part.length).catch(() => undefined);
+        (res ? res.records : []).forEach(e => { envUrls[String(e.admin_environmentid || '').toLowerCase()] = String(e.admin_environmentcdsinstanceurl || '').replace(/\/+$/, ''); });
+      }
+    }
+    return rows.map(r => {
+      const x = extra[bulkKey(r).toLowerCase()];
+      // nicht nachgeladen (Drosselung/Zeitüberschreitung): im Sammel-Plan mit Grund überspringen statt mit unvollständigen Daten prüfen
+      const merged: IRecord = x ? { ...r, ...x } : { ...r, __bulkUnchecked: true };
+      if (logical === 'admin_solution') {
+        merged.__envurl = envUrls[String(merged._admin_solutionenvironment_value || '').toLowerCase()] || '';
+      }
+      return merged;
+    });
+  };
+
+  const openBulk = (code: ActionCode): void => {
+    if (!activeTable) {
+      return;
+    }
+    const logical = activeTable.logicalName;
+    const rows = bulkRows.slice(0, BULK_MAX);
+    setBulkLoading(true);
+    enrichForBulk(logical, rows).then(
+      records => { setBulk({ code, records, total: bulkRows.length, logicalName: logical }); setBulkLoading(false); },
+      () => { setBulk({ code, records: rows.map(r => ({ ...r, __bulkUnchecked: true })), total: bulkRows.length, logicalName: logical }); setBulkLoading(false); }
+    );
+  };
+
+  /** Menü „Aktionen für Auswahl“ – nach Themen gruppiert */
+  const bulkMenu: IContextualMenuItem[] = ACTION_GROUP_ORDER
+    .map(g => ({ g, codes: bulkCodes.filter(c => ACTION_GROUP[c] === g) }))
+    .filter(x => x.codes.length > 0)
+    .map(x => ({
+      key: `grp-${x.g}`,
+      itemType: ContextualMenuItemType.Section,
+      sectionProps: {
+        title: x.g,
+        items: x.codes.map(c => ({ key: c, text: ACTION_LABEL[c], iconProps: { iconName: ACTION_ICON[c] }, onClick: () => { openBulk(c); } }))
+      }
+    }));
 
   const exportCsv = (): void => {
     if (!activeTable) {
@@ -1115,6 +1261,66 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
         <div className={styles.accessActions}>
           <DefaultButton text="Erneut prüfen" iconProps={{ iconName: 'Refresh' }} onClick={() => setReloadTick(t => t + 1)} />
           <IconButton iconProps={{ iconName: 'Cancel' }} ariaLabel="Hinweis ausblenden" title="Hinweis ausblenden" onClick={() => setAccessDismissed(true)} />
+        </div>
+      </div>
+    );
+  };
+
+  /** Zugang zum CoE-Dataverse wird geprüft bzw. fehlt: statt des Cockpits eine Erklärung, was zu tun ist. */
+  const renderAccessGate = (): JSX.Element => {
+    const host = hostOf(props.environmentUrl);
+    if (coeAccess.status === 'checking') {
+      return (
+        <div className={styles.state} data-access-gate="checking">
+          <Spinner size={SpinnerSize.large} label="Zugriff auf das CoE-Inventar wird geprüft …" />
+        </div>
+      );
+    }
+    const denied = coeAccess.status === 'denied';
+    const missing = coeAccess.status === 'missing';
+    const consent = /AADSTS65001|consent|zustimm/i.test(coeAccess.message || '');
+    return (
+      <div className={styles.state} data-access-gate={coeAccess.status}>
+        <div className={`${styles.stateIcon} ${styles.stateIconDanger}`}><Icon iconName={denied ? 'Lock' : missing ? 'Database' : 'PlugDisconnected'} /></div>
+        <p className={styles.stateTitle}>
+          {denied ? 'Kein Zugriff auf das CoE-Inventar' : missing ? 'CoE-Inventar in dieser Umgebung nicht gefunden' : 'Verbindung zum CoE-Inventar nicht möglich'}
+        </p>
+        <p className={styles.stateText}>
+          {denied
+            ? `Das CoE Cockpit zeigt die Daten aus dem CoE-Dataverse (${host}). Dein Konto darf diese Daten nicht lesen – deshalb wird das Cockpit nicht angezeigt. Rechte auf diese SharePoint-Seite allein reichen dafür nicht aus.`
+            : missing
+              ? `In der Umgebung ${host} gibt es die Tabellen des CoE Starter Kits nicht. Bitte die Umgebungs-URL in den Webpart-Einstellungen prüfen.`
+              : 'Der Lesezugriff auf das CoE-Dataverse konnte nicht bestätigt werden. Aus Sicherheitsgründen wird das Cockpit erst angezeigt, wenn der Zugriff bestätigt ist.'}
+        </p>
+        {denied && (
+          <div className={styles.steps}>
+            <div className={styles.step}>
+              <span className={styles.stepNo}>1</span>
+              <span className={styles.stepTitle}>Sicherheitsrolle im CoE-Environment</span>
+              Ein Administrator des CoE-Environments weist dir die Rolle „Power Platform Admin SR“ (aus dem CoE Starter Kit) zu – Power Platform Admin Center → Environments → {host} → Benutzer.
+            </div>
+            <div className={styles.step}>
+              <span className={styles.stepNo}>2</span>
+              <span className={styles.stepTitle}>Sicherheitsgruppe</span>
+              Ist das CoE-Environment mit einer Sicherheitsgruppe geschützt, musst du Mitglied dieser Gruppe sein.
+            </div>
+            <div className={styles.step}>
+              <span className={styles.stepNo}>3</span>
+              <span className={styles.stepTitle}>Rolle über PIM</span>
+              Hängt dein Zugriff an der Rolle „Power Platform Administrator“, aktiviere sie unter „Meine Rollen“ und prüfe danach erneut.
+            </div>
+          </div>
+        )}
+        {consent && (
+          <p className={styles.stateText}>Hinweis: Der API-Zugriff „Dynamics CRM“ ist für SharePoint vermutlich noch nicht genehmigt (SharePoint Admin Center → Erweitert → API-Zugriff).</p>
+        )}
+        {coeAccess.message && <p className={`${styles.stateText} ${styles.mono}`}>{coeAccess.message}</p>}
+        <div className={styles.stateActions}>
+          <PrimaryButton text="Erneut prüfen" iconProps={{ iconName: 'Refresh' }} onClick={() => setAccessTick(t => t + 1)} />
+          {denied && props.aadTokenProviderFactory && props.showMyRoles !== false && (
+            <DefaultButton text="Meine Rollen" iconProps={{ iconName: 'Permissions' }} onClick={() => setRolesOpen(true)} />
+          )}
+          {isEditMode && <DefaultButton text="Webpart-Einstellungen" iconProps={{ iconName: 'Settings' }} onClick={openSettings} />}
         </div>
       </div>
     );
@@ -1328,6 +1534,7 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
   const inOverview = props.showOverview && activeKey === OVERVIEW_KEY;
   const inSecurity = props.showSecurity && activeKey === SECURITY_KEY;
   const inActionLog = props.showActions && activeKey === ACTION_LOG_KEY;
+  const inTenant = props.showActions && activeKey === TENANT_KEY;
   const inCredits = props.showCopilotCredits && (activeKey === CREDITS_KEY || activeKey === BILLING_KEY);
   const inPremium = props.showPremium2027 !== false && activeKey === PREMIUM_KEY;
   const inUserLicenses = props.showUserLicenses !== false && activeKey === USER_LICENSES_KEY;
@@ -1337,6 +1544,7 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
   const inMessages = props.showMessageCenter !== false && activeKey === MESSAGES_KEY;
   const inDlp = props.showDlp !== false && activeKey === DLP_KEY;
   const inPipelineHosts = props.showPipelineHosts !== false && activeKey === PIPELINES_KEY;
+  const inHelp = activeKey === HELP_KEY;
   /** Warum „Verwaiste Ressourcen“ nicht neu zuweisen darf (leer = darf). */
   const orphanActHint = canAct ? '' : !props.showActions ? 'Aktionen sind in den Webpart-Einstellungen ausgeschaltet.'
     : !isGroupMember ? `Neu zuweisen, deaktivieren und löschen dürfen Mitglieder der SharePoint-Gruppe „${props.actionsGroup}“ mit aktiver Rolle „Power Platform Administrator“.`
@@ -1382,7 +1590,26 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
     }
     : undefined;
 
-  const renderMain = (): JSX.Element => (inMessages
+  const renderMain = (): JSX.Element => (inHelp
+    ? (
+      <HelpView
+        themeVars={themeVars}
+        nav={navItems.map((n): IHelpNavItem => ({ key: n.key, title: n.title, group: n.group, icon: n.icon, open: n.onClick }))}
+        focusKey={helpFrom}
+        access={{
+          coeHost: envValid ? hostOf(props.environmentUrl) : '',
+          groupName: props.actionsGroup || DEFAULT_ACTION_GROUP,
+          isGroupMember: actionSetup ? isGroupMember : undefined,
+          roleState: roleStatus ? roleStatus.state : undefined,
+          roleChecking,
+          actionsEnabled: !!props.showActions,
+          listExists: actionSetup ? actionSetup.listExists : undefined,
+          canAct
+        }}
+        onOpenRoles={props.aadTokenProviderFactory && props.showMyRoles !== false ? () => setRolesOpen(true) : undefined}
+      />
+    )
+    : inMessages
     ? <MessageCenterView graphFactory={props.msGraphClientFactory} reloadKey={String(reloadTick)} />
     : inPipelineHosts && service
     ? (
@@ -1469,6 +1696,19 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
     )
     : inSecurity && service
       ? <SecurityView service={service} tables={tables} reloadKey={mainKey} onNavigate={navigate} onOpenRecord={openRecord} />
+      : inTenant
+        ? (
+          <TenantSettingsView
+            direct={directActions}
+            actions={actionService}
+            canAct={canAct}
+            actHint={canAct ? '' : orphanActHint.replace('Neu zuweisen, deaktivieren und löschen dürfen', 'Ändern dürfen').replace('Neu zuweisen, Deaktivieren und Löschen sind', 'Ändern ist')}
+            requestedBy={props.currentUser.displayName}
+            tokenFactory={props.aadTokenProviderFactory}
+            themeVars={themeVars}
+            onChanged={refreshActions}
+          />
+        )
       : inActionLog
         ? <ActionLogView items={actionItems} loading={actionLoading} problem={actionProblem || (actionSetup && !actionSetup.listExists ? 'Die Liste „CoE Cockpit Aktionen“ ist noch nicht eingerichtet (Webpart-Eigenschaften → Aktionen).' : '')} onRefresh={refreshActions} />
         : inDevView ? renderDevEnvironments() : inDefaultView ? renderDefaultEnvironment() : renderBody());
@@ -1679,16 +1919,38 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
           </div>
         )}
 
+        {bulkEnabled && (
+          <div className={styles.bulkBar} data-bulk-bar="1">
+            <Icon iconName="MultiSelect" />
+            {bulkRows.length > 0
+              ? <span><b>{formatNumber(bulkRows.length)}</b> ausgewählt</span>
+              : <span className={styles.muted}>Zeilen auswählen für Sammel-Aktionen</span>}
+            <button type="button" className={styles.textButton} disabled={!filtered.length}
+              onClick={() => setBulkSel(prev => { const n = { ...prev }; filtered.forEach(r => { const k = bulkKey(r); if (k) { n[k] = true; } }); return n; })}>
+              Alle {formatNumber(filtered.length)} gefilterten auswählen
+            </button>
+            {bulkRows.length > 0 && <button type="button" className={styles.textButton} onClick={() => setBulkSel({})}>Auswahl aufheben</button>}
+            <span className={styles.grow} />
+            <DefaultButton text={bulkLoading ? 'Auswahl wird geprüft …' : `Aktionen für Auswahl (${formatNumber(bulkRows.length)})`} iconProps={{ iconName: 'LightningBolt' }}
+              disabled={!bulkRows.length || bulkLoading || !actionService} menuProps={{ items: bulkMenu }} data-bulk-menu="1" />
+          </div>
+        )}
+
         <DataTable
           columns={visibleColumns}
           records={pageRows}
+          selection={bulkEnabled ? {
+            isSelected: r => !!bulkSel[bulkKey(r)],
+            onToggle: r => setBulkSel(prev => { const n = { ...prev }; const k = bulkKey(r); if (n[k]) { delete n[k]; } else if (k) { n[k] = true; } return n; }),
+            onTogglePage: (rows, select) => setBulkSel(prev => { const n = { ...prev }; rows.forEach(r => { const k = bulkKey(r); if (!k) { return; } if (select) { n[k] = true; } else { delete n[k]; } }); return n; })
+          } : undefined}
           idField={state && state.meta ? state.meta.primaryId : ''}
           loading={loading}
           compact={compact}
           sort={sort}
           filters={filters}
           themeVars={themeVars}
-          getFilterSource={field => applyFilters(records, field)}
+          getFilterSource={filterSource}
           onSort={onSort}
           onSetSort={(field, desc) => { setSort({ field, desc }); setPage(0); }}
           onFilterChange={setColumnFilter}
@@ -1792,28 +2054,28 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
   }, [panelEnvKey, actionService, envHistoryTick]);
 
   /** Schaltflächen im Bereich „Aktionen“: Mail + Environment (Betroffen ab 15.12.) bzw. Apps und Flows. */
-  const panelActions = (): { key: string; text: string; icon: string; disabled?: boolean; title?: string; onClick: () => void }[] | undefined => {
+  const panelActions = (): { key: string; text: string; icon: string; disabled?: boolean; title?: string; group?: string; onClick: () => void }[] | undefined => {
     if (!panel) {
       return undefined;
     }
     if (!isGroupMember) {
       return undefined;
     }
-    const out: { key: string; text: string; icon: string; disabled?: boolean; title?: string; onClick: () => void }[] = [];
+    const out: { key: string; text: string; icon: string; disabled?: boolean; title?: string; group?: string; onClick: () => void }[] = [];
     const isDev = panel.table.key === DEV_ENV_KEY;
     // „Nachfrage Verwendung“: Mail an den Besitzer (für alle Inventar-Bereiche, unabhängig von der Aktionsliste)
     if (!panel.table.virtual && usageSupported(panel.table.logicalName)) {
       const pid = (panel.meta && panel.meta.primaryId) || `${panel.table.logicalName}id`;
       const asked = notifyLog[usageLogKey(panel.table.logicalName, String(panel.record[pid] || ''))];
       out.push({
-        key: 'usage', text: 'Nachfrage Verwendung', icon: 'Mail',
+        key: 'usage', text: 'Nachfrage Verwendung', icon: 'Mail', group: GROUP_COMMUNICATION,
         title: asked ? `Bereits nachgefragt – ${describeEntry(asked)}` : 'E-Mail an den Besitzer: Wird die Komponente noch benötigt?',
         onClick: () => { refreshNotifyLog().catch(() => undefined); setUsageTarget({ table: panel.table, record: panel.record, primaryId: pid }); }
       });
     }
     if (isDev) {
       out.push({
-        key: 'mail', text: 'Maker per E-Mail verständigen', icon: 'Mail',
+        key: 'mail', text: 'Maker per E-Mail verständigen', icon: 'Mail', group: GROUP_COMMUNICATION,
         disabled: !panel.record[DEV_FIELDS.makerEmails],
         title: panel.record[DEV_FIELDS.makerEmails] ? undefined : 'Im CoE ist kein Maker mit E-Mail-Adresse erfasst.',
         onClick: () => { refreshNotifyLog().catch(() => undefined); setNotifyRecord(panel.record); }
@@ -1823,26 +2085,13 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
     const env = panelEnvState();
     const rec = env ? env.record : actionRecord() || panel.record;
     const res = canAct ? resourceOf(panel.table.logicalName, rec) : undefined;
-    if (res && rec.admin_appdeleted !== true && rec.admin_flowdeleted !== true && rec.admin_solutiondeleted !== true
-      && rec.admin_environmentdeleted !== true && rec.__envdeleted !== true) {
+    // gelöschte Flows: nur „Wiederherstellen“ (actionsFor liefert dann nur diese Aktion)
+    if (res && !isDeletedInCoe(res.type, rec)) {
       // „In Arbeit“ länger als 15 Minuten bzw. „Angefordert“ länger als 30 Minuten (Flow aus, noch nicht eingerichtet
       // oder auf einer anderen Website) gilt als hängengeblieben und sperrt nicht mehr
       const pending = hasOpenRequest(actionItems, res.id);
-      // Environment-Aktionen setzt Microsoft im Hintergrund um, das CoE zeigt sie erst nach dem nächsten Sync:
-      // dieselbe Aktion deshalb 60 Minuten nach „Erledigt“ nicht noch einmal anbieten.
-      // … außer danach wurde schon das Gegenteil erledigt (z. B. deaktiviert und wieder aktiviert)
-      const OPPOSITE: { [code: string]: string } = { envdisable: 'envenable', envenable: 'envdisable', envmanaged: 'envunmanaged', envunmanaged: 'envmanaged', envtoprod: 'envtosandbox', envtosandbox: 'envtoprod' };
-      const doneAt = (i: IActionItem): number => new Date(i.completedAt || i.created).getTime();
-      const recentEnv = (code: string): IActionItem | undefined => {
-        if (res.type !== 'environment') {
-          return undefined;
-        }
-        const hit = (actionItems || []).filter(i => i.resourceId === res.id && i.action === code && i.status === 'Erledigt' && Date.now() - doneAt(i) < 3600000)[0];
-        const opposite = OPPOSITE[code];
-        // Reihenfolge nach der Listen-ID (steigt immer) – nicht nach Uhrzeiten verschiedener PCs
-        return hit && opposite && (actionItems || []).some(j => j.resourceId === res.id && j.action === opposite && j.status === 'Erledigt' && j.id > hit.id)
-          ? undefined : hit;
-      };
+      // dieselbe Environment-Aktion 60 Minuten nach „Erledigt“ nicht noch einmal anbieten (gemeinsame Regel mit den Sammel-Aktionen)
+      const recentEnv = (code: ActionCode): IActionItem | undefined => (res.type === 'environment' ? recentEnvAction(actionItems, res.id, code) : undefined);
       const fmtTime = (iso: string): string => new Intl.DateTimeFormat('de-AT', { hour: '2-digit', minute: '2-digit' }).format(new Date(iso));
       actionsFor(res.type, rec, props.deleteRequiresStop, env ? { id: res.id, ctx: env.ctx } : undefined).forEach(a => {
         const recent = recentEnv(a.code);
@@ -1850,9 +2099,10 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
           key: a.code,
           text: ACTION_LABEL[a.code].replace(' (Benutzer)', '').replace(' (Mitbesitzer)', ''),
           icon: ACTION_ICON[a.code],
+          group: ACTION_GROUP[a.code],
           disabled: !!a.disabled || pending || actionExtraPending || !!recent,
           title: actionExtraPending ? 'Daten für die Aktionen werden geladen …' : pending ? 'Für diese Ressource läuft bereits ein Auftrag.'
-            : recent ? `Bereits um ${fmtTime(recent.completedAt || recent.created)} ausgeführt (${recent.requestedBy}) – Microsoft setzt die Änderung um, das CoE-Inventar zeigt sie nach dem nächsten Sync.`
+            : recent ? `Bereits um ${fmtTime(recent.completedAt || recent.created)} ausgeführt (${recent.requestedBy}) – Microsoft setzt die Änderung im Hintergrund um.`
               : a.disabled,
           onClick: () => { setActionSeq(n => n + 1); setActionTarget({ logicalName: panel.table.logicalName, record: rec, code: a.code }); }
         });
@@ -2032,6 +2282,9 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
   devTables.forEach(t => navItems.push({
     key: t.key, title: t.title, icon: 'Warning', group: ANALYSIS_GROUP, count: countFor(t), active: !!inDevView, danger: true, onClick: () => setActiveKey(t.key)
   }));
+  recycleTables.forEach(t => navItems.push({
+    key: t.key, title: t.title, icon: t.icon || 'RecycleBin', group: ANALYSIS_GROUP, active: t.key === activeKey, onClick: () => setActiveKey(t.key)
+  }));
   if (props.showPremium2027 !== false) {
     navItems.push({ key: PREMIUM_KEY, title: 'Betroffen ab Februar 2027', icon: 'Permissions', group: ANALYSIS_GROUP, active: !!inPremium, danger: true, onClick: () => setActiveKey(PREMIUM_KEY) });
   }
@@ -2059,6 +2312,7 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
   }
   if (props.showActions && actionSetup && actionSetup.listExists && isGroupMember) {
     navItems.push({ key: ACTION_LOG_KEY, title: 'Aktionsprotokoll', icon: 'History', group: GROUP_GOVERNANCE, active: !!inActionLog, onClick: () => setActiveKey(ACTION_LOG_KEY) });
+    navItems.push({ key: TENANT_KEY, title: 'Tenant-Einstellungen', icon: 'Settings', group: GROUP_GOVERNANCE, active: !!inTenant, onClick: () => setActiveKey(TENANT_KEY) });
   }
   if (props.showPipelineHosts !== false) {
     navItems.push({ key: PIPELINES_KEY, title: 'Pipelines-Hosts', icon: 'Rocket', group: GROUP_ALM, active: !!inPipelineHosts, onClick: () => setActiveKey(PIPELINES_KEY) });
@@ -2067,6 +2321,7 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
     key: t.key, title: t.title, icon: isLocked(t.key) ? 'Lock' : t.icon, group: GROUP_ALM, count: countFor(t),
     active: t.key === activeKey, locked: isLocked(t.key), onClick: () => setActiveKey(t.key)
   }));
+  navItems.push({ key: HELP_KEY, title: 'Hilfe & Anleitung', icon: 'Help', group: HELP_GROUP, active: inHelp, onClick: () => openHelp() });
   const navGroups: { name: string; items: INavItem[] }[] = [];
   navItems.forEach(n => {
     let g = navGroups.filter(x => x.name === n.group)[0];
@@ -2136,6 +2391,11 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
             )}
             {lastLoaded && <span className={styles.metaText}>Aktualisiert {formatTime(lastLoaded)}</span>}
             {service && (
+              <TooltipHost content={inHelp ? 'Hilfe & Anleitung' : 'Hilfe & Anleitung – Erklärung zu dieser Seite'}>
+                <IconButton iconProps={{ iconName: 'Help' }} ariaLabel="Hilfe" data-help-button="1" onClick={() => openHelp(inHelp ? helpFrom : activeKey)} />
+              </TooltipHost>
+            )}
+            {service && (
               <TooltipHost content={linkCopied ? 'Link kopiert' : 'Link zu dieser Ansicht kopieren (inkl. Filter)'}>
                 <IconButton
                   iconProps={{ iconName: linkCopied ? 'CheckMark' : 'Link' }}
@@ -2158,13 +2418,14 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
           </div>
         </header>
 
-        {!service && renderOnboarding()}
+        {!coeService && renderOnboarding()}
+        {coeService && !service && renderAccessGate()}
 
         {service && (
           <>
             {renderAccessNotice()}
 
-            {showKpis && !inOverview && !inSecurity && !inCredits && !inPremium && !inUserLicenses && !inOrphans && !inLicenseOpt && !inStorage && !inMessages && !inDlp && !inPipelineHosts && <KpiStrip tables={tables} kpis={kpis} activeKey={activeKey} onSelect={setActiveKey} />}
+            {showKpis && !inHelp && !inOverview && !inSecurity && !inTenant && !inCredits && !inPremium && !inUserLicenses && !inOrphans && !inLicenseOpt && !inStorage && !inMessages && !inDlp && !inPipelineHosts && <KpiStrip tables={tables} kpis={kpis} activeKey={activeKey} onSelect={setActiveKey} />}
 
             {navItems.length > 0 && !useSideNav && (
               <nav className={styles.tabs} role="tablist" aria-label="Tabellen">
@@ -2260,6 +2521,40 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
           />
         )}
 
+        {bulk && actionService && (
+          <BulkActionDialog
+            code={bulk.code}
+            logicalName={bulk.logicalName}
+            records={bulk.records}
+            total={bulk.total}
+            actionItems={actionItems}
+            deleteRequiresStop={props.deleteRequiresStop}
+            coeHost={envValid ? hostOf(props.environmentUrl).toLowerCase() : undefined}
+            actions={actionService}
+            direct={directActions}
+            dataverse={service}
+            graphFactory={props.msGraphClientFactory}
+            tokenFactory={props.aadTokenProviderFactory}
+            requestedBy={props.currentUser.displayName}
+            themeVars={themeVars}
+            onItemDone={() => undefined}
+            onClose={(changed, ran) => {
+              const doneKeys = bulk.records.map(bulkKey);
+              setBulk(undefined);
+              if (ran) {
+                // nur die bearbeiteten Einträge abwählen – bei mehr als 250 bleibt der Rest für den nächsten Durchgang ausgewählt
+                setBulkSel(prev => { const n = { ...prev }; doneKeys.forEach(k => { delete n[k]; }); return n; });
+              }
+              if (changed) {
+                // Protokoll und Tabelle neu laden (das CoE-Inventar ist nachgezogen)
+                refreshActions();
+                setEnvHistoryTick(t => t + 1);
+                setReloadTick(t => t + 1);
+              }
+            }}
+          />
+        )}
+
         <ActionDialog
           key={`action-${actionSeq}`}
           target={actionTarget}
@@ -2267,6 +2562,7 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
           direct={directActions}
           tokenFactory={props.aadTokenProviderFactory}
           dataverse={service}
+          graphFactory={props.msGraphClientFactory}
           requestedBy={props.currentUser.displayName}
           themeVars={themeVars}
           onFinished={it => { refreshActions(); refreshPanelRecord(it); }}
