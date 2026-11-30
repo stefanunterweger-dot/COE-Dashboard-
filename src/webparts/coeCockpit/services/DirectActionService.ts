@@ -84,7 +84,7 @@ function fromPpApi(e: unknown): DirectActionError {
     const kind: DirectErrorKind = e.kind === 'consent' ? 'consent' : e.kind === 'forbidden' ? 'forbidden' : e.kind === 'notFound' ? 'notFound' : 'failed';
     let msg = e.message;
     if (kind === 'forbidden') {
-      msg = FORBIDDEN;
+      msg = e.detail ? `${FORBIDDEN} Meldung von Microsoft: ${e.detail}` : FORBIDDEN;
     } else if (kind === 'notFound') {
       msg = 'Das Environment wurde nicht gefunden (bereits gelöscht?).';
     } else if (e.status === 400 && /lifecycle|operation.*(progress|running|active)/i.test(e.detail || '')) {

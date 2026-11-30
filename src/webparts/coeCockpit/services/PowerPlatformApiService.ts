@@ -26,6 +26,8 @@ export type PpApiErrorKind = 'consent' | 'forbidden' | 'notFound' | 'throttled' 
 export class PpApiError extends Error {
   constructor(public kind: PpApiErrorKind, message: string, public status?: number, public detail?: string) {
     super(message);
+    // ohne diese Zeile erkennt „instanceof PpApiError“ den Fehler im Paket (ES5) nicht
+    Object.setPrototypeOf(this, PpApiError.prototype);
   }
 }
 

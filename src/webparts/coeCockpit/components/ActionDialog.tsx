@@ -14,9 +14,9 @@ import { IRecord } from '../models/ITableConfig';
 import { ACTION_HINT, ACTION_LABEL, ActionCode, ActionStatus, FINAL_STATUS, IActionItem, IActionRequest, resourceOf } from '../models/actions';
 import { ActionService } from '../services/ActionService';
 import { DataverseService } from '../services/DataverseService';
-import { DirectActionError, DirectActionService, runsDirect } from '../services/DirectActionService';
+import { DirectActionError, DirectActionService, FLOW_RESOURCE, POWERAPPS_RESOURCE, runsDirect } from '../services/DirectActionService';
 import { PIM_URL, PPAPI_RESOURCE } from '../services/PowerPlatformApiService';
-import { checkAdminRole, RoleState } from '../services/RoleCheckService';
+import { checkAdminRole, refreshTokens, RoleState } from '../services/RoleCheckService';
 import { displayValue, isMailAddress, odataLikeLiteral } from '../utils/format';
 
 /**
@@ -217,6 +217,11 @@ export const ActionDialog: React.FC<IActionDialogProps> = props => {
     setPhase('waiting');
     let status: ActionStatus;
     let result: string;
+    // Frische Tokens holen: ein zwischengespeicherter Token kann noch ohne die gerade aktivierte Rolle (PIM) bzw. ohne
+    // gerade freigegebene Berechtigungen sein – Microsoft lehnt die Aktion dann ab („Zugriff verweigert“)
+    if (props.tokenFactory) {
+      await refreshTokens(props.tokenFactory, [POWERAPPS_RESOURCE, FLOW_RESOURCE, PPAPI_RESOURCE, 'https://graph.microsoft.com']).catch(() => undefined);
+    }
     try {
       const r = await props.direct!.run(request);
       status = 'Erledigt';
