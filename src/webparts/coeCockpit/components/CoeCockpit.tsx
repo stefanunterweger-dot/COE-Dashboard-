@@ -1369,7 +1369,7 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
   const devAffected = devState && devState.status === 'ready'
     ? {
       count: devState.records.length,
-      empty: devState.records.filter(r => r[DEV_FIELDS.apps] === 0 && r[DEV_FIELDS.flows] === 0).length,
+      empty: devState.records.filter(r => r[DEV_FIELDS.recommendation] === RECOMMENDATION.empty).length,
       disabled: devState.records.filter(r => r[DEV_FIELDS.state] === 'Deaktiviert').length
     }
     : undefined;
@@ -1513,7 +1513,8 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
               <div className={styles.devBannerText}>
                 Ab 15.01.2027 werden sie gelöscht. Managed Developer-Environments sind nicht betroffen.
                 Ein Environment bleibt erhalten, wenn es auf Managed umgestellt wird – dann braucht aber jeder,
-                der dort Apps nutzt, eine Premium-Lizenz (ab Februar 2027 werden Apps für User ohne Lizenz blockiert).
+                der dort Apps nutzt, eine Premium-Lizenz (ab Februar 2027 werden Apps für User ohne Lizenz blockiert); für Agents (Copilot Studio)
+                gilt auch eine Copilot-Studio-Lizenz bzw. Microsoft 365 Copilot.
               </div>
             </div>
             <span className={styles.devCountdown} title="Sperre am 15.12.2026">

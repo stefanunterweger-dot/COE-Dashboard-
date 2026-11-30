@@ -33,6 +33,9 @@ export const DEV_FIELDS = {
   managed: 'coe_managed',
   apps: 'coe_apps',
   flows: 'coe_flows',
+  /** Agents (Copilot Studio, CoE-Tabelle „PVA“) und Desktop Flows (CoE-Tabelle „RPA“) */
+  bots: 'coe_bots',
+  rpas: 'coe_desktopflows',
   lastActivity: 'coe_lastactivity',
   recommendation: 'coe_recommendation'
 };
@@ -80,6 +83,8 @@ export function buildDevEnvTable(): ITableConfig {
       { field: DEV_FIELDS.state, label: 'Zustand', type: 'status', statusMap: { 'Aktiv': 'success', 'Deaktiviert': 'danger', 'Unbekannt': 'neutral' } },
       { field: DEV_FIELDS.apps, label: 'Apps', type: 'number' },
       { field: DEV_FIELDS.flows, label: 'Flows', type: 'number' },
+      { field: DEV_FIELDS.bots, label: 'Agents', type: 'number' },
+      { field: DEV_FIELDS.rpas, label: 'Desktop Flows', type: 'number', hidden: true },
       { field: DEV_FIELDS.lastActivity, label: 'Letzte Aktivität', type: 'date' },
       { field: 'admin_region', label: 'Region', type: 'choice', hidden: true },
       { field: 'admin_environmentcreatedon', label: 'Erstellt', type: 'date' },
@@ -262,6 +267,9 @@ interface IMakerResult {
   makers: { [envId: string]: { name: string; email: string; count: number }[] };
   /** Anzahl Bots und Desktop Flows je Environment */
   others: { [envId: string]: number };
+  /** … getrennt: Agents (Copilot Studio) bzw. Desktop Flows */
+  bots: { [envId: string]: number };
+  rpas: { [envId: string]: number };
   /** Environments, bei denen Bots oder Desktop Flows nicht gezählt werden konnten (dann nie „Leer“) */
   othersUnknown: { [envId: string]: boolean };
 }
@@ -269,6 +277,8 @@ interface IMakerResult {
 async function makersPerEnvironment(service: DataverseService, envIds: string[], creators: { [envId: string]: string }, warnings: string[]): Promise<IMakerResult> {
   const perEnv: { [envId: string]: { [makerId: string]: number } } = {};
   const others: { [envId: string]: number } = {};
+  const bots: { [envId: string]: number } = {};
+  const rpas: { [envId: string]: number } = {};
   const othersUnknown: { [envId: string]: boolean } = {};
   const failed: string[] = [];
   for (let i = 0; i < envIds.length; i += BATCH) {
@@ -289,6 +299,8 @@ async function makersPerEnvironment(service: DataverseService, envIds: string[],
       const env = p.a.toLowerCase();
       if (MAKER_SOURCES[k].table === 'admin_pva' || MAKER_SOURCES[k].table === 'admin_rpa') {
         others[env] = (others[env] || 0) + p.n;
+        const part = MAKER_SOURCES[k].table === 'admin_pva' ? bots : rpas;
+        part[env] = (part[env] || 0) + p.n;
       }
       if (!p.b) {
         return;
@@ -337,7 +349,7 @@ async function makersPerEnvironment(service: DataverseService, envIds: string[],
   if (failed.length) {
     warnings.push(`Maker konnten nicht vollständig ermittelt werden – einzelne Environments zeigen deshalb zu wenige Maker (${failed.slice(0, 2).join('; ')}). Bitte „Aktualisieren“.`);
   }
-  return { makers: out, others, othersUnknown };
+  return { makers: out, others, bots, rpas, othersUnknown };
 }
 
 /** Rollenvorlage „System Administrator“ (in allen Dataverse-Umgebungen gleich). */
@@ -449,7 +461,7 @@ export async function loadAffectedEnvironments(service: DataverseService, manage
       warnings.push(`Maker konnten nicht ermittelt werden: ${e.message}`);
       const unknown: { [envId: string]: boolean } = {};
       ids.forEach(id => { unknown[id.toLowerCase()] = true; });
-      return { makers: {}, others: {}, othersUnknown: unknown } as IMakerResult;
+      return { makers: {}, others: {}, bots: {}, rpas: {}, othersUnknown: unknown } as IMakerResult;
     }),
     sysAdminsPerEnvironment(service, ids).catch((e: Error) => {
       warnings.push(`System-Administratoren konnten nicht ermittelt werden: ${e.message}`);
@@ -492,7 +504,9 @@ export async function loadAffectedEnvironments(service: DataverseService, manage
       [DEV_FIELDS.state]: state,
       [DEV_FIELDS.managed]: managed === undefined ? 'Unbekannt' : managed ? 'Ja' : 'Nein',
       [DEV_FIELDS.apps]: appCount,
-      [DEV_FIELDS.flows]: flowCount
+      [DEV_FIELDS.flows]: flowCount,
+      [DEV_FIELDS.bots]: makerResult.othersUnknown[id] ? null : makerResult.bots[id] || 0,
+      [DEV_FIELDS.rpas]: makerResult.othersUnknown[id] ? null : makerResult.rpas[id] || 0
     } as IRecord;
   });
   // nur die Environments zählen, bei denen die fehlende Aktivität wirklich die Empfehlung bestimmt

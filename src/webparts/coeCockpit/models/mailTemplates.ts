@@ -85,7 +85,7 @@ export function defaultTemplate(key: TemplateKey, formal: boolean, feedback: boo
       intro: (S ? 'Sie sind' : 'du bist') + ' als Maker im Power-Platform-Developer-Environment „{Name}“ eingetragen. {Änderung}',
       question: ask,
       options: [
-        'Wird weiter benötigt – das Environment wird auf Managed umgestellt. Wer dort Apps oder Flows nutzt, braucht dann eine Premium-Lizenz.',
+        'Wird weiter benötigt – das Environment wird auf Managed umgestellt. Wer dort Apps oder Flows nutzt, braucht dann eine Premium-Lizenz (Power Apps oder Power Automate Premium); für Agents gilt auch eine Copilot-Studio-Lizenz bzw. Microsoft 365 Copilot.',
         'Kann gelöscht werden.',
         S ? 'Inhalte kommen in ein anderes Environment – bitte nennen Sie das Ziel.' : 'Inhalte kommen in ein anderes Environment – bitte nenne das Ziel.'
       ],

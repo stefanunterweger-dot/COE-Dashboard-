@@ -101,7 +101,7 @@ function assessment(rec: string): { text: string; tone: 'danger' | 'warning' | '
   switch (rec) {
     case RECOMMENDATION.inUse: return { text: 'Wird aktiv genutzt – bitte sichern oder auf Managed umstellen', tone: 'danger' };
     case RECOMMENDATION.inactive: return { text: 'Seit über 90 Tagen keine Aktivität', tone: 'warning' };
-    case RECOMMENDATION.empty: return { text: 'Enthält keine Apps und Flows', tone: 'neutral' };
+    case RECOMMENDATION.empty: return { text: 'Enthält keine Apps, Flows oder Agents', tone: 'neutral' };
     case RECOMMENDATION.disabled: return { text: 'Bereits deaktiviert', tone: 'neutral' };
     case RECOMMENDATION.unknown: return { text: 'Nutzung konnte nicht automatisch ermittelt werden – bitte prüfen, ob das Environment noch gebraucht wird', tone: 'warning' };
     default: return { text: rec || '–', tone: 'neutral' };
@@ -119,6 +119,8 @@ interface IContent {
   makerUrl: string;
   apps: string;
   flows: string;
+  /** Agents (Copilot Studio) laut CoE-Inventar */
+  bots: string;
   last: string;
   assess: { text: string; tone: 'danger' | 'warning' | 'neutral' };
   replyBy: string;
@@ -162,7 +164,7 @@ function plainText(c: IContent): string {
     `${t.yourEnv.toUpperCase()}`,
     `• Name: ${c.env}`,
     `• In Power Apps öffnen: ${c.makerUrl}`,
-    `• Apps: ${c.apps} · Flows: ${c.flows}`,
+    `• Apps: ${c.apps} · Flows: ${c.flows} · Agents (Copilot Studio): ${c.bots}`,
     `• Letzte Aktivität: ${c.last}`,
     `• Einschätzung: ${c.assess.text}`,
     '',
@@ -212,7 +214,7 @@ function htmlMail(c: IContent, accent: string): string {
     k.space(10),
     k.block(k.table([
       k.fact('Name', k.link(c.makerUrl, c.env, k.ink, true)),
-      k.fact('Apps / Flows', k.tx(`${escHtml(c.apps)} Apps &middot; ${escHtml(c.flows)} Flows`)),
+      k.fact('Apps / Flows / Agents', k.tx(`${escHtml(c.apps)} Apps &middot; ${escHtml(c.flows)} Flows &middot; ${escHtml(c.bots)} Agents (Copilot Studio)`)),
       k.fact('Letzte Aktivität', k.tx(escHtml(c.last))),
       k.fact('Einschätzung', k.tx(escHtml(c.assess.text), { color: toneColor, bold: true }), true)
     ].join(''), `border:1px solid ${k.BORDER};`)),
@@ -280,6 +282,7 @@ export function buildDevEnvMail(r: IRecord, s: INotifySettings, today: Date = ne
     makerUrl,
     apps: num(r[DEV_FIELDS.apps]),
     flows: num(r[DEV_FIELDS.flows]),
+    bots: num(r[DEV_FIELDS.bots]),
     last: lastDate && !isNaN(lastDate.getTime()) ? fmt(lastDate) : 'keine erfasst',
     assess: assessment(String(r[DEV_FIELDS.recommendation] || '')),
     replyBy: fmt(replyBy),

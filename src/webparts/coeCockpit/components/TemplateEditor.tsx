@@ -50,6 +50,7 @@ const SAMPLE_DEV = {
   admin_displayname: 'Dev – Max Muster',
   [DEV_FIELDS.apps]: 3,
   [DEV_FIELDS.flows]: 5,
+  [DEV_FIELDS.bots]: 2,
   [DEV_FIELDS.lastActivity]: new Date(Date.now() - 12 * 86400000).toISOString(),
   [DEV_FIELDS.recommendation]: RECOMMENDATION.inUse,
   [DEV_FIELDS.makerEmails]: 'max.muster@contoso.com'

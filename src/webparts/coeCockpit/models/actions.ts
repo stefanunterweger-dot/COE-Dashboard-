@@ -54,7 +54,7 @@ export const ACTION_HINT: { [c in ActionCode]: string } = {
   removeuser: 'Die gewählte Freigabe wird entfernt. Den Besitzer kann man nicht entfernen.',
   flowoff: 'Der Flow wird angehalten und startet nicht mehr, bis er wieder eingeschaltet wird.',
   flowon: 'Der Flow startet wieder bei seinem Auslöser bzw. nach Zeitplan.',
-  envmanaged: 'Das Environment wird zum Managed Environment und bleibt nach dem 15.12.2026 erhalten. Wer dort Apps oder Flows nutzt, braucht dann eine Premium-Lizenz (ab Februar 2027 werden Apps für Benutzer ohne Lizenz blockiert).',
+  envmanaged: 'Das Environment wird zum Managed Environment und bleibt nach dem 15.12.2026 erhalten. Wer dort Apps oder Flows nutzt, braucht dann eine Premium-Lizenz (ab Februar 2027 werden Apps für Benutzer ohne Lizenz blockiert); für Agents (Copilot Studio) gilt auch eine Copilot-Studio-Lizenz bzw. Microsoft 365 Copilot.',
   envdisable: 'Das Environment wird deaktiviert: Apps, Flows und Bots darin laufen nicht mehr, niemand kann es verwenden. Die Daten bleiben erhalten – ein Admin kann es wieder aktivieren.',
   envenable: 'Das Environment wird wieder aktiviert; Apps, Flows und Bots laufen wieder.',
   soldelete: 'Gelöscht wird nur die Solution selbst (der „Container“). Apps, Flows, Tabellen und alle anderen Komponenten bleiben im Environment erhalten '
