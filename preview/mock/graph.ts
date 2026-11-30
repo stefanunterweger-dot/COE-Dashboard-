@@ -76,20 +76,22 @@ function messages(): { [k: string]: unknown }[] {
     body: { contentType: 'html', content: opts.html || `<p><b>${title}</b></p><p>Beispieltext der Meldung. <a href="https://learn.microsoft.com/power-platform/">Mehr erfahren</a></p><script>alert(1)</script>` },
     details: opts.roadmap ? [{ name: 'RoadmapIds', value: opts.roadmap }, { name: 'ExternalLink', value: 'https://learn.microsoft.com/power-platform/admin/' }] : []
   });
+  // „Neu“ = letzte 7 Tage: diese Meldungen relativ zu heute, damit die Vorschau nicht altert
+  const ago = (days: number): string => new Date(Date.now() - days * 86400000).toISOString();
   return [
     m('MC1180001', 'Premium-Lizenz für Apps in Managed Environments ab Februar 2027', ['Power Apps', 'Microsoft Power Platform'], 'planForChange',
       { major: true, start: '2026-03-12T10:00:00Z', modified: '2026-11-20T08:00:00Z', action: '2027-02-01T00:00:00Z', roadmap: '498765' }),
     m('MC1180002', 'Nicht verwaltete Developer-Environments werden ab 15. Dezember 2026 gesperrt', ['Microsoft Power Platform'], 'planForChange',
       { major: true, start: '2026-06-02T10:00:00Z', modified: '2026-11-25T08:00:00Z', action: '2026-12-15T00:00:00Z' }),
-    m('MC1180003', 'Copilot Studio: neue Abrechnung für Copilot-Credits', ['Microsoft Copilot Studio'], 'stayInformed', { start: '2026-11-24T10:00:00Z' }),
+    m('MC1180003', 'Copilot Studio: neue Abrechnung für Copilot-Credits', ['Microsoft Copilot Studio'], 'stayInformed', { start: ago(4) }),
     m('MC1180004', 'Power Automate: Ende der Unterstützung für Flows mit veralteten SharePoint-Triggern', ['Power Automate'], 'planForChange',
       { start: '2026-10-01T10:00:00Z', action: '2027-04-30T00:00:00Z' }),
     m('MC1180005', 'Dataverse: Änderungen bei der Speicherberechnung für Log-Kapazität', ['Microsoft Dataverse'], 'stayInformed', { start: '2026-09-15T10:00:00Z' }),
     m('MC1180006', 'Power Pages: Authentifizierung mit lokalen Konten wird entfernt', ['Power Pages'], 'preventOrFixIssue',
       { major: true, start: '2026-08-01T10:00:00Z', action: '2026-11-01T00:00:00Z' }),
-    m('MC1180007', 'Power BI: neue Ansicht für Arbeitsbereiche', ['Power BI'], 'stayInformed', { start: '2026-11-22T10:00:00Z' }),
-    m('MC1180008', 'Exchange Online: Änderungen an Postfachrichtlinien', ['Exchange Online'], 'stayInformed', { start: '2026-11-23T10:00:00Z' }),
-    m('MC1180009', 'Microsoft Teams: neues Besprechungslayout', ['Microsoft Teams'], 'stayInformed', { start: '2026-11-21T10:00:00Z' }),
+    m('MC1180007', 'Power BI: neue Ansicht für Arbeitsbereiche', ['Power BI'], 'stayInformed', { start: ago(6) }),
+    m('MC1180008', 'Exchange Online: Änderungen an Postfachrichtlinien', ['Exchange Online'], 'stayInformed', { start: ago(5) }),
+    m('MC1180009', 'Microsoft Teams: neues Besprechungslayout', ['Microsoft Teams'], 'stayInformed', { start: ago(7.5) }),
     m('MC1180010', 'SharePoint Online: neue App-Leiste', ['SharePoint Online'], 'planForChange', { start: '2026-10-10T10:00:00Z', action: '2027-01-15T00:00:00Z' })
   ];
 }
