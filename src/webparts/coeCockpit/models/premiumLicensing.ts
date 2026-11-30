@@ -159,8 +159,37 @@ export interface IPremiumOptions {
 // ---------------------------------------------------------------------------------------------------------------
 const IDB_NAME = 'coe-cockpit-cache';
 const IDB_STORE = 'entries';
-const memoryCache: { [key: string]: { at: number; value: unknown } } = {};
+let memoryCache: { [key: string]: { at: number; value: unknown } } = {};
 let dbPromise: Promise<IDBDatabase | undefined> | undefined;
+/**
+ * Angemeldete Person – Teil jedes Schlüssels: Lizenzdaten einer Person dürfen nie bei einer anderen Anmeldung im selben
+ * Browser erscheinen (die andere Person hat vielleicht gar keine Leserechte). Ohne gesetzte Person wird nichts gespeichert.
+ */
+let cacheUser = '';
+export function setBrowserCacheUser(user: string): void {
+  cacheUser = String(user || '').trim().toLowerCase();
+}
+const scoped = (key: string): string => `${cacheUser}|${key}`;
+
+/** Zwischenspeicher leeren (Modulspeicher und IndexedDB) – z. B. in der Vorschau nach dem Umschalten von Berechtigungen. */
+export function browserCacheClear(): Promise<void> {
+  memoryCache = {};
+  return openCacheDb().then(db => new Promise<void>(resolve => {
+    if (!db) {
+      resolve();
+      return;
+    }
+    try {
+      const tx = db.transaction(IDB_STORE, 'readwrite');
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+      tx.onabort = () => resolve();
+      tx.objectStore(IDB_STORE).clear();
+    } catch {
+      resolve();
+    }
+  }), () => undefined);
+}
 
 function openCacheDb(): Promise<IDBDatabase | undefined> {
   if (!dbPromise) {
@@ -206,7 +235,11 @@ function openCacheDb(): Promise<IDBDatabase | undefined> {
 }
 
 /** Eintrag aus dem Browser-Zwischenspeicher (mit Zeitpunkt des Speicherns) – undefined, wenn keiner da oder nicht lesbar. */
-export function browserCacheGet<T>(key: string): Promise<{ at: number; value: T } | undefined> {
+export function browserCacheGet<T>(rawKey: string): Promise<{ at: number; value: T } | undefined> {
+  if (!cacheUser) {
+    return Promise.resolve(undefined);
+  }
+  const key = scoped(rawKey);
   const mem = memoryCache[key];
   if (mem) {
     return Promise.resolve(mem as { at: number; value: T });
@@ -236,7 +269,11 @@ export function browserCacheGet<T>(key: string): Promise<{ at: number; value: T 
 }
 
 /** Im Browser-Zwischenspeicher ablegen (Fehler werden ignoriert – dann bleibt der Modulspeicher). */
-export function browserCacheSet(key: string, value: unknown): Promise<void> {
+export function browserCacheSet(rawKey: string, value: unknown): Promise<void> {
+  if (!cacheUser) {
+    return Promise.resolve();
+  }
+  const key = scoped(rawKey);
   const entry = { at: Date.now(), value };
   memoryCache[key] = entry;
   return openCacheDb().then(db => new Promise<void>(resolve => {

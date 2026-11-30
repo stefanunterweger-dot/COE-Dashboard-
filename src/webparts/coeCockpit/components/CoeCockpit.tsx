@@ -39,7 +39,7 @@ import { SettingsPanel } from './SettingsPanel';
 import { RoleBadge } from './RoleBadge';
 import { MyRolesPanel } from './MyRolesPanel';
 import { PremiumView } from './PremiumView';
-import { PREMIUM_KEY } from '../models/premiumLicensing';
+import { PREMIUM_KEY, setBrowserCacheUser } from '../models/premiumLicensing';
 import { IUsageTarget, UsageNotify, usageLogKey } from './UsageNotify';
 import { usageSupported } from '../models/usageMail';
 import { IWebPartSettings } from '../models/settings';
@@ -268,6 +268,8 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
   const { tables, theme, isEditMode, showKpis, maxRecords } = props;
   const themeVars = React.useMemo(() => buildThemeVars(theme), [theme]);
   const envValid = isValidEnvironmentUrl(props.environmentUrl);
+  // Browser-Zwischenspeicher (Lizenzen, Februar-Auswertung) je angemeldeter Person trennen
+  setBrowserCacheUser(props.currentUser.email || props.currentUser.displayName);
 
   const coeService = React.useMemo(
     () => (envValid ? new DataverseService(props.aadHttpClientFactory, props.environmentUrl) : undefined),

@@ -11,6 +11,7 @@ import { ENV_CONFIRM } from '../src/webparts/coeCockpit/services/DirectActionSer
 import { resetCreditsCache } from '../src/webparts/coeCockpit/components/CopilotCreditsView';
 import { resetPremiumCache } from '../src/webparts/coeCockpit/components/PremiumView';
 import { resetUserLicenseCache } from '../src/webparts/coeCockpit/models/userLicenses';
+import { browserCacheClear } from '../src/webparts/coeCockpit/models/premiumLicensing';
 import { resetMessageCache } from '../src/webparts/coeCockpit/models/messageCenter';
 import { resetDlpCache } from '../src/webparts/coeCockpit/models/dlp';
 import { resetPipelineCache } from '../src/webparts/coeCockpit/models/pipelineHosts';
@@ -147,7 +148,7 @@ const App: React.FC = () => {
   const [noUserRead, setNoUserRead] = React.useState<boolean>(false);
   const [noCoeRead, setNoCoeRead] = React.useState<boolean>(false);
   (window as unknown as { __coeDenyUserRead?: boolean }).__coeDenyUserRead = noUserRead;
-  React.useMemo(() => { resetPremiumCache(); resetUserLicenseCache(); resetMessageCache(); resetDlpCache(); resetPipelineCache(true); }, [noUserRead, noAdmin]);
+  React.useMemo(() => { resetPremiumCache(); resetUserLicenseCache(); browserCacheClear().catch(() => undefined); resetMessageCache(); resetDlpCache(); resetPipelineCache(true); }, [noUserRead, noAdmin]);
   (window as unknown as { __spNotMember?: boolean }).__spNotMember = notMember;
   // ohne Admin-Rolle liefert die DLP-Schnittstelle 403 – das Cockpit zeigt dann die Richtlinien aus dem CoE
   (window as unknown as { __coeBapDown?: boolean }).__coeBapDown = noAdmin;
