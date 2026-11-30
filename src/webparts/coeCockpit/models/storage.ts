@@ -72,6 +72,11 @@ const STATUS_TEXT: { [code: string]: string } = {
 const STORAGE_CACHE_MS = 15 * 60000;
 let cache: { key: string; at: number; promise: Promise<IStorageData> } | undefined;
 
+/** Nur für Tests/Vorschau: Zwischenspeicher leeren. */
+export function resetStorageCache(): void {
+  cache = undefined;
+}
+
 /**
  * Kontingent (Power Platform API) und Verbrauch je Environment (CoE) – beides parallel. reloadKey: geändert
  * (z. B. „Aktualisieren“ im Cockpit) = neu laden; fresh = Zwischenspeicher übergehen.

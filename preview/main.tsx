@@ -9,6 +9,7 @@ import { seedActions, seedNotifyEntry } from './mock/sharepoint';
 import { ACTION_TIMING } from '../src/webparts/coeCockpit/components/ActionDialog';
 import { ENV_CONFIRM } from '../src/webparts/coeCockpit/services/DirectActionService';
 import { resetCreditsCache } from '../src/webparts/coeCockpit/components/CopilotCreditsView';
+import { resetStorageCache } from '../src/webparts/coeCockpit/models/storage';
 import { resetPremiumCache } from '../src/webparts/coeCockpit/components/PremiumView';
 import { resetUserLicenseCache } from '../src/webparts/coeCockpit/models/userLicenses';
 import { browserCacheClear } from '../src/webparts/coeCockpit/models/premiumLicensing';
@@ -153,7 +154,7 @@ const App: React.FC = () => {
   // ohne Admin-Rolle liefert die DLP-Schnittstelle 403 – das Cockpit zeigt dann die Richtlinien aus dem CoE
   (window as unknown as { __coeBapDown?: boolean }).__coeBapDown = noAdmin;
   (window as unknown as { __coePpApiDeny?: string }).__coePpApiDeny = noPpApi ? 'consent' : noAdmin ? 'forbidden' : '';
-  React.useMemo(() => resetCreditsCache(), [noAdmin, noPpApi]);
+  React.useMemo(() => { resetCreditsCache(); resetStorageCache(); }, [noAdmin, noPpApi]);
   (window as unknown as { __coeDenyMailSend?: boolean }).__coeDenyMailSend = noMailSend;
   (window as unknown as { __coeDenyHosts?: string[] }).__coeDenyHosts = (noAdmin ? [DEFAULT_HOST, PIPELINES_HOST, PLATFORM_HOST] : []).concat(noCoeRead ? [COE_HOST] : []);
   const factory = React.useMemo(() => new AadHttpClientFactory(), []);
