@@ -29,7 +29,10 @@ export interface ICoeEnv {
   managed?: boolean;
 }
 
-export interface IPipelineHost { url: string; name: string; coeId: string; configured: boolean }
+/** configured: Host aus den Webpart-Einstellungen; platform: der von Microsoft verwaltete Platform host (persönliche Pipelines) */
+export interface IPipelineHost { url: string; name: string; coeId: string; configured: boolean; platform?: boolean }
+/** Anzeigename des Platform hosts */
+export const PLATFORM_HOST_NAME = 'Platform host';
 
 export interface IHostScan { hosts: IPipelineHost[]; checked: number; denied: number; failed: number; at: number }
 
@@ -242,7 +245,7 @@ export function dropHostScan(): void {
 }
 
 /** Hosts aus Einstellung (Pipelines-Host der Webpart-Einstellungen) und Suche, ohne Doppelte. */
-export function mergeHosts(configuredUrl: string, scan: IHostScan | undefined, envs: ICoeEnv[]): IPipelineHost[] {
+export function mergeHosts(configuredUrl: string, scan: IHostScan | undefined, envs: ICoeEnv[], platformUrl: string = ''): IPipelineHost[] {
   const out: IPipelineHost[] = [];
   const byUrl: { [u: string]: ICoeEnv } = {};
   envs.forEach(e => { if (e.url) { byUrl[normUrl(e.url)] = e; } });
@@ -255,6 +258,16 @@ export function mergeHosts(configuredUrl: string, scan: IHostScan | undefined, e
       out.push({ ...h, configured: false });
     }
   });
+  // Platform host (persönliche Pipelines): nicht in der Environment-Liste – Adresse kommt aus den Webpart-Einstellungen
+  if (platformUrl) {
+    const same = out.filter(o => normUrl(o.url) === normUrl(platformUrl))[0];
+    if (same) {
+      same.platform = true;
+      same.name = PLATFORM_HOST_NAME;
+    } else {
+      out.push({ url: platformUrl.replace(/\/+$/, ''), name: PLATFORM_HOST_NAME, coeId: '', configured: false, platform: true });
+    }
+  }
   return out;
 }
 
@@ -422,7 +435,9 @@ async function loadHostNow(factory: AadHttpClientFactory, host: IPipelineHost, c
     const status = e instanceof DataverseError ? e.status : 0;
     out.problemKind = status === 401 || status === 403 ? 'forbidden' : 'failed';
     out.problem = out.problemKind === 'forbidden'
-      ? 'Kein Zugriff auf dieses Host-Environment – dafür braucht es eine Sicherheitsrolle im Host (z. B. „Systemadministrator“: im Power Platform Admin Center beim Environment unter „Mitgliedschaft“ selbst zuweisen, nach jeder PIM-Aktivierung erneut, oder dauerhaft „Deployment Pipeline Administrator“).'
+      ? host.platform
+        ? 'Kein Zugriff auf den Platform host – lesen dürfen ihn Tenant-Administratoren (Rolle „Power Platform Administrator“ aktiv?). Stimmt die Adresse in den Webpart-Einstellungen?'
+        : 'Kein Zugriff auf dieses Host-Environment – dafür braucht es eine Sicherheitsrolle im Host (z. B. „Systemadministrator“: im Power Platform Admin Center beim Environment unter „Mitgliedschaft“ selbst zuweisen, nach jeder PIM-Aktivierung erneut, oder dauerhaft „Deployment Pipeline Administrator“).'
       : `Nicht lesbar: ${errText(e)}`;
   }
   return out;
@@ -447,6 +462,8 @@ export interface IPipelineIndex {
   unreadable: string[];
   /** Environments, die bei der Host-Suche nicht geprüft werden konnten (ohne Zugriff oder nicht erreichbar) */
   notChecked: number;
+  /** Platform host (persönliche Pipelines) ist eingebunden (Adresse in den Webpart-Einstellungen) */
+  platformHost: boolean;
   /** Hosts wurden gesucht (sonst nur der eingestellte Host) */
   scanned: boolean;
   loadedAt: Date;
@@ -454,8 +471,8 @@ export interface IPipelineIndex {
 
 /** Alle Hosts laden und je Environment sammeln, in welchen Pipelines es vorkommt. Sucht Hosts, wenn noch keine gefunden wurden. */
 export function loadPipelineIndex(factory: AadHttpClientFactory, service: DataverseService, configuredUrl: string,
-  onProgress?: (text: string) => void): Promise<IPipelineIndex> {
-  const key = `${service.baseUrl}|${configuredUrl}`;
+  onProgress?: (text: string) => void, platformUrl: string = ''): Promise<IPipelineIndex> {
+  const key = `${service.baseUrl}|${configuredUrl}|${platformUrl}`;
   if (indexCache && indexCache.key === key && Date.now() - indexCache.at < 10 * 60000) {
     return indexCache.p;
   }
@@ -465,7 +482,7 @@ export function loadPipelineIndex(factory: AadHttpClientFactory, service: Datave
     if (!scan) {
       scan = await sharedScan(factory, envs, (d, t) => onProgress && onProgress(`Pipelines-Hosts werden gesucht … ${d} von ${t} Environments`));
     }
-    const hosts = mergeHosts(configuredUrl, scan, envs);
+    const hosts = mergeHosts(configuredUrl, scan, envs, platformUrl);
     const data = await Promise.all(hosts.map(h => loadHost(factory, h, envs)));
     const byEnv: { [envId: string]: IEnvPipelineInfo } = {};
     const get = (id: string): IEnvPipelineInfo => (byEnv[normEnv(id)] = byEnv[normEnv(id)] || { target: [], dev: [], host: false });
@@ -492,7 +509,10 @@ export function loadPipelineIndex(factory: AadHttpClientFactory, service: Datave
         });
       });
     });
-    return { byEnv, hosts: hosts.length, unreadable, notChecked: (scan.denied || 0) + (scan.failed || 0), scanned: true, loadedAt: new Date() };
+    return {
+      byEnv, hosts: hosts.length, unreadable, notChecked: (scan.denied || 0) + (scan.failed || 0), scanned: true,
+      platformHost: hosts.some(h => !!h.platform), loadedAt: new Date()
+    };
   })();
   indexCache = { key, at: Date.now(), p };
   p.catch(() => { indexCache = undefined; });

@@ -65,6 +65,8 @@ export interface ICoeCockpitWebPartProps {
   hideAppBar: boolean;
   /** Dataverse-URL des Pipelines-Host-Environments (leer = ALM-Pipelines ausblenden). */
   pipelinesHostUrl: string;
+  /** Dataverse-URL des Platform hosts (persönliche Pipelines der Maker; nicht in der Environment-Liste) – optional. */
+  platformHostUrl: string;
   /** E-Mail an Maker: Anrede „sie“ oder „du“. */
   notifyTone: 'sie' | 'du';
   /** Frist für die Rückmeldung in Tagen. */
@@ -153,6 +155,7 @@ export default class CoeCockpitWebPart extends BaseClientSideWebPart<ICoeCockpit
       showMyRoles: this.properties.showMyRoles !== false,
       hideAppBar: this.properties.hideAppBar !== false,
       pipelinesHostUrl: normalizeDataverseUrl(this.properties.pipelinesHostUrl) || '',
+      platformHostUrl: normalizeDataverseUrl(this.properties.platformHostUrl) || '',
       notify: {
         formal: this.properties.notifyTone !== 'du',
         replyDays: this.properties.notifyReplyDays || 14,
@@ -235,6 +238,7 @@ export default class CoeCockpitWebPart extends BaseClientSideWebPart<ICoeCockpit
         showMyRoles: p.showMyRoles !== false,
         hideAppBar: p.hideAppBar !== false,
         pipelinesHostUrl: normalizeDataverseUrl(p.pipelinesHostUrl) || '',
+        platformHostUrl: normalizeDataverseUrl(p.platformHostUrl) || '',
         notifyAutoSend: p.notifyAutoSend !== false,
         notifyTone: p.notifyTone === 'du' ? 'du' : 'sie',
         notifyReplyDays: p.notifyReplyDays || 14,
@@ -725,6 +729,13 @@ export default class CoeCockpitWebPart extends BaseClientSideWebPart<ICoeCockpit
                 }),
                 PropertyPaneLabel('pipelinesInfo', {
                   text: 'Das Environment, in dem die App „Deployment Pipeline Configuration“ läuft. Die Bereitstellungen werden dort mit deinen eigenen Rechten gelesen – ohne Zugriff weist das Cockpit darauf hin.'
+                }),
+                PropertyPaneTextField('platformHostUrl', {
+                  label: 'Platform host (persönliche Pipelines) – Dataverse-URL',
+                  description: 'Optional. Der von Microsoft verwaltete Host steht in keiner Environment-Liste. Adresse finden: Admin Center → Deployment → Pipelines → „Platform host“ wählen, F12 → Netzwerk → Anfrage „deploymentpipelines“ (https://org….crm4.dynamics.com). Leer = nicht eingebunden.',
+                  placeholder: 'https://org….crm4.dynamics.com',
+                  onGetErrorMessage: this._validateUrl.bind(this),
+                  deferredValidationTime: 500
                 })
               ]
             },

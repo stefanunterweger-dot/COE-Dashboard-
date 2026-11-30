@@ -24,6 +24,8 @@ export interface IPipelinesViewProps {
   factory: AadHttpClientFactory;
   /** Pipelines-Host aus den Webpart-Einstellungen (optional) */
   configuredHost: string;
+  /** Dataverse-URL des Platform hosts (persönliche Pipelines) aus den Webpart-Einstellungen (optional) */
+  platformHost: string;
   reloadKey: string;
   onOpenEnvironment: (coeId: string) => void;
 }
@@ -85,13 +87,13 @@ export const PipelinesView: React.FC<IPipelinesViewProps> = props => {
       setScanning(undefined);
     }
     setScan(s);
-    const h = mergeHosts(props.configuredHost, s, list);
+    const h = mergeHosts(props.configuredHost, s, list, props.platformHost);
     setHosts(h);
     h.forEach(x => {
       loadHost(props.factory, x, list, fresh || rescan).then(d => { if (alive()) { setData(prev => ({ ...prev, [x.url]: d })); } }, () => undefined);
     });
   };
-  React.useEffect(() => { load(false, false).catch(e => setProblem(errText(e))); }, [props.service, props.configuredHost, props.reloadKey]);
+  React.useEffect(() => { load(false, false).catch(e => setProblem(errText(e))); }, [props.service, props.configuredHost, props.platformHost, props.reloadKey]);
   // Ansicht geschlossen: laufende Suche läuft weiter (geteilt), meldet aber nichts mehr an diese Ansicht
   React.useEffect(() => () => { gen.current++; }, []);
 
@@ -259,9 +261,9 @@ export const PipelinesView: React.FC<IPipelinesViewProps> = props => {
   const hostTile = (h: IPipelineHost): JSX.Element => {
     const d = data[h.url];
     const hint = !d ? 'wird gelesen …' : d.problem ? (d.problemKind === 'forbidden' ? 'kein Zugriff' : 'nicht lesbar')
-      : `${formatNumber(d.envs.length)} Environments${h.configured ? ' · Standard-Host' : ''}`;
+      : `${formatNumber(d.envs.length)} Environments${h.configured ? ' · Standard-Host' : h.platform ? ' · persönliche Pipelines der Maker' : ''}`;
     return (
-      <Tile key={h.url} label={h.name} hint={hint} icon="Rocket" tone={d && d.problem ? styles.ovToneSerious : styles.ovToneInfo}
+      <Tile key={h.url} label={h.name} hint={hint} icon={h.platform ? 'CloudWeather' : 'Rocket'} tone={d && d.problem ? styles.ovToneSerious : styles.ovToneInfo}
         value={d && !d.problem ? formatNumber(d.pipelines.length) : '–'} active={host === h.url} onClick={() => setHost(host === h.url ? ALL : h.url)} />
     );
   };
@@ -302,7 +304,9 @@ export const PipelinesView: React.FC<IPipelinesViewProps> = props => {
         <div className={styles.secGrid} data-pl-hosts="">
           <Tile label="Alle Hosts" hint={`${formatNumber(hosts.length)} Hosts gefunden`} icon="ViewAll" tone={styles.ovToneInfo} value={formatNumber(totalPipelines)} active={!host} onClick={() => setHost(ALL)} />
           {hosts.map(hostTile)}
-          <Tile label="Platform host" hint="persönliche Pipelines der Maker – nur im Admin Center" icon="CloudWeather" tone={styles.ovToneInfo} value="–" />
+          {!hosts.some(h => !!h.platform) && (
+            <Tile label="Platform host" hint="persönliche Pipelines der Maker – Adresse in den Webpart-Einstellungen (ALM-Pipelines) eintragen" icon="CloudWeather" tone={styles.ovToneInfo} value="–" />
+          )}
         </div>
       )}
 

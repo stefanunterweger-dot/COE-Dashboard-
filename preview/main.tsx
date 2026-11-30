@@ -20,7 +20,7 @@ import { ActionService, IActionSetupState } from '../src/webparts/coeCockpit/ser
 // Vorschau: Aktionen sind eingerichtet (Gruppe „CoE Cockpit Admins“ mit dem angemeldeten Admin, Liste vorhanden)
 seedActions();
 ACTION_TIMING.pollMs = 600;
-import { DATABASES, COE_HOST, DEFAULT_HOST, PIPELINES_HOST } from './mock/data';
+import { DATABASES, COE_HOST, DEFAULT_HOST, PIPELINES_HOST, PLATFORM_HOST } from './mock/data';
 import { DEFAULT_INFO_URL } from '../src/webparts/coeCockpit/models/notification';
 import { MAIL_TIMING } from '../src/webparts/coeCockpit/services/MailService';
 
@@ -106,6 +106,8 @@ const App: React.FC = () => {
     devEnvManagedField: '',
     showSecurity: true,
     pipelinesHostUrl: `https://${PIPELINES_HOST}`,
+    // ?ohnePlatformHost=1: Platform host nicht eingebunden (Hinweise testen)
+    platformHostUrl: /ohnePlatformHost=1/.test(window.location.search) ? '' : `https://${PLATFORM_HOST}`,
     notifyTone: 'sie' as 'sie' | 'du',
     notifyReplyDays: 14,
     notifyFeedbackUrl: '',
@@ -249,6 +251,7 @@ const App: React.FC = () => {
           showPipelineHosts={p.showPipelineHosts}
           showMyRoles={p.showMyRoles}
           pipelinesHostUrl={p.pipelinesHostUrl}
+          platformHostUrl={p.platformHostUrl}
           notify={notify}
           notifyAutoSend={p.notifyAutoSend}
           showActions={p.showActions}

@@ -129,6 +129,8 @@ export interface ICoeCockpitProps {
   showMyRoles?: boolean;
   /** Dataverse-URL des Pipelines-Host-Environments (leer = ALM-Pipelines ausblenden). */
   pipelinesHostUrl: string;
+  /** Dataverse-URL des Platform hosts (persönliche Pipelines der Maker) – optional */
+  platformHostUrl?: string;
   /** Vorlage für die E-Mail an die Maker betroffener Developer-Environments. */
   notify: INotifySettings;
   /** Automatischen Versand über Microsoft Graph (Mail.Send) anbieten. */
@@ -1334,8 +1336,9 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
         : 'Die Aktionsliste ist noch nicht eingerichtet (Webpart-Einstellungen → Aktionen).';
   /** Pipelines aller Hosts – für die Februar-Auswertung (Pipeline-Ziele müssen Managed bleiben) */
   const loadPipelines = React.useCallback(
-    () => (service ? loadPipelineIndex(props.aadHttpClientFactory, service, props.pipelinesHostUrl || '') : Promise.reject(new Error('Kein CoE-Environment'))),
-    [service, props.aadHttpClientFactory, props.pipelinesHostUrl]
+    () => (service ? loadPipelineIndex(props.aadHttpClientFactory, service, props.pipelinesHostUrl || '', undefined, props.platformHostUrl || '')
+      : Promise.reject(new Error('Kein CoE-Environment'))),
+    [service, props.aadHttpClientFactory, props.pipelinesHostUrl, props.platformHostUrl]
   );
   // Pipelines-Hosts im Hintergrund vorladen: Die Suche über alle Environments dauert, das Ergebnis bleibt einen Tag im Browser.
   // Nur mit aktiver Adminrolle – ohne Rolle verweigern die meisten Environments den Zugriff, die Suche liefe dann bei jedem Start.
@@ -1344,7 +1347,7 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
     if (!service || props.showPipelineHosts === false || !adminRoleActive) {
       return undefined;
     }
-    const key = `${service.baseUrl}|${props.pipelinesHostUrl || ''}`;
+    const key = `${service.baseUrl}|${props.pipelinesHostUrl || ''}|${props.platformHostUrl || ''}`;
     if (pipelinesPrefetched.current === key) {
       return undefined;
     }
@@ -1356,7 +1359,7 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
       }
     }, 15000);
     return () => window.clearTimeout(t);
-  }, [service, props.showPipelineHosts, props.pipelinesHostUrl, adminRoleActive, loadPipelines]);
+  }, [service, props.showPipelineHosts, props.pipelinesHostUrl, props.platformHostUrl, adminRoleActive, loadPipelines]);
   /** Warum die DLP-Ansicht nicht speichern darf (leer = darf). */
   const dlpActHint = canAct ? '' : !props.showActions ? 'Bearbeiten, Kopieren und Löschen sind aus, weil die Aktionen in den Webpart-Einstellungen ausgeschaltet sind.'
     : !isGroupMember ? `Bearbeiten, Kopieren und Löschen dürfen Mitglieder der SharePoint-Gruppe „${props.actionsGroup}“ mit aktiver Rolle „Power Platform Administrator“.`
@@ -1379,6 +1382,7 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
         service={service}
         factory={props.aadHttpClientFactory}
         configuredHost={props.pipelinesHostUrl || ''}
+        platformHost={props.platformHostUrl || ''}
         reloadKey={String(reloadTick)}
         onOpenEnvironment={id => openRelated('admin_environment', id)}
       />

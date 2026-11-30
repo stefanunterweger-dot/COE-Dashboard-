@@ -29,6 +29,8 @@ export interface ISettingsValues {
   showPipelineHosts: boolean;
   showMyRoles: boolean;
   pipelinesHostUrl: string;
+  /** Dataverse-URL des Platform hosts (persönliche Pipelines) – optional */
+  platformHostUrl: string;
   notifyAutoSend: boolean;
   notifyTone: 'sie' | 'du';
   notifyReplyDays: number;

@@ -664,6 +664,27 @@ const stageRuns2: Record<string, unknown>[] = [
   endtime: h2Date(Number(days) - 0.01), _devdeploymentenvironment_value: Number(pl) === 1 ? h2Id(10) : h2Id(11)
 }));
 
+// Platform host (persönliche Pipelines der Maker): steht in keiner Environment-Liste, Adresse kommt aus den Einstellungen
+export const PLATFORM_HOST = 'orgplatformhost.crm4.dynamics.com';
+const h3Id = (n: number): string => `b3b30000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+const devEnvs3 = environments.filter(e => e.admin_environmentsku === 'Developer' && !e.admin_environmentdeleted).slice(2, 3);
+const h3EnvSeeds: [Record<string, unknown>, number][] = [[devEnvs3[0], 200000000], [envNamed('HR Test'), 200000001]];
+const depEnvs3 = h3EnvSeeds.map(([e, role], i) => ({
+  ...h2Common(20 - i), deploymentenvironmentid: h3Id(10 + i), name: String(e.admin_displayname), environmenttype: role, validationstatus: 200000001,
+  environmentid: e.admin_environmentid, errormessage: null
+}));
+const pipelines3: Record<string, unknown>[] = [
+  { ...h2Common(6), deploymentpipelineid: h3Id(1), name: 'Unterweisung', description: null, _ownerid_value: sysUsers[3 % sysUsers.length].systemuserid, __nav_deploymentpipeline_deploymentenvironment: [h3Id(10)] }
+];
+const stages3: Record<string, unknown>[] = [
+  { ...h2Common(6), deploymentstageid: h3Id(20), name: 'Test', _deploymentpipelineid_value: h3Id(1), _targetdeploymentenvironmentid_value: h3Id(11), _previousdeploymentstageid_value: null }
+];
+const stageRuns3: Record<string, unknown>[] = [{
+  ...h2Common(6), deploymentstagerunid: h3Id(30), artifactname: 'Unterweisung', artifactversion: '1.0.0.3', _deploymentpipelineid_value: h3Id(1),
+  _deploymentstageid_value: h3Id(20), stagerunstatus: 200000003, _createdby_value: sysUsers[3 % sysUsers.length].systemuserid, starttime: h2Date(6),
+  endtime: h2Date(5.99), _devdeploymentenvironment_value: h3Id(10)
+}];
+
 // ---------- Tabellen-Definitionen ----------
 const A = (name: string, type: string, label: string, target?: string, options?: { [v: number]: string }): IAttr => ({ name, type, label, target, options });
 const STD = [A('statecode', 'State', 'Status'), A('createdon', 'DateTime', 'Erstellt am'), A('modifiedon', 'DateTime', 'Geändert am')];
@@ -854,6 +875,10 @@ export const DATABASES: IDatabase[] = [
   ]),
   db(PIPELINES_HOST, [
     ...pipelineTables(pipelines, stages, stageRuns, depEnvs),
+    table('systemuser', 'systemusers', 'Benutzer', 'systemuserid', 'fullname', [A('fullname', 'String', 'Vollständiger Name')], sysUsers)
+  ]),
+  db(PLATFORM_HOST, [
+    ...pipelineTables(pipelines3, stages3, stageRuns3, depEnvs3),
     table('systemuser', 'systemusers', 'Benutzer', 'systemuserid', 'fullname', [A('fullname', 'String', 'Vollständiger Name')], sysUsers)
   ])
 ];

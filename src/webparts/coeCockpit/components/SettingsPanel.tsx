@@ -337,6 +337,15 @@ export const SettingsPanel: React.FC<ISettingsPanelProps> = props => {
             />
             <div className={styles.setStatus}>Das Environment mit der App „Deployment Pipeline Configuration“ – zeigt dessen Bereitstellungen, Pipelines und Pipeline-Environments als Tabellen. „Keine“ blendet diese Tabellen aus.
               Alle weiteren Hosts findet die Ansicht „Pipelines-Hosts“ selbst.</div>
+            <LazyText
+              label="Platform host (persönliche Pipelines) – Dataverse-URL"
+              value={v.platformHostUrl}
+              placeholder="https://org….crm4.dynamics.com"
+              description="Optional. Der von Microsoft verwaltete Platform host steht in keiner Environment-Liste. Adresse finden: Admin Center → Deployment → Pipelines → „Platform host“ wählen, F12 → Netzwerk → Anfrage „deploymentpipelines“. Leer = nicht eingebunden."
+              validate={x => (!x.trim() || isValidEnvironmentUrl(x) ? '' : 'Bitte eine Dataverse-URL eintragen, z. B. https://org12345.crm4.dynamics.com')}
+              onCommit={x => set({ platformHostUrl: x })}
+            />
+            <div className={styles.setStatus}>Mit Adresse erscheinen die persönlichen Pipelines in „Pipelines-Hosts“, und ihre Ziel-Environments zählen in „Betroffen ab Februar 2027“ als „bleibt Managed“.</div>
           </div>
         );
       case 'display':
