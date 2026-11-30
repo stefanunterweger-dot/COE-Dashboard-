@@ -34,3 +34,6 @@ Thumbs.db
 
 # Fertiges Paket zum Herunterladen (bewusst eingecheckt)
 !sppkg/*.sppkg
+
+# Lokale Arbeitsverzeichnisse von Claude Code (Worktrees)
+.claude/worktrees/
