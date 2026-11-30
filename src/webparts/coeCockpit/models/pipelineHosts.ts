@@ -34,7 +34,12 @@ export interface IPipelineHost { url: string; name: string; coeId: string; confi
 /** Anzeigename des Platform hosts */
 export const PLATFORM_HOST_NAME = 'Platform host';
 
-export interface IHostScan { hosts: IPipelineHost[]; checked: number; denied: number; failed: number; at: number }
+export interface IHostScan {
+  hosts: IPipelineHost[]; checked: number; denied: number; failed: number; at: number;
+  /** Namen der Environments ohne Zugriff bzw. nicht erreichbar (höchstens 100 je Liste) */
+  deniedNames?: string[];
+  failedNames?: string[];
+}
 
 export type EnvRole = 'dev' | 'target' | '';
 export interface IPlEnv {
@@ -177,6 +182,8 @@ export async function scanHosts(factory: AadHttpClientFactory, envs: ICoeEnv[], 
   let done = 0;
   let denied = 0;
   let failed = 0;
+  const deniedNames: string[] = [];
+  const failedNames: string[] = [];
   const queue = list.slice();
   const worker = async (): Promise<void> => {
     for (let e = queue.shift(); e && alive(); e = queue.shift()) {
@@ -192,8 +199,10 @@ export async function scanHosts(factory: AadHttpClientFactory, envs: ICoeEnv[], 
         const status = err instanceof DataverseError ? err.status : 0;
         if (status === 401 || status === 403) {
           denied++;
+          if (deniedNames.length < 100) { deniedNames.push(e.displayName || e.url); }
         } else if (status !== 404 && status !== 400) {
           failed++;
+          if (failedNames.length < 100) { failedNames.push(e.displayName || e.url); }
         }
       }
       done++;
@@ -203,7 +212,11 @@ export async function scanHosts(factory: AadHttpClientFactory, envs: ICoeEnv[], 
     }
   };
   await Promise.all([worker(), worker(), worker(), worker(), worker(), worker()]);
-  const result: IHostScan = { hosts: found.sort((a, b) => a.name.localeCompare(b.name)), checked: done, denied, failed, at: Date.now() };
+  const byName = (a: string, b: string): number => a.localeCompare(b, 'de');
+  const result: IHostScan = {
+    hosts: found.sort((a, b) => a.name.localeCompare(b.name)), checked: done, denied, failed, at: Date.now(),
+    deniedNames: deniedNames.sort(byName), failedNames: failedNames.sort(byName)
+  };
   // vollständige Suchen merken – außer die Mehrheit der Environments hat den Zugriff verweigert (dann ist meist die Rolle nicht aktiv)
   if (alive() && done === list.length && denied * 2 < Math.max(1, done)) {
     writeHostScan(result);
@@ -244,6 +257,17 @@ export function dropHostScan(): void {
   scanRun = undefined;
 }
 
+/**
+ * Der Platform host steht in keiner Environment-Liste. Gehört die eingetragene Adresse zu einem Environment aus dem CoE,
+ * ist sie falsch (meist die Adresse eines eigenen Hosts aus dem Admin Center) – liefert dieses Environment.
+ */
+export function platformConflict(platformUrl: string, envs: ICoeEnv[]): ICoeEnv | undefined {
+  if (!platformUrl) {
+    return undefined;
+  }
+  return envs.filter(e => !!e.url && normUrl(e.url) === normUrl(platformUrl))[0];
+}
+
 /** Hosts aus Einstellung (Pipelines-Host der Webpart-Einstellungen) und Suche, ohne Doppelte. */
 export function mergeHosts(configuredUrl: string, scan: IHostScan | undefined, envs: ICoeEnv[], platformUrl: string = ''): IPipelineHost[] {
   const out: IPipelineHost[] = [];
@@ -258,8 +282,9 @@ export function mergeHosts(configuredUrl: string, scan: IHostScan | undefined, e
       out.push({ ...h, configured: false });
     }
   });
-  // Platform host (persönliche Pipelines): nicht in der Environment-Liste – Adresse kommt aus den Webpart-Einstellungen
-  if (platformUrl) {
+  // Platform host (persönliche Pipelines): nicht in der Environment-Liste – Adresse kommt aus den Webpart-Einstellungen.
+  // Gehört die Adresse zu einem Environment aus dem CoE, ist es nicht der Platform host (falsche Adresse) – dann nichts umbenennen.
+  if (platformUrl && !platformConflict(platformUrl, envs)) {
     const same = out.filter(o => normUrl(o.url) === normUrl(platformUrl))[0];
     if (same) {
       same.platform = true;
@@ -467,6 +492,8 @@ export interface IPipelineIndex {
   platformHost: boolean;
   /** … und konnte gelesen werden */
   platformReadable: boolean;
+  /** Eingetragene Platform-host-Adresse gehört zu diesem Environment aus dem CoE (= falsche Adresse) */
+  platformConflict?: string;
   /** Hosts wurden gesucht (sonst nur der eingestellte Host) */
   scanned: boolean;
   loadedAt: Date;
@@ -514,7 +541,8 @@ export function loadPipelineIndex(factory: AadHttpClientFactory, service: Datave
     });
     return {
       byEnv, hosts: hosts.length, unreadable, notChecked: (scan.denied || 0) + (scan.failed || 0), scanned: true,
-      platformHost: hosts.some(h => !!h.platform), platformReadable: hosts.some((h, i) => !!h.platform && !data[i].problem), loadedAt: new Date()
+      platformHost: hosts.some(h => !!h.platform), platformReadable: hosts.some((h, i) => !!h.platform && !data[i].problem),
+      platformConflict: (platformConflict(platformUrl, envs) || { displayName: undefined }).displayName, loadedAt: new Date()
     };
   })();
   indexCache = { key, at: Date.now(), p };

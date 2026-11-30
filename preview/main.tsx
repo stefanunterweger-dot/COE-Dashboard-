@@ -107,7 +107,9 @@ const App: React.FC = () => {
     showSecurity: true,
     pipelinesHostUrl: `https://${PIPELINES_HOST}`,
     // ?ohnePlatformHost=1: Platform host nicht eingebunden (Hinweise testen)
-    platformHostUrl: /ohnePlatformHost=1/.test(window.location.search) ? '' : `https://${PLATFORM_HOST}`,
+    // ?platformHostFalsch=1: Adresse eines eigenen Hosts eingetragen (Hinweis testen)
+    platformHostUrl: /ohnePlatformHost=1/.test(window.location.search) ? ''
+      : /platformHostFalsch=1/.test(window.location.search) ? `https://${PIPELINES_HOST}` : `https://${PLATFORM_HOST}`,
     notifyTone: 'sie' as 'sie' | 'du',
     notifyReplyDays: 14,
     notifyFeedbackUrl: '',

@@ -732,7 +732,7 @@ export default class CoeCockpitWebPart extends BaseClientSideWebPart<ICoeCockpit
                 }),
                 PropertyPaneTextField('platformHostUrl', {
                   label: 'Platform host (persönliche Pipelines) – Dataverse-URL',
-                  description: 'Optional. Der von Microsoft verwaltete Host steht in keiner Environment-Liste. Adresse finden: Admin Center → Deployment → Pipelines → „Platform host“ wählen, F12 → Netzwerk → Anfrage „deploymentpipelines“ (https://org….crm4.dynamics.com). Leer = nicht eingebunden.',
+                  description: 'Optional. Der von Microsoft verwaltete Host steht in keiner Environment-Liste. Adresse finden: Admin Center → Deployment → Pipelines, F12 → Netzwerk, Liste leeren, DANN im Host-Feld „Platform host“ wählen → die neu erscheinende Anfrage „deploymentpipelines“ (https://org….crm4.dynamics.com). Gehört die Adresse zu einem Environment aus dem CoE, ist es ein eigener Host – das Cockpit weist darauf hin. Leer = nicht eingebunden.',
                   placeholder: 'https://org….crm4.dynamics.com',
                   onGetErrorMessage: this._validateUrl.bind(this),
                   deferredValidationTime: 500

@@ -341,7 +341,7 @@ export const SettingsPanel: React.FC<ISettingsPanelProps> = props => {
               label="Platform host (persönliche Pipelines) – Dataverse-URL"
               value={v.platformHostUrl}
               placeholder="https://org….crm4.dynamics.com"
-              description="Optional. Der von Microsoft verwaltete Platform host steht in keiner Environment-Liste. Adresse finden: Admin Center → Deployment → Pipelines → „Platform host“ wählen, F12 → Netzwerk → Anfrage „deploymentpipelines“. Leer = nicht eingebunden."
+              description="Optional. Der von Microsoft verwaltete Platform host steht in keiner Environment-Liste. Adresse finden: Admin Center → Deployment → Pipelines, F12 → Netzwerk, Liste leeren, DANN im Host-Feld „Platform host“ wählen → die neu erscheinende Anfrage „deploymentpipelines“. Gehört die Adresse zu einem Environment aus dem CoE, ist es ein eigener Host – das Cockpit weist darauf hin. Leer = nicht eingebunden."
               validate={x => (!x.trim() || isValidEnvironmentUrl(x) ? '' : 'Bitte eine Dataverse-URL eintragen, z. B. https://org12345.crm4.dynamics.com')}
               onCommit={x => set({ platformHostUrl: x })}
             />

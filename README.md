@@ -308,7 +308,8 @@ PIM-Aktivierung erneut). Ohne Rolle zählt der Host als „ohne Zugriff“, und 
 
 - **Hosts finden:** Das Cockpit fragt jedes Environment mit Dataverse aus dem CoE nach der Tabelle „Deployment Environment“
   (`deploymentenvironments`, eine Zeile; Dataverse-for-Teams-Environments ohne API-Zugriff werden übersprungen). Wo Einträge stehen, ist ein
-  Pipelines-Host. Das Ergebnis bleibt 24 Stunden im Browser (mit Environments ohne Zugriff 6 Stunden, mit nicht erreichbaren 1 Stunde; nicht
+  Pipelines-Host. Welche Environments nicht geprüft werden konnten (ohne Zugriff bzw. nicht erreichbar), zeigt „Welche?“ – dort fehlen
+  ggf. eigene Hosts (Sicherheitsrolle im Environment nötig). Das Ergebnis bleibt 24 Stunden im Browser (mit Environments ohne Zugriff 6 Stunden, mit nicht erreichbaren 1 Stunde; nicht
   gemerkt, wenn die Mehrheit den Zugriff verweigert);
   „Hosts neu suchen“ startet sie neu. Der Host aus den Webpart-Einstellungen ist immer dabei.
   **Im Hintergrund:** Mit aktiver Adminrolle startet die Suche 15 Sekunden nach dem Laden des Cockpits von selbst (falls kein gültiges
@@ -323,8 +324,11 @@ PIM-Aktivierung erneut). Ohne Rolle zählt der Host als „ohne Zugriff“, und 
 - **Platform host:** Persönliche Pipelines der Maker liegen in einem von Microsoft verwalteten Host. Er ist ein Dataverse wie die eigenen Hosts
   (dieselben Pipelines-Tabellen), steht aber in keiner Environment-Liste – die Suche findet ihn deshalb nicht. Seine Adresse in den
   Webpart-Einstellungen eintragen (Abschnitt **ALM-Pipelines → „Platform host (persönliche Pipelines) – Dataverse-URL“**, auch im
-  SharePoint-Eigenschaftenbereich). Adresse finden: Power Platform Admin Center → *Deployment* → *Pipelines* → im Host-Feld „Platform host“
-  wählen → **F12** → *Netzwerk* → Anfrage `deploymentpipelines` → der Teil `https://org….crm4.dynamics.com`. Dann zeigt „Pipelines-Hosts“
+  SharePoint-Eigenschaftenbereich). Adresse finden: Power Platform Admin Center → *Deployment* → *Pipelines* → **F12** → *Netzwerk* →
+  Liste leeren, **dann** im Host-Feld „Platform host“ wählen → die neu erscheinende Anfrage `deploymentpipelines` → der Teil
+  `https://org….crm4.dynamics.com` (beim Öffnen der Seite lädt das Admin Center zuerst einen anderen Host – dessen Adresse ist die falsche).
+  Gehört die eingetragene Adresse zu einem Environment aus dem CoE, ist es ein eigener Host: Das Cockpit benennt ihn dann nicht um, sondern
+  weist auf die falsche Adresse hin. Dann zeigt „Pipelines-Hosts“
   die persönlichen Pipelines (Kachel „Platform host“), und **„Betroffen ab Februar 2027“** zählt ihre Ziel-Environments als „bleibt Managed“.
   Lesen dürfen ihn Tenant-Administratoren (Rolle „Power Platform Administrator“ aktiv). Ohne Adresse weist die Februar-Auswertung darauf hin,
   dass persönliche Pipelines fehlen. Microsoft dokumentiert diesen Weg nicht – das Admin Center liest den Platform host aber genauso.

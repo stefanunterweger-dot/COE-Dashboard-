@@ -8,7 +8,7 @@ import styles from './CoeCockpit.module.scss';
 import { Pill } from './Cells';
 import { IColumn, SortTable, Tile } from './CopilotCreditsView';
 import {
-  IHostData, IHostScan, IPipeline, IPipelineHost, IPlEnv, IPlRun, ICoeEnv, hostCandidates, loadCoeEnvs, loadHost, mergeHosts, PPAC_DEPLOYMENT_URL, readHostScan,
+  IHostData, IHostScan, IPipeline, IPipelineHost, IPlEnv, IPlRun, ICoeEnv, hostCandidates, loadCoeEnvs, loadHost, mergeHosts, platformConflict, PPAC_DEPLOYMENT_URL, readHostScan,
   resetPipelineCache, RunState, sharedScan
 } from '../models/pipelineHosts';
 import { DataverseService } from '../services/DataverseService';
@@ -47,6 +47,8 @@ export const PipelinesView: React.FC<IPipelinesViewProps> = props => {
   const [scan, setScan] = React.useState<IHostScan | undefined>(undefined);
   const [scanning, setScanning] = React.useState<{ done: number; total: number } | undefined>(undefined);
   const [hosts, setHosts] = React.useState<IPipelineHost[]>([]);
+  const [coeEnvs, setCoeEnvs] = React.useState<ICoeEnv[]>([]);
+  const [showUnchecked, setShowUnchecked] = React.useState<boolean>(false);
   const [data, setData] = React.useState<{ [url: string]: IHostData }>({});
   const [problem, setProblem] = React.useState<string>('');
   const [host, setHost] = React.useState<string>(ALL);
@@ -87,6 +89,7 @@ export const PipelinesView: React.FC<IPipelinesViewProps> = props => {
       setScanning(undefined);
     }
     setScan(s);
+    setCoeEnvs(list);
     const h = mergeHosts(props.configuredHost, s, list, props.platformHost);
     setHosts(h);
     h.forEach(x => {
@@ -268,6 +271,9 @@ export const PipelinesView: React.FC<IPipelinesViewProps> = props => {
     );
   };
   const problems = loaded.filter(d => !!d.problem);
+  /** Eingetragene Platform-host-Adresse gehört zu einem Environment aus dem CoE (= falsche Adresse) */
+  const conflict = platformConflict(props.platformHost, coeEnvs);
+  const uncheckedNames = scan ? (scan.deniedNames || []).map(n => `${n} (ohne Zugriff)`).concat((scan.failedNames || []).map(n => `${n} (nicht erreichbar)`)) : [];
   const devNotes = loaded.filter(d => !!d.devNote);
   const totalPipelines = loaded.reduce((s, d) => s + d.pipelines.length, 0);
   const loading = !!scanning || hosts.some(h => !data[h.url]);
@@ -305,12 +311,13 @@ export const PipelinesView: React.FC<IPipelinesViewProps> = props => {
           <Tile label="Alle Hosts" hint={`${formatNumber(hosts.length)} Hosts gefunden`} icon="ViewAll" tone={styles.ovToneInfo} value={formatNumber(totalPipelines)} active={!host} onClick={() => setHost(ALL)} />
           {hosts.map(hostTile)}
           {!hosts.some(h => !!h.platform) && (
-            <Tile label="Platform host" hint="persönliche Pipelines der Maker – Adresse in den Webpart-Einstellungen (ALM-Pipelines) eintragen" icon="CloudWeather" tone={styles.ovToneInfo} value="–" />
+            <Tile label="Platform host" icon="CloudWeather" value="–" tone={conflict ? styles.ovToneSerious : styles.ovToneInfo}
+              hint={conflict ? `eingetragene Adresse gehört zu „${conflict.displayName}“ – bitte prüfen` : 'persönliche Pipelines der Maker – Adresse in den Webpart-Einstellungen (ALM-Pipelines) eintragen'} />
           )}
         </div>
       )}
 
-      {!scanning && (scan || problems.length || unmanagedCount || failedValidation || devNotes.length) ? (
+      {!scanning && (scan || problems.length || unmanagedCount || failedValidation || devNotes.length || conflict) ? (
         <div className={styles.ccWarnings}>
           {scan && (
             <div className={styles.muted}>
@@ -320,6 +327,17 @@ export const PipelinesView: React.FC<IPipelinesViewProps> = props => {
                 automatisch: im <a className={styles.link} href={PPAC_DEPLOYMENT_URL} target="_blank" rel="noopener noreferrer">Power Platform Admin Center</a> beim
                 Environment unter „Mitgliedschaft“ selbst zuweisen, nach jeder <a className={styles.link} href={PIM_URL} target="_blank" rel="noopener noreferrer">PIM-Aktivierung</a> erneut),
                 danach „Hosts neu suchen“.</> : ''}
+              {uncheckedNames.length > 0 && <>{' '}<button type="button" className={styles.textButton} aria-expanded={showUnchecked} onClick={() => setShowUnchecked(!showUnchecked)}>
+                {showUnchecked ? 'Liste ausblenden' : 'Welche?'}</button></>}
+              {showUnchecked && uncheckedNames.length > 0 && <div data-pl-unchecked="">Nicht geprüft: {uncheckedNames.join(' · ')}</div>}
+            </div>
+          )}
+          {conflict && (
+            <div className={styles.muted} data-pl-conflict="">
+              <Icon iconName="Warning" /> <b>Die als „Platform host“ eingetragene Adresse gehört zum Environment „{conflict.displayName}“</b> aus dem CoE –
+              das ist ein eigener Pipelines-Host (hier unter seinem Namen), nicht der Platform host. Den Platform host führt Microsoft in keiner Environment-Liste.
+              Richtige Adresse: Admin Center → Deployment → Pipelines, F12 → Netzwerk, Liste leeren, dann im Host-Feld „Platform host“ wählen →
+              die dann neu erscheinende Anfrage „deploymentpipelines“.
             </div>
           )}
           {problems.map(d => <div key={d.host.url} className={styles.muted}><Icon iconName="Warning" /> {d.host.name}: {d.problem}</div>)}
