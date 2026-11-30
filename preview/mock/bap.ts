@@ -108,8 +108,13 @@ export function mockBapCall(method: string, url: string, body?: string): Promise
       return;
     }
     const path = u.pathname;
-    // Managed Environment über die Verwaltungsschnittstelle (wie Set-AdminPowerAppEnvironmentGovernanceConfiguration)
-    if (method === 'POST' && /\/Microsoft\.BusinessAppPlatform\/scopes\/admin\/environments\/[^/]+\/governanceConfiguration$/i.test(path)) {
+    // Managed Environment bzw. Zustand über die Verwaltungsschnittstelle (wie die PowerShell-Befehle
+    // Set-AdminPowerAppEnvironmentGovernanceConfiguration und Set-AdminPowerAppEnvironmentRuntimeState)
+    if (method === 'POST' && /^\/providers\/Microsoft\.BusinessAppPlatform\/environments\/[^/]+\/governanceConfiguration$/i.test(path)) {
+      resolve(respond(202));
+      return;
+    }
+    if (method === 'PATCH' && /^\/providers\/Microsoft\.BusinessAppPlatform\/scopes\/admin\/environments\/[^/]+$/i.test(path)) {
       resolve(respond(202));
       return;
     }
