@@ -61,7 +61,7 @@ import { GROUP_GOVERNANCE } from '../models/defaultTables';
 import { INotifySettings } from '../models/notification';
 import { copyCurrentLink, IViewState, readViewState, writeViewState } from '../utils/deepLink';
 import {
-  displayValue, downloadText, formatCount, formatNumber, formatTime, hostOf, isValidEnvironmentUrl, sortValue, toCsv
+  displayValue, downloadText, formatCount, formatNumber, formatTime, hostOf, isValidEnvironmentUrl, ppacEnvironmentUrl, sortValue, toCsv
 } from '../utils/format';
 import { describeFilter, IColumnFilter, isFilterActive, matchesFilter } from '../utils/filters';
 import { buildThemeVars } from './themeVars';
@@ -1203,7 +1203,7 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
             </div>
             <a
               className={styles.envBannerLink}
-              href={`https://admin.powerplatform.microsoft.com/environments/${encodeURIComponent(linkId)}/hub`}
+              href={ppacEnvironmentUrl(linkId, dataverseUrl)}
               target="_blank"
               rel="noopener noreferrer"
             >

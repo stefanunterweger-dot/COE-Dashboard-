@@ -81,6 +81,24 @@ function messageOf(text: string): string {
   }
 }
 
+/**
+ * Microsoft lehnt das Umstellen auf Managed ab, wenn das Environment in einer Umgebungsgruppe liegt (409 „… because it is in an
+ * environment group“). Umgebungsgruppen enthalten nur Managed Environments – das Environment ist also bereits Managed.
+ */
+function inEnvironmentGroup(...errors: unknown[]): boolean {
+  return errors.some(e => {
+    if (!e) {
+      return false;
+    }
+    const d = typeof e === 'object' ? (e as { detail?: unknown }).detail : undefined;
+    return /environment group/i.test(`${errorText(e)} ${typeof d === 'string' ? d : ''}`);
+  });
+}
+
+const ALREADY_MANAGED_IN_GROUP = 'Keine Änderung nötig: Das Environment liegt in einer Umgebungsgruppe (Environment group). In Umgebungsgruppen sind nur '
+  + 'Managed Environments erlaubt – es ist also bereits Managed. Die Einstellungen (Regeln) kommen von der Gruppe und lassen sich nur dort ändern '
+  + '(Power Platform Admin Center → Umgebungsgruppen). Das CoE-Inventar zeigt „Managed“ nach der nächsten Synchronisierung.';
+
 /** Fehler der Power Platform API in die Sprache dieses Dienstes übersetzen. */
 function fromPpApi(e: unknown): DirectActionError {
   if (e instanceof PpApiError) {
@@ -333,6 +351,9 @@ export class DirectActionService {
           }
         } catch (e) {
           const err = fromPpApi(e);
+          if (req.action === 'envmanaged' && inEnvironmentGroup(err)) {
+            return { text: ALREADY_MANAGED_IN_GROUP, note: '' };
+          }
           if (err.kind !== 'forbidden' && err.kind !== 'consent') {
             throw err;
           }
@@ -348,6 +369,9 @@ export class DirectActionService {
                 { properties: { states: { runtime: { id: req.action === 'envdisable' ? 'Disabled' : 'Enabled' } } } });
             }
           } catch (e2) {
+            if (req.action === 'envmanaged' && inEnvironmentGroup(e2)) {
+              return { text: ALREADY_MANAGED_IN_GROUP, note: '' };
+            }
             throw new DirectActionError(err.kind, `${err.message} Zweiter Versuch über die Verwaltungsschnittstelle: ${errorText(e2)}`, err.detail);
           }
           return { text: `Das Environment ${what} (über die Verwaltungsschnittstelle; Vorgang läuft bei Microsoft weiter, Dauer wenige Minuten).`, note: '' };

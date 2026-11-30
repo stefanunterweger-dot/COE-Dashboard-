@@ -94,7 +94,7 @@ export function buildDevEnvTable(): ITableConfig {
       { field: 'admin_environmentname', label: 'Environment-ID (Power Platform)', type: 'text', hidden: true }
     ],
     links: [
-      { label: 'Im Power Platform Admin Center öffnen', url: 'https://admin.powerplatform.microsoft.com/environments/{admin_environmentid}/hub' },
+      { label: 'Im Power Platform Admin Center öffnen', url: 'https://admin.powerplatform.microsoft.com/manage/environments/environment/{admin_environmentid}/hub' },
       { label: 'In Power Apps öffnen', url: 'https://make.powerapps.com/environments/{admin_environmentid}/home' }
     ],
     // Reiter der Detailansicht wie in der Admin View (Apps, Flows, Bots, … des Environments)

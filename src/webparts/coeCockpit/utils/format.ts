@@ -149,6 +149,60 @@ export function sortValue(record: IRecord, column: IColumnConfig): string | numb
   return displayValue(record, column.field).toLowerCase();
 }
 
+/**
+ * geo-Parameter des Power Platform Admin Centers aus Region oder Dataverse-Adresse ableiten
+ * (bekannt: Europa = „Emea“; Dataverse-Adressen auf crm4.dynamics.com liegen in Europa). Sonst leer.
+ */
+function ppacGeo(hints: unknown[]): string {
+  for (const h of hints) {
+    const t = String(h === undefined || h === null ? '' : h).trim();
+    if (/^(europe|europa|emea)$/i.test(t) || /(^|[./])crm4\.dynamics\.com/i.test(t)) {
+      return 'Emea';
+    }
+  }
+  return '';
+}
+
+/** Hinweise auf die Region eines CoE-Environment-Datensatzes (Region, Dataverse-Adresse). */
+function regionHints(record?: IRecord): unknown[] {
+  if (!record) {
+    return [];
+  }
+  return [
+    displayValue(record, 'admin_environmentregion'), rawValue(record, 'admin_environmentregion'),
+    displayValue(record, 'admin_region'), rawValue(record, 'admin_region'),
+    rawValue(record, 'admin_environmentcdsinstanceurl')
+  ];
+}
+
+/**
+ * Link zur Detailseite eines Environments im Power Platform Admin Center (aktuelles Adressformat
+ * …/manage/environments/environment/{ID}/hub; das alte …/environments/{ID}/hub zeigt nur noch eine leere Seite).
+ * regionHint: Region (z. B. „Europe“) oder Dataverse-Adresse des Environments – daraus kommt ?geo=…
+ */
+export function ppacEnvironmentUrl(environmentId: string, ...regionHint: unknown[]): string {
+  const geo = ppacGeo(regionHint);
+  return `https://admin.powerplatform.microsoft.com/manage/environments/environment/${encodeURIComponent(environmentId)}/hub${geo ? `?geo=${geo}` : ''}`;
+}
+
+/**
+ * Admin-Center-Links (auch alte aus gespeicherten Tabellen-Einstellungen) auf das aktuelle Format bringen
+ * und – wenn die Region bekannt ist und der Link noch keinen hat – den geo-Parameter ergänzen.
+ */
+export function fixLegacyPpacLink(url: string, record?: IRecord): string {
+  const m = /^https:\/\/admin\.powerplatform\.microsoft\.com\/(?:manage\/)?environments\/(?:environment\/)?([^/?#]+)\/hub\/?(\?[^#]*)?(#.*)?$/i.exec(url);
+  if (!m || /^(hub|environment)$/i.test(m[1])) {
+    return url;
+  }
+  const query = m[2] || '';
+  if (/[?&]geo=/i.test(query)) {
+    return `https://admin.powerplatform.microsoft.com/manage/environments/environment/${m[1]}/hub${query}${m[3] || ''}`;
+  }
+  const base = ppacEnvironmentUrl(decodeURIComponent(m[1]), ...regionHints(record));
+  const rest = query.replace(/^\?/, '');
+  return rest ? `${base}${base.indexOf('?') < 0 ? '?' : '&'}${rest}${m[3] || ''}` : `${base}${m[3] || ''}`;
+}
+
 /** Ersetzt {feld}-Platzhalter. Gibt undefined zurück, wenn ein Wert fehlt. */
 export function fillTemplate(template: string, record: IRecord): string | undefined {
   let missing = false;
@@ -160,7 +214,7 @@ export function fillTemplate(template: string, record: IRecord): string | undefi
     }
     return encodeURIComponent(String(v));
   });
-  return missing ? undefined : result;
+  return missing ? undefined : fixLegacyPpacLink(result, record);
 }
 
 export function templateFields(template: string): string[] {

@@ -8,7 +8,7 @@ import { PIM_URL, PowerPlatformApiService, PpApiError } from '../services/PowerP
 import {
   BILLING_KEY, CREDITS_CACHE_MS, CreditStatus, IBillingPlan, ICreditRow, ICreditsData, loadCopilotCredits, planStatusLabel, STATUS_HINT, STATUS_LABEL
 } from '../models/copilotCredits';
-import { formatDate, formatNumber } from '../utils/format';
+import { formatDate, formatNumber, ppacEnvironmentUrl } from '../utils/format';
 
 /**
  * Ansichten „Copilot-Credits“ und „Abrechnungspläne“ – live aus der Power Platform API (kein CoE, kein Dataverse).
@@ -71,7 +71,7 @@ function load(api: PowerPlatformApiService, all: boolean, reloadKey: string): Pr
 }
 
 const STATUS_TONE: { [k in CreditStatus]: Tone } = { within: 'success', overage: 'danger', covered: 'warning', '': 'neutral' };
-const PPAC_ENV = (id: string): string => `https://admin.powerplatform.microsoft.com/environments/${encodeURIComponent(id)}/hub`;
+const PPAC_ENV = (id: string): string => ppacEnvironmentUrl(id);
 const AZURE_RG = (sub: string, rg: string): string => `https://portal.azure.com/#resource/subscriptions/${encodeURIComponent(sub)}/resourceGroups/${encodeURIComponent(rg)}/overview`;
 
 function n(v: number | undefined): string {

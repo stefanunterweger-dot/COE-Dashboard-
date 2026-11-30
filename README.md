@@ -210,7 +210,7 @@ erkennen weder das Cockpit noch der Flow.
 | Flow aus / ein | `POST api.flow.microsoft.com/…/scopes/admin/environments/{env}/flows/{flow}/stop` bzw. `/start` | „Flow State“ |
 | Löschen (Flow) | `DELETE …/flows/{flow}` | „Flow Deleted“ + Datum |
 | Besitzer / Mitbesitzer / Freigabe entfernen (Flow) | `POST …/flows/{flow}/modifyOwners` (als Mitbesitzer – den Ersteller kann Power Automate nicht ändern) | „Derived Owner“ (Besitzer ändern) |
-| Auf Managed umstellen | Power Platform API `POST /environmentmanagement/environments/{id}/governanceSetting/enableManaged`; lehnt sie ab (eigenes Rollenmodell/RBAC – eine gerade per PIM aktivierte Rolle kommt dort ggf. später an), zweiter Weg über die Verwaltungsschnittstelle `POST api.bap.microsoft.com/providers/Microsoft.BusinessAppPlatform/environments/{id}/governanceConfiguration?api-version=2021-04-01` (genau wie `Set-AdminPowerAppEnvironmentGovernanceConfiguration`, `protectionLevel` „Standard“) | – (nächster CoE-Sync) |
+| Auf Managed umstellen | Power Platform API `POST /environmentmanagement/environments/{id}/governanceSetting/enableManaged`; lehnt sie ab (eigenes Rollenmodell/RBAC – eine gerade per PIM aktivierte Rolle kommt dort ggf. später an), zweiter Weg über die Verwaltungsschnittstelle `POST api.bap.microsoft.com/providers/Microsoft.BusinessAppPlatform/environments/{id}/governanceConfiguration?api-version=2021-04-01` (genau wie `Set-AdminPowerAppEnvironmentGovernanceConfiguration`, `protectionLevel` „Standard“). Liegt das Environment in einer **Umgebungsgruppe**, antwortet Microsoft mit 409 („… is in an environment group“) – Umgebungsgruppen enthalten nur Managed Environments, das Cockpit meldet daher „Keine Änderung nötig: bereits Managed“ (Einstellungen kommen von der Gruppe) | – (nächster CoE-Sync) |
 | Environment deaktivieren / aktivieren | Power Platform API `POST /environmentmanagement/environments/{id}/Disable` (Grund „UserRequested“) bzw. `/Enable`; lehnt sie ab, zweiter Weg `PATCH api.bap.microsoft.com/providers/Microsoft.BusinessAppPlatform/scopes/admin/environments/{id}?api-version=2021-04-01` mit `properties.states.runtime.id` „Disabled“/„Enabled“ (wie `Set-AdminPowerAppEnvironmentRuntimeState`) | – (nächster CoE-Sync) |
 | DLP-Richtlinie ändern / anlegen / löschen | `PATCH` / `POST` / `DELETE api.bap.microsoft.com/providers/PowerPlatform.Governance/v2/policies[/{id}]` (immer die vollständige Richtlinie) | – (nächster CoE-Sync) |
 
@@ -471,6 +471,11 @@ Im Tabellen-Editor gibt es einen Reiter **JSON Import/Export**. Beispiel für ei
 Spaltentypen: `title`, `text`, `person`, `status`, `choice`, `boolean`, `date`, `datetime`, `number`, `url`.
 Lookup-Spalten werden mit `_<feldname>_value` angegeben; das Webpart zeigt automatisch den Anzeigenamen des verknüpften Datensatzes.
 Status-Farben: `success`, `warning`, `danger`, `info`, `accent`, `neutral`.
+
+Links (`links`) sind Vorlagen mit `{feld}`-Platzhaltern, z. B. `https://admin.powerplatform.microsoft.com/manage/environments/environment/{admin_environmentname}/hub`.
+Links ins Power Platform Admin Center im alten Format (`…/environments/{ID}/hub`, zeigt dort nur noch eine leere Seite) schreibt das Webpart
+automatisch auf das aktuelle Format um – auch in gespeicherten Tabellen-Einstellungen. Liegt das Environment laut CoE in Europa
+(Region „Europe“ oder Dataverse-Adresse auf `crm4.dynamics.com`), wird `?geo=Emea` angehängt.
 
 ## Projektstruktur
 

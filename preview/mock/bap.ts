@@ -111,6 +111,12 @@ export function mockBapCall(method: string, url: string, body?: string): Promise
     // Managed Environment bzw. Zustand über die Verwaltungsschnittstelle (wie die PowerShell-Befehle
     // Set-AdminPowerAppEnvironmentGovernanceConfiguration und Set-AdminPowerAppEnvironmentRuntimeState)
     if (method === 'POST' && /^\/providers\/Microsoft\.BusinessAppPlatform\/environments\/[^/]+\/governanceConfiguration$/i.test(path)) {
+      // Test: Environment liegt in einer Umgebungsgruppe → Microsoft antwortet mit 409
+      if ((window as unknown as { __coeBapGroup?: boolean }).__coeBapGroup) {
+        const id = path.split('/')[4];
+        resolve(respond(409, { error: { code: 'EnvironmentInGroup', message: `The environment '${id}' cannot have its governance configuration updated because it is in an environment group.` } }));
+        return;
+      }
       resolve(respond(202));
       return;
     }

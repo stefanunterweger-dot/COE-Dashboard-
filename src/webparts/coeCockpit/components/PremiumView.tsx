@@ -13,7 +13,7 @@ import {
 import { DataverseService } from '../services/DataverseService';
 import { IPipelineIndex, pipelineInfo } from '../models/pipelineHosts';
 import { PowerPlatformApiService, PPAPI_VERSIONS } from '../services/PowerPlatformApiService';
-import { downloadText, formatDate, formatNumber } from '../utils/format';
+import { downloadText, formatDate, formatNumber, ppacEnvironmentUrl } from '../utils/format';
 
 /**
  * Ansicht „Betroffen ab Februar 2027“: Apps in Managed Environments öffnen dann nur noch mit Premium-Lizenz.
@@ -219,7 +219,7 @@ export const PremiumView: React.FC<IPremiumViewProps> = props => {
   const pipelineTargets = data.envs.filter(e => { const i = pipeOf(e); return !!i && i.target.length > 0; });
   const isPipelineTarget = (e: IPremiumEnv): boolean => { const i = pipeOf(e); return !!i && i.target.length > 0; };
   const envCols: IColumn<IPremiumEnv>[] = ([
-    { key: 'name', label: 'Environment', sort: e => e.name.toLowerCase(), render: e => <a className={`${styles.link} ${styles.ccName}`} href={`https://admin.powerplatform.microsoft.com/environments/${encodeURIComponent(e.id)}/hub`} target="_blank" rel="noopener noreferrer">{e.name}</a> },
+    { key: 'name', label: 'Environment', sort: e => e.name.toLowerCase(), render: e => <a className={`${styles.link} ${styles.ccName}`} href={ppacEnvironmentUrl(e.id)} target="_blank" rel="noopener noreferrer">{e.name}</a> },
     { key: 'type', label: 'Typ', sort: e => e.type, render: e => e.type || '–' },
     { key: 'apps', label: 'Apps', numeric: true, sort: e => e.apps, render: e => formatNumber(e.apps) },
     { key: 'users', label: 'Berechtigte', numeric: true, sort: e => e.users.length, render: e => formatNumber(e.users.length) },

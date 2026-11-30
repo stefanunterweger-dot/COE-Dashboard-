@@ -182,7 +182,7 @@ export function getDefaultTables(): ITableConfig[] {
         { field: 'admin_environmentname', label: 'Environment-ID', type: 'text', hidden: true }
       ],
       links: [
-        { label: 'Im Power Platform Admin Center öffnen', url: 'https://admin.powerplatform.microsoft.com/environments/{admin_environmentname}/hub' },
+        { label: 'Im Power Platform Admin Center öffnen', url: 'https://admin.powerplatform.microsoft.com/manage/environments/environment/{admin_environmentname}/hub' },
         { label: 'In Power Apps öffnen', url: 'https://make.powerapps.com/environments/{admin_environmentname}/home' }
       ],
       related: [
