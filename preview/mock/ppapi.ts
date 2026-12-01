@@ -2,7 +2,7 @@
 import { COE_HOST, DATABASES } from './data';
 import { IMockResponse } from './odata';
 
-interface IWin { __coePpApiDeny?: '' | 'forbidden' | 'consent'; __coePpApiCalls?: string[] }
+interface IWin { __coePpApiDeny?: '' | 'forbidden' | 'consent'; __coePpApiCalls?: string[]; /** Test: Abrechnungspläne verweigert (z. B. Rolle nicht aktiv) */ __coeDenyBilling?: boolean }
 const win = window as unknown as IWin;
 
 function respond(status: number, body: unknown, headers: { [k: string]: string } = {}): IMockResponse {
@@ -196,6 +196,10 @@ export function mockPpApiGet(url: string): Promise<IMockResponse> {
     setTimeout(() => {
       (win.__coePpApiCalls = win.__coePpApiCalls || []).push(url);
       if (win.__coePpApiDeny === 'forbidden') {
+        resolve(respond(403, { error: { code: 'Forbidden', message: 'The caller does not have the Power Platform Administrator role.' } }));
+        return;
+      }
+      if (win.__coeDenyBilling && /\/licensing\/billingPolicies/.test(url)) {
         resolve(respond(403, { error: { code: 'Forbidden', message: 'The caller does not have the Power Platform Administrator role.' } }));
         return;
       }

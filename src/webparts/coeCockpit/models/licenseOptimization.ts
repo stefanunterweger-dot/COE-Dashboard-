@@ -3,7 +3,7 @@ import { DataverseService } from '../services/DataverseService';
 import { daysAgoIso } from './overview';
 import { skuName } from './premiumLicensing';
 import { graphError, ILicUser, IUserLicenseData, loadUserLicenses, peekUserLicenses, toLicUser, USER_FIELDS } from './userLicenses';
-import { graphGet, graphStatusOf, isTransient } from '../utils/graphThrottle';
+import { graphGet, graphStatusOf, isAuthFailure, isTransient } from '../utils/graphThrottle';
 
 /**
  * Lizenz-Optimierung: Wer hat eine Power-Platform-Premium-Lizenz (live aus Microsoft Graph), nutzt sie aber nicht?
@@ -150,8 +150,8 @@ async function loadHolders(factory: MSGraphClientFactory, reloadKey: string | un
   try {
     subscribed = ((await graphGet(() => graph.api('/subscribedSkus').version('v1.0').get() as Promise<{ value?: { skuId?: string; skuPartNumber?: string }[] }>))).value || [];
   } catch (e) {
-    if (isTransient(graphStatusOf(e))) {
-      // gedrosselt bzw. Serverfehler: nicht alle Benutzer laden – später erneut versuchen
+    if (isTransient(graphStatusOf(e)) || isAuthFailure(e)) {
+      // gedrosselt, Serverfehler oder Anmeldung/Zustimmung fehlt: nicht alle Benutzer laden – Meldung zeigen
       throw graphError(e, 'Lizenzen konnten nicht gelesen werden');
     }
     return all(); // z. B. „Organization.Read.All“ fehlt: Rückfall über „Lizenzen je Benutzer“
@@ -171,10 +171,12 @@ async function loadHolders(factory: MSGraphClientFactory, reloadKey: string | un
     const status = graphStatusOf(e);
     return status === 401 || status === 403 || isTransient(status);
   };
+  // Scheitert ein Strang, hört auch der andere auf (das Ergebnis wäre ohnehin verworfen)
+  let failed = false;
   const readAll = async (skuId: string, advanced: boolean): Promise<void> => {
     // Standardfilter; lehnt Graph ihn ab (z. B. 400), mit „ConsistencyLevel: eventual“ (erweiterte Abfrage)
     let url: string | undefined = `/users?$filter=assignedLicenses/any(x:x/skuId eq ${skuId})&$select=${USER_FIELDS}&$top=999${advanced ? '&$count=true' : ''}`;
-    for (let pages = 0; url; pages++) {
+    for (let pages = 0; url && !failed; pages++) {
       if (pages >= 200) {
         throw new Error('Zu viele Seiten');
       }
@@ -190,14 +192,19 @@ async function loadHolders(factory: MSGraphClientFactory, reloadKey: string | un
     // höchstens 2 Lizenzarten gleichzeitig (gemeinsames Graph-Kontingent aller SPFx-Lösungen)
     let next = 0;
     const worker = async (): Promise<void> => {
-      while (next < skus.length) {
-        const s = skus[next++];
-        await readAll(s.id, false).catch((e: unknown) => {
-          if (noFallback(e)) {
-            throw e;
-          }
-          return readAll(s.id, true);
-        });
+      try {
+        while (!failed && next < skus.length) {
+          const s = skus[next++];
+          await readAll(s.id, false).catch((e: unknown) => {
+            if (noFallback(e)) {
+              throw e;
+            }
+            return readAll(s.id, true);
+          });
+        }
+      } catch (e) {
+        failed = true;
+        throw e;
       }
     };
     await Promise.all([worker(), worker()]);

@@ -1,6 +1,6 @@
 import { MSGraphClientFactory, MSGraphClientV3 } from '@microsoft/sp-http';
 import { browserCacheGet, browserCacheSet, skuName } from './premiumLicensing';
-import { graphGate, graphGet, graphHold, graphStatusOf, isTransient, LOW_PRIORITY, retryAfterFrom } from '../utils/graphThrottle';
+import { graphGate, graphGet, graphHold, graphStatusOf, isTransient, LOW_PRIORITY, retryAfterFrom, waitAfterError } from '../utils/graphThrottle';
 
 /**
  * „Lizenzen je Benutzer“: live aus Microsoft Graph (nicht im CoE).
@@ -244,8 +244,9 @@ async function load(factory: MSGraphClientFactory, onProgress?: (users: number) 
     }
     try {
       let next = 0;
+      let stop = false;
       const worker = async (): Promise<void> => {
-        while (next < parts.length) {
+        while (!stop && next < parts.length) {
           const part = parts[next++];
           await graphGate();
           const batch = await graph.api('/$batch').version('v1.0').post({
@@ -270,7 +271,8 @@ async function load(factory: MSGraphClientFactory, onProgress?: (users: number) 
       };
       const workers: Promise<void>[] = [];
       for (let k = 0; k < Math.min(2, parts.length); k++) {
-        workers.push(worker());
+        // scheitert ein Paket, schickt auch der zweite Strang keine weiteren mehr
+        workers.push(worker().catch((e: unknown) => { stop = true; throw e; }));
       }
       await Promise.all(workers);
       // fehlende Namen nicht still als Erfolg zählen; „ids“ nur, wenn gar kein Name ermittelt wurde
@@ -284,9 +286,13 @@ async function load(factory: MSGraphClientFactory, onProgress?: (users: number) 
         degraded = transientFail;
       }
     } catch (e) {
-      skuSource = 'ids';
+      const st = graphStatusOf(e);
+      if (st === 429) {
+        graphHold(waitAfterError(e, 0));
+      }
+      skuSource = Object.keys(skus).some(id => !!skus[id].part) ? 'licenseDetails' : 'ids';
       skuProblem = permissionHint + ' Namen der Lizenzen gerade nicht lesbar – angezeigt werden die Lizenz-IDs.';
-      degraded = isTransient(graphStatusOf(e));
+      degraded = isTransient(st);
     }
   }
   const unnamed = Object.keys(skus).filter(id => !skus[id].part).length;

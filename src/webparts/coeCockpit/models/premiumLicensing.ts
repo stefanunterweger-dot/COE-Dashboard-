@@ -3,7 +3,7 @@ import { IRecord } from './ITableConfig';
 import { DataverseService } from '../services/DataverseService';
 import { chooseManagedAttribute, environmentAttributes, managedValue } from './devEnvironments';
 import { displayValue, formatNumber, rawValue } from '../utils/format';
-import { graphGate, graphGet, graphHold, graphStatusOf, isTransient, LOW_PRIORITY, retryAfterFrom, waitAfterError } from '../utils/graphThrottle';
+import { graphGate, graphGet, graphHold, graphStatusOf, isAuthFailure, isTransient, LOW_PRIORITY, retryAfterFrom, waitAfterError } from '../utils/graphThrottle';
 
 /**
  * „Betroffen ab Februar 2027“: Ab Februar 2027 öffnet eine App in einem Managed Environment nur noch für Personen mit
@@ -147,6 +147,10 @@ export interface IPremiumData {
   managedField: string;
   warnings: string[];
   loadedAt: Date;
+  /** true = Pay-as-you-go-Abrechnungspläne nicht lesbar (z. B. ohne aktive Admin-Rolle) – nach einer Rollenaktivierung neu auswerten */
+  payGoMissing?: boolean;
+  /** Admin-Rolle war bei der Auswertung aktiv */
+  payGoRole?: boolean;
 }
 
 export interface IPremiumOptions {
@@ -156,6 +160,8 @@ export interface IPremiumOptions {
   payGo?: () => Promise<{ [envId: string]: string }>;
   /** Hinweise aus payGo (z. B. Liste abgeschnitten) – werden nach dem Abruf in die Warnungen übernommen */
   payGoWarnings?: string[];
+  /** Admin-Rolle bei Start der Auswertung aktiv (wird im Ergebnis vermerkt) */
+  roleActive?: boolean;
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -372,11 +378,6 @@ async function loadComplete(part: string[], load: (ids: string[]) => Promise<{ r
   }
 }
 
-function graphStatus(e: unknown): number {
-  const code = typeof e === 'object' && e !== null ? (e as IGraphErr).statusCode : undefined;
-  return typeof code === 'number' ? code : 0;
-}
-
 function errorText(e: unknown): string {
   return (typeof e === 'object' && e !== null && (e as IGraphErr).message) || String(e);
 }
@@ -440,8 +441,9 @@ async function loadDirectory(graph: MSGraphClientV3, ctl: { stop: boolean; users
     if (e && (e as { stopped?: boolean }).stopped) {
       return { skus: {}, byId: {}, byUpn: {}, complete: false };
     }
-    // gedrosselt bzw. Dienst gestört: unvollständig (keine Einzelprüfung bei vielen Personen); sonst fehlt die Berechtigung
-    return isTransient(graphStatusOf(e)) ? failed(e) : undefined;
+    // gedrosselt, Dienst gestört oder Anmeldung/Zustimmung fehlt: unvollständig (keine Einzelprüfung bei vielen Personen);
+    // sonst fehlt die Berechtigung für subscribedSkus („Organization.Read.All“) – dann wird je Person geprüft
+    return isTransient(graphStatusOf(e)) || isAuthFailure(e) ? failed(e) : undefined;
   }
   const dir: IDirectory = { skus: {}, byId: {}, byUpn: {}, complete: false };
   (skuRes.value || []).forEach(s => {
@@ -552,7 +554,10 @@ async function loadImpact(service: DataverseService, graphFactory: MSGraphClient
     { field: 'admin_creationtime', from: new Date(since), to: new Date(Date.now() + 86400000) },
     (done, total) => { bg.auditDone = done; bg.auditTotal = total; report(); }, runCtl
   ).then(pairs => ({ pairs }), (e: Error) => ({ error: e && e.message ? e.message : String(e) }));
-  const payGoP: Promise<{ [envId: string]: string }> = opts.payGo ? opts.payGo().catch(() => ({})) : Promise.resolve({});
+  let payGoMissing = false;
+  const payGoP: Promise<{ [envId: string]: string }> = opts.payGo
+    ? opts.payGo().catch(() => { payGoMissing = true; return {}; })
+    : Promise.resolve({});
 
   // ---------- 1. Managed Environments (gleiche Spalte wie „Betroffen ab 15.12.“) ----------
   progress('Managed Environments werden ermittelt …');
@@ -810,7 +815,7 @@ async function loadImpact(service: DataverseService, graphFactory: MSGraphClient
               requests: part.map((r, i) => ({ id: String(i), method: 'GET', url: r.url, headers: LOW_PRIORITY }))
             }) as { responses?: IBatchResponse[] };
           } catch (e) {
-            const status = graphStatus(e);
+            const status = graphStatusOf(e);
             if (status === 403 || status === 401) {
               groupState = 'forbidden';
               part.forEach(r => { failed[r.gid] = true; });
@@ -972,7 +977,7 @@ async function loadImpact(service: DataverseService, graphFactory: MSGraphClient
         if (!dir.complete && targets.length > BULK_LICENSE_MIN) {
           const st = dir.failStatus;
           if (st === 401 || st === 403) {
-            lic.state = 'forbidden';
+            lic.state = isAuthFailure({ message: dir.failMessage }) ? 'consent' : 'forbidden';
             lic.problem = dir.failMessage || 'Zugriff verweigert';
           } else if (st === undefined || isTransient(st)) {
             warnings.push(`${formatNumber(targets.length)} Personen nicht geprüft – das Benutzerverzeichnis ließ sich nicht vollständig lesen `
@@ -1000,6 +1005,10 @@ async function loadImpact(service: DataverseService, graphFactory: MSGraphClient
   // ---------- 7. Pay-as-you-go (Power Apps) je Environment – lief seit Beginn parallel ----------
   const payGo = await payGoP;
   (opts.payGoWarnings || []).forEach(w => warnings.push(w));
+  if (payGoMissing) {
+    warnings.push('Pay-as-you-go-Abrechnungspläne nicht lesbar (z. B. ohne aktive Rolle Power Platform Administrator) – über Pay-as-you-go gedeckte '
+      + 'Environments gelten hier als nicht gedeckt, „Ohne Premium“ kann zu hoch sein. Nach dem Aktivieren der Rolle wird neu ausgewertet.');
+  }
 
   // ---------- 8. Zusammenfassen: ein Durchlauf über alle Zugriffe (Stempel je App und Environment) ----------
   progress('Ergebnis wird zusammengefasst …');
@@ -1042,6 +1051,8 @@ async function loadImpact(service: DataverseService, graphFactory: MSGraphClient
     users: list,
     unresolvedGroups,
     licenseState: lic.state,
+    payGoMissing: payGoMissing || undefined,
+    payGoRole: opts.roleActive || undefined,
     licenseProblem: lic.problem,
     groupState,
     usageAvailable,
@@ -1100,14 +1111,14 @@ async function checkPerUser(graph: MSGraphClientV3, targets: IPremiumUser[], lic
         });
         send.forEach((u, i) => { if (!answered[String(i)]) { retry.push(u); } });
       } catch (e) {
-        const status = graphStatus(e);
+        const status = graphStatusOf(e);
         if ((status === 429 || status >= 500) && attempt < BATCH_RETRIES) {
           // ganzer Batch gedrosselt bzw. Serverfehler: dieses Paket nach der Pause erneut
           send.forEach(u => retry.push(u));
           wait = Math.max(wait, waitAfterError(e, attempt));
           throttled = status === 429;
         } else {
-          lic.state = status === 403 || status === 401 ? 'forbidden' : 'error';
+          lic.state = isAuthFailure(e) ? 'consent' : status === 403 || status === 401 ? 'forbidden' : 'error';
           lic.problem = (e as IGraphErr).message || String(e);
           return;
         }

@@ -61,10 +61,21 @@ export function retryAfterFrom(headers: { [h: string]: string } | { get?(name: s
   return Math.min(!isNaN(sec) && sec >= 0 ? sec * 1000 : Math.pow(2, attempt + 1) * 1000, MAX_RETRY_AFTER_MS);
 }
 
-/** Statuscode eines Graph-Fehlers; ohne HTTP-Antwort (Netzfehler – das SDK meldet dann -1) 0. */
+/** Anmelde-/Zustimmungsfehler (Token nicht erhältlich) – das SDK meldet sie ohne HTTP-Antwort, wie Netzfehler, mit -1 */
+const AUTH_FAILURE = /AADSTS\d+|consent|interaction_required|login_required|invalid_grant/i;
+
+export function isAuthFailure(e: unknown): boolean {
+  const err = (e || {}) as { code?: string; message?: string };
+  return AUTH_FAILURE.test(`${err.code || ''} ${err.message || ''}`);
+}
+
+/** Statuscode eines Graph-Fehlers; Anmelde-/Zustimmungsfehler 401 (nicht vorübergehend), sonst ohne HTTP-Antwort (Netzfehler) 0. */
 export function graphStatusOf(e: unknown): number {
   const c = Number((e as { statusCode?: number } | undefined || {}).statusCode);
-  return c > 0 ? c : 0;
+  if (c > 0) {
+    return c;
+  }
+  return isAuthFailure(e) ? 401 : 0;
 }
 
 /** Vorübergehend: Drosselung, Serverfehler oder keine Antwort */

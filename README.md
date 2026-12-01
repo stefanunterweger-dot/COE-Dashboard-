@@ -92,8 +92,12 @@ Ausgelegt und getestet für etwa 600 Environments und 60.000 Benutzer:
   Extensibility“) und teilen sich deren Graph-Kontingent – für Benutzer, Gruppen und Lizenzen 8.000 Resource Units je 10 Sekunden
   (Tenant ab 500 Benutzern), für das Message Center 800 Abfragen je Stunde. Damit das Cockpit weder sich noch andere Webparts
   ausbremst:
-  - nach einer Drosselung (429) pausieren **alle** Graph-Teile des Cockpits bis zum „Retry-After“ (bis 180 s), nicht nur der eine Strang;
-  - Gruppen werden mit 2 statt 4 parallelen `$batch`-Anfragen aufgelöst, Hintergrund-Abfragen mit `x-ms-throttle-priority: Low`;
+  - nach einer Drosselung (429) pausieren **alle** Graph-Teile des Cockpits, die dasselbe Kontingent nutzen (Verzeichnis bzw. Message Center),
+    bis zum „Retry-After“ – liefert Microsoft Graph keine Wartezeit mit (nach den eingebauten Wiederholungen von SPFx), mindestens 30 s;
+    höchstens 180 s, nicht nur der eine Strang;
+  - Gruppen werden mit 2 statt 4 parallelen `$batch`-Anfragen aufgelöst; die Einzelabfragen in `$batch` (Gruppen, Lizenzdetails) tragen
+    `x-ms-throttle-priority: Low`, damit bei Engpässen zuerst sie warten und nicht interaktive Abfragen anderer Webparts;
+  - Anmelde- bzw. Zustimmungsfehler (z. B. AADSTS65001) gelten nicht als Drosselung – sie werden sofort als Berechtigungsproblem gemeldet;
   - abgebrochene Verzeichnisseiten werden wiederholt; bleibt das Verzeichnis unvollständig, weicht die Februar-Auswertung **nicht**
     auf Einzelprüfungen aus (das wären bis zu 60.000 Abfragen), sondern weist die Personen als „nicht geprüft“ aus;
   - die Lizenz-Optimierung weicht bei Drosselung nicht mehr auf das Laden aller Benutzer aus, höchstens 2 Lizenzarten gleichzeitig;

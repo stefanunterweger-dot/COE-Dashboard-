@@ -34,6 +34,8 @@ export interface IPremiumViewProps {
   loadPipelines?: () => Promise<IPipelineIndex>;
   /** ändert sich bei „Aktualisieren“ und nach einem Rollenwechsel – dann werden (nur) die Pipelines neu gelesen */
   pipelinesKey?: string;
+  /** Admin-Rolle aktiv: fehlte Pay-as-you-go in einem Ergebnis ohne aktive Rolle, wird einmal neu ausgewertet */
+  roleActive?: boolean;
 }
 
 // Zwischenspeicher über Ansichtswechsel hinweg (zusätzlich IndexedDB über das Neuladen der Seite hinweg)
@@ -135,7 +137,8 @@ function startLoad(key: string, props: IPremiumViewProps): IRunning {
         timer = window.setTimeout(() => { timer = 0; notify(); }, 500);
       }
     },
-    payGo: props.ppApi ? () => payGoEnvironments(props.ppApi!, payGoWarnings) : undefined
+    payGo: props.ppApi ? () => payGoEnvironments(props.ppApi!, payGoWarnings) : undefined,
+    roleActive: !!props.roleActive
   }).then(d => {
     finish();
     cache = { key, reloadKey, data: d };
@@ -205,6 +208,14 @@ export const PremiumView: React.FC<IPremiumViewProps> = props => {
     });
   };
   const refresh = (): void => attach(startLoad(key, props));
+
+  // Rolle (jetzt) aktiv, das Ergebnis entstand aber ohne sie und Pay-as-you-go fehlte: einmal neu auswerten
+  // (auch nach dem Neuladen der Seite; ein mit aktiver Rolle entstandenes Ergebnis löst das nicht erneut aus)
+  React.useEffect(() => {
+    if (props.roleActive && data && data.payGoMissing && !data.payGoRole && !(running && running.key === key)) {
+      refresh();
+    }
+  }, [props.roleActive, data]);
 
   React.useEffect(() => {
     let alive = true;

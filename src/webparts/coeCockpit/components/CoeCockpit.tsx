@@ -56,7 +56,7 @@ import { DLP_KEY } from '../models/dlp';
 import { DlpView } from './DlpView';
 import { dropHostScan, loadPipelineIndex, PIPELINES_KEY, readHostScan, resetPipelineCache } from '../models/pipelineHosts';
 import { PipelinesView } from './PipelinesView';
-import { MESSAGES_KEY } from '../models/messageCenter';
+import { MESSAGES_KEY, resetMessageCache } from '../models/messageCenter';
 import { MessageCenterView } from './MessageCenterView';
 import { PowerPlatformApiService, PPAPI_RESOURCE } from '../services/PowerPlatformApiService';
 import { DirectActionService, FLOW_RESOURCE, POWERAPPS_RESOURCE } from '../services/DirectActionService';
@@ -351,7 +351,11 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
   const [refreshTick, setRefreshTick] = React.useState<number>(0);
   /** Rolle wurde aktiv bzw. ist abgelaufen: Ansichten mit „Zugriff verweigert“ bzw. rollenabhängigen Teilen neu laden (keine Graph-Großabfragen) */
   const [roleTick, setRoleTick] = React.useState<number>(0);
+  /** Zeitpunkt des letzten „Aktualisieren“ (0 = noch nie) – gespeicherte Stände, die älter sind, werden neu geladen */
+  const [refreshAt, setRefreshAt] = React.useState<number>(0);
   const refreshEverything = (): void => {
+    resetMessageCache();
+    setRefreshAt(Date.now());
     setReloadTick(t => t + 1);
     setRefreshTick(t => t + 1);
   };
@@ -1675,7 +1679,7 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
       />
     )
     : inUserLicenses
-    ? <UserLicensesView graphFactory={props.msGraphClientFactory} reloadKey={String(refreshTick)} />
+    ? <UserLicensesView graphFactory={props.msGraphClientFactory} reloadKey={String(refreshTick)} refreshAt={refreshAt} />
     : inPremium && service
     ? (
       <PremiumView
@@ -1685,6 +1689,7 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
         managedField={props.devEnvManagedField}
         reloadKey={String(refreshTick)}
         pipelinesKey={`${refreshTick}|${roleTick}`}
+        roleActive={adminRoleActive}
         onOpenApp={id => openRelated('admin_app', id)}
         loadPipelines={props.showPipelineHosts !== false ? loadPipelines : undefined}
       />

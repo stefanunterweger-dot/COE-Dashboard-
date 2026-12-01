@@ -19,6 +19,8 @@ import { downloadText, formatDate, formatNumber } from '../utils/format';
 export interface IUserLicensesViewProps {
   graphFactory: MSGraphClientFactory;
   reloadKey: string;
+  /** Zeitpunkt des letzten „Aktualisieren“ im Cockpit (0 = in dieser Sitzung noch nie) – ist der gespeicherte Stand älter, wird neu geladen */
+  refreshAt?: number;
 }
 
 const NONE = '__none';
@@ -35,8 +37,6 @@ const QUICK_TEST: { [q in Quick]: (u: ILicUser) => boolean } = {
 
 /** Gespeicherter Stand (Browser) gilt so lange als aktuell – erst danach wird beim Öffnen automatisch neu geladen (60.000 Benutzer) */
 const AUTO_RELOAD_MS = 60 * 60000;
-/** zuletzt gesehener Zähler von „Aktualisieren“ im Cockpit – ändert er sich, wird neu geladen */
-let seenReloadKey: string | undefined;
 
 export const UserLicensesView: React.FC<IUserLicensesViewProps> = props => {
   const [data, setData] = React.useState<IUserLicenseData | undefined>(undefined);
@@ -80,9 +80,6 @@ export const UserLicensesView: React.FC<IUserLicensesViewProps> = props => {
   };
   React.useEffect(() => {
     let alive = true;
-    // „Aktualisieren“ im Cockpit gedrückt (Zähler geändert)? Dann immer neu laden
-    const explicit = seenReloadKey !== undefined && seenReloadKey !== props.reloadKey;
-    seenReloadKey = props.reloadKey;
     if (peekUserLicenses(props.reloadKey)) {
       start(false); // frisch im Modulspeicher
       return;
@@ -96,6 +93,8 @@ export const UserLicensesView: React.FC<IUserLicensesViewProps> = props => {
       }
       if (hit) {
         setData(prev => prev || hit.value);
+        // „Aktualisieren“ im Cockpit nach diesem Stand gedrückt? Dann immer neu laden
+        const explicit = (props.refreshAt || 0) > hit.at;
         if (!explicit && Date.now() - hit.at < AUTO_RELOAD_MS) {
           setLoading(false);
           return;
