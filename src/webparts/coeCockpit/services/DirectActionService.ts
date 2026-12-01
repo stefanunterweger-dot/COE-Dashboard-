@@ -782,21 +782,29 @@ export class DirectActionService {
         if (this.isCoeEnvironment(live.instanceUrl)) {
           throw new DirectActionError('rejected', 'In diesem Environment liegt das CoE (die Datenquelle des Cockpits) – Löschen abgelehnt.');
         }
-        if (!/^disabled$/i.test(live.runtime)) {
-          throw new DirectActionError('rejected', `Das Environment ist laut Microsoft nicht deaktiviert (Zustand „${live.runtime || 'unbekannt'}“) – gelöscht wird nur ein deaktiviertes Environment.`);
-        }
         if (live.disallowed.delete) {
           throw new DirectActionError('rejected', `Microsoft lässt das Löschen dieses Environments nicht zu: ${live.disallowed.delete}`);
         }
-        // Seit der Deaktivierung laut Aktionsprotokoll darf Microsoft keine spätere Änderung kennen (z. B. außerhalb des Cockpits
-        // wieder aktiviert und deaktiviert) – sonst ist „30 Tage ununterbrochen deaktiviert“ nicht nachweisbar (2 Stunden Puffer)
-        const modified = Date.parse(live.modified);
-        if (!req.disabledSince) {
-          throw new DirectActionError('rejected', 'Ohne Nachweis aus dem Aktionsprotokoll, seit wann das Environment deaktiviert ist, wird nicht gelöscht.');
+        const developer = /^developer$/i.test(live.sku);
+        // Sofort-Löschen nur, wenn Microsoft das Environment live als Developer führt (das CoE kann veraltet sein)
+        if (req.devDelete && !developer) {
+          throw new DirectActionError('rejected', `Laut Microsoft ist das kein Developer-Environment (Typ „${live.sku || 'unbekannt'}“) – hier gilt die 30-Tage-Regel `
+            + '(erst deaktivieren, frühestens 30 Tage danach löschen). Nicht gelöscht.');
         }
-        if (isNaN(modified) || modified > req.disabledSince + 2 * 3600000) {
-          throw new DirectActionError('rejected', `Das Environment wurde nach der Deaktivierung im Cockpit laut Microsoft noch geändert (${isNaN(modified) ? 'Zeitpunkt nicht lesbar' : new Date(modified).toLocaleString('de-AT')}) – `
-            + 'dass es seit 30 Tagen ununterbrochen deaktiviert ist, ist nicht nachweisbar. Bitte im Cockpit aktivieren und wieder deaktivieren (die Frist beginnt neu).');
+        if (!developer) {
+          if (!/^disabled$/i.test(live.runtime)) {
+            throw new DirectActionError('rejected', `Das Environment ist laut Microsoft nicht deaktiviert (Zustand „${live.runtime || 'unbekannt'}“) – gelöscht wird nur ein deaktiviertes Environment.`);
+          }
+          // Seit der Deaktivierung laut Aktionsprotokoll darf Microsoft keine spätere Änderung kennen (z. B. außerhalb des Cockpits
+          // wieder aktiviert und deaktiviert) – sonst ist „30 Tage ununterbrochen deaktiviert“ nicht nachweisbar (2 Stunden Puffer)
+          const modified = Date.parse(live.modified);
+          if (!req.disabledSince) {
+            throw new DirectActionError('rejected', 'Ohne Nachweis aus dem Aktionsprotokoll, seit wann das Environment deaktiviert ist, wird nicht gelöscht.');
+          }
+          if (isNaN(modified) || modified > req.disabledSince + 2 * 3600000) {
+            throw new DirectActionError('rejected', `Das Environment wurde nach der Deaktivierung im Cockpit laut Microsoft noch geändert (${isNaN(modified) ? 'Zeitpunkt nicht lesbar' : new Date(modified).toLocaleString('de-AT')}) – `
+              + 'dass es seit 30 Tagen ununterbrochen deaktiviert ist, ist nicht nachweisbar. Bitte im Cockpit aktivieren und wieder deaktivieren (die Frist beginnt neu).');
+          }
         }
         try {
           // Wie Microsofts Terraform-Provider: DELETE mit Begründungscode 7 („Application“)

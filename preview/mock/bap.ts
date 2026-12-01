@@ -24,6 +24,8 @@ interface IBapWindow {
     name?: string; securityGroupId?: string; extendedSettings?: { [k: string]: string }; group?: string } };
   /** Tenant-Einstellungen (simuliert, änderbar über updateTenantSettings) */
   __coeTenantSettings?: { [k: string]: unknown };
+  /** Test: Deaktivieren lehnt Microsoft ab (400 runtime state) – auch für andere Typen als Developer */
+  __coeBapDenyDisable?: boolean;
   /** Test: modifySku/DELETE antworten mit 409 (anderer Vorgang läuft) */
   __coeBapBusy?: boolean;
 }
@@ -253,7 +255,7 @@ export function mockBapCall(method: string, url: string, body?: string): Promise
         const st = (parsed as { properties?: { displayName?: string; states?: { runtime?: { id?: string } }; linkedEnvironmentMetadata?: { securityGroupId?: string } } } | undefined || {}).properties;
         const rt = st && st.states && st.states.runtime && st.states.runtime.id;
         // wie im Tenant beobachtet: Developer-Environments lassen sich von Admins nicht deaktivieren
-        if (rt === 'Disabled' && /^developer$/i.test(live.sku)) {
+        if (rt === 'Disabled' && (/^developer$/i.test(live.sku) || w.__coeBapDenyDisable)) {
           resolve(respond(400, { error: { code: 'BadRequest', message: "The environment runtime state cannot be updated to 'Disabled'." } }));
           return;
         }

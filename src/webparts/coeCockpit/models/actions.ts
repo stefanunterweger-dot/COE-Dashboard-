@@ -148,7 +148,8 @@ export const ACTION_HINT: { [c in ActionCode]: string } = {
     + 'entfernt werden. Die Premium-Lizenzpflicht für Managed Environments (ab Februar 2027) entfällt damit.',
   envdelete: 'Das Environment wird mit allen Apps, Flows, Agents und Daten gelöscht. Ein Admin kann es danach 7 Tage lang im Admin Center wiederherstellen '
     + '(Produktion mit Dynamics-365-Apps: 28 Tage) – danach ist es endgültig weg. Gelöscht wird nur, was laut Aktionsprotokoll seit mindestens '
-    + '30 Tagen deaktiviert ist und laut Microsoft gerade deaktiviert ist.',
+    + '30 Tagen deaktiviert ist und laut Microsoft gerade deaktiviert ist. Ausnahme Developer-Environments (lassen sich nicht deaktivieren): '
+    + 'sofort, sofern Microsoft es live als Developer-Environment führt.',
   envtoprod: 'Das Environment wird von Sandbox zu Produktion umgewandelt. Liegt der Tenant über seinem Dataverse-Speicherkontingent, kann Microsoft die '
     + 'Umstellung ablehnen. Ein aktiver Administrationsmodus bleibt bestehen (danach prüfen). Microsoft setzt die Umstellung im Hintergrund um.',
   envtosandbox: 'Das Environment wird von Produktion zu Sandbox umgewandelt. Achtung: Sandboxen behalten Sicherungen nur 7 Tage (Produktion als Managed '
@@ -182,6 +183,11 @@ export interface IActionRequest {
   reason: string;
   /** Nur „Environment löschen“ (nicht gespeichert): laut Aktionsprotokoll deaktiviert seit (ms) – für den Abgleich mit Microsoft */
   disabledSince?: number;
+  /**
+   * Nur „Environment löschen“ (nicht gespeichert): laut CoE ein Developer-Environment – sofort löschen ohne 30-Tage-Frist
+   * (Developer-Environments lassen sich nicht deaktivieren). Der Dienst prüft live, dass Microsoft es als Developer führt.
+   */
+  devDelete?: boolean;
   /** Eingaben der Aktion (nicht gespeichert; lesbar steht der Wert in targetName), z. B. neuer Name, Freigabelimit */
   param?: { [key: string]: string };
 }
@@ -328,7 +334,7 @@ export const ENV_DELETE_AFTER_DAYS = 30;
  * Administrationsmodus und Sicherheitsgruppe gibt es dort nicht.
  */
 export const DEVELOPER_NO_DISABLE = 'Developer-Environments lassen sich von Admins nicht deaktivieren – Microsoft lehnt das ab. Deaktiviert werden sie nur '
-  + 'automatisch (nach Inaktivität; nicht verwaltete ab 15.12.2026). Zum Behalten: auf Managed umstellen.';
+  + 'automatisch (nach Inaktivität; nicht verwaltete ab 15.12.2026). Zum Behalten: auf Managed umstellen; Löschen geht sofort (ohne 30-Tage-Frist).';
 const DAY_MS = 24 * 3600000;
 
 /** Typ (SKU) eines Environments als CoE-Rohwert in Kleinbuchstaben: production, sandbox, trial, developer, default, teams … */
@@ -486,11 +492,12 @@ export function envDeleteBlocked(r: IRecord, envId: string, ctx: IEnvActionConte
   if (isCoeEnvironment(r, ctx.coeHost)) {
     return 'In diesem Environment liegt das CoE (die Datenquelle des Cockpits) – Löschen gesperrt.';
   }
+  // Developer-Environments lassen sich nicht deaktivieren – sie werden sofort gelöscht (Name eintippen; Typ wird live geprüft)
+  if (sku === 'developer') {
+    return '';
+  }
   if (!isEnvDisabled(r)) {
-    return sku === 'developer'
-      ? `Developer-Environments lassen sich nicht deaktivieren – die Regel „frühestens ${ENV_DELETE_AFTER_DAYS} Tage nach dem Deaktivieren löschen“ kann hier `
-        + 'nicht erfüllt werden. Löschen bitte im Power Platform Admin Center.'
-      : `Erst deaktivieren: Gelöscht werden darf ein Environment frühestens ${ENV_DELETE_AFTER_DAYS} Tage nach dem Deaktivieren.`;
+    return `Erst deaktivieren: Gelöscht werden darf ein Environment frühestens ${ENV_DELETE_AFTER_DAYS} Tage nach dem Deaktivieren.`;
   }
   if (ctx.history === undefined) {
     return 'Seit wann das Environment deaktiviert ist, wird im Aktionsprotokoll nachgesehen …';

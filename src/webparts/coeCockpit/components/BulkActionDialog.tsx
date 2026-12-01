@@ -9,7 +9,7 @@ import styles from './CoeCockpit.module.scss';
 import { IPickedPerson, PersonPicker } from './PersonPicker';
 import { IRecord } from '../models/ITableConfig';
 import {
-  ACTION_HINT, ACTION_LABEL, ActionCode, actionsFor, BULK_CONFIRM_CODES, BULK_PERSON_CODES, hasOpenRequest, IActionItem, isDeletedInCoe, recentEnvAction, IActionRequest, IEnvActionContext,
+  ACTION_HINT, ACTION_LABEL, ActionCode, actionsFor, envSku, BULK_CONFIRM_CODES, BULK_PERSON_CODES, hasOpenRequest, IActionItem, isDeletedInCoe, recentEnvAction, IActionRequest, IEnvActionContext,
   resourceOf, withEnvActions
 } from '../models/actions';
 import { ActionService } from '../services/ActionService';
@@ -99,7 +99,7 @@ export const BulkActionDialog: React.FC<IBulkActionDialogProps> = props => {
         let eff = rec;
         let env: { id: string; ctx: IEnvActionContext } | undefined;
         if (res.type === 'environment') {
-          const history = code === 'envdelete' ? await props.actions.listFor(res.id, ['envdisable', 'envenable']).catch(() => null) : [];
+          const history = code === 'envdelete' && envSku(rec) !== 'developer' ? await props.actions.listFor(res.id, ['envdisable', 'envenable']).catch(() => null) : [];
           const merged = (history || []).concat((props.actionItems || []).filter(i => i.resourceType === 'environment' && i.resourceId.toLowerCase() === res.id.toLowerCase()));
           eff = withEnvActions(rec, merged, res.id).record;
           env = { id: res.id, ctx: { history: history === null ? null : merged, coeHost: props.coeHost } };
@@ -155,6 +155,10 @@ export const BulkActionDialog: React.FC<IBulkActionDialogProps> = props => {
         ...p.request!, reason: reason.trim(),
         targetUser: needsPerson && person ? person.id : '', targetName: needsPerson && person ? person.name : ''
       };
+      // Developer-Environments: sofort löschen (Typ prüft der Dienst live)
+      if (code === 'envdelete' && envSku(p.record) === 'developer') {
+        req.devDelete = true;
+      }
       if (hasParams(code)) {
         req.param = params;
         req.targetName = paramsSummary(code, params);

@@ -12,7 +12,7 @@ import { AadTokenProviderFactory, MSGraphClientFactory } from '@microsoft/sp-htt
 import { ActionParamFields, defaultParams, hasParams, ParamValues, paramsSummary, paramsValid } from './ActionParamFields';
 import styles from './CoeCockpit.module.scss';
 import { IRecord } from '../models/ITableConfig';
-import { ACTION_HINT, ACTION_LABEL, ActionCode, FINAL_STATUS, IActionItem, IActionRequest, resourceOf } from '../models/actions';
+import { ACTION_HINT, ACTION_LABEL, ActionCode, envSku, FINAL_STATUS, IActionItem, IActionRequest, resourceOf } from '../models/actions';
 import { ActionService } from '../services/ActionService';
 import { DataverseService } from '../services/DataverseService';
 import { DirectActionService, runsDirect } from '../services/DirectActionService';
@@ -251,6 +251,9 @@ export const ActionDialog: React.FC<IActionDialogProps> = props => {
       environmentId: res.env, targetUser: person ? person.id : '', targetName: person ? person.name : '', targetIsGroup: person ? person.isGroup : false,
       reason: reason.trim()
     };
+    if (code === 'envdelete' && target && envSku(target.record) === 'developer') {
+      request.devDelete = true;
+    }
     if (hasParams(code)) {
       request.param = params;
       request.targetName = paramsSummary(code, params);

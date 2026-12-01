@@ -85,7 +85,8 @@ export async function runLoggedAction(req: IActionRequest, deps: IRunDeps, opts:
       throw new DirectActionError('failed', 'Direkte Aktionen sind in diesem Webpart nicht verfügbar (keine Anmeldung an den Microsoft-Schnittstellen möglich).');
     }
     let toRun: IActionRequest = req;
-    if (req.action === 'envdelete') {
+    // Developer-Environments: ohne 30-Tage-Nachweis (lassen sich nicht deaktivieren) – der Dienst prüft den Typ live bei Microsoft
+    if (req.action === 'envdelete' && !req.devDelete) {
       // „jetzt“ = Serverzeit des eben angelegten Protokolleintrags, nicht die PC-Uhr
       const logged = await deps.actions.get(id).catch(() => undefined);
       const serverNow = logged ? Date.parse(logged.created) : NaN;

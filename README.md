@@ -279,7 +279,8 @@ erkennen weder das Cockpit noch der Flow.
   ab 15.01.2027) und nicht für Environments in einer **Umgebungsgruppe** (dort zuerst aus der Gruppe entfernen).
 - **Developer-Environments** lassen sich von Admins nicht deaktivieren: Microsoft antwortet mit 400 „The environment runtime state cannot be updated to
   'Disabled'“ (wie im Tenant beobachtet; Microsoft deaktiviert sie nur selbst – nach Inaktivität, nicht verwaltete ab 15.12.2026). „Environment deaktivieren“
-  ist dort ausgegraut; damit greift auch die 30-Tage-Regel nicht – Developer-Environments werden im Admin Center gelöscht. Lehnt Microsoft das
+  ist dort ausgegraut. Weil die 30-Tage-Regel damit nie erfüllbar wäre, werden Developer-Environments **sofort gelöscht** (Name eintippen bzw. bei
+  Sammel-Aktionen „LÖSCHEN“) – aber nur, wenn Microsoft das Environment beim Löschen **live** als Developer führt (sonst gilt die 30-Tage-Regel). Lehnt Microsoft das
   Deaktivieren bei einem anderen Typ ab (Meldung oben oder `lifecycleOperationsEnforcement` „Disable“), steht der Auftrag als „Abgelehnt“ mit Grund im Protokoll.
 - **Typ umwandeln** nur Sandbox ↔ Produktion (wie „Convert to production/sandbox“ im Admin Center); Testversionen nur im Admin Center.
 - Erledigte Environment-Aktionen, die das CoE-Inventar noch nicht zeigt, berücksichtigt die Detailansicht schon (Hinweis „Laut Aktionsprotokoll
