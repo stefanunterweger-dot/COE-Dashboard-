@@ -15,6 +15,8 @@ import { formatDate, formatNumber } from '../utils/format';
 export interface IMessageCenterViewProps {
   graphFactory: MSGraphClientFactory;
   reloadKey: string;
+  /** ändert sich nach einem Rollenwechsel (PIM): ein „Zugriff verweigert“ wird dann neu geprüft */
+  roleKey?: string;
 }
 
 type Filter = 'all' | 'action' | 'major' | 'new';
@@ -50,7 +52,24 @@ export const MessageCenterView: React.FC<IMessageCenterViewProps> = props => {
       (e: unknown) => { setError(e instanceof MessageLoadError ? e : new MessageLoadError(e instanceof Error ? e.message : String(e), 'failed')); setLoading(false); }
     );
   };
-  React.useEffect(() => { load(false); }, [props.graphFactory, props.reloadKey]);
+  // „Aktualisieren“ im Cockpit (Zähler geändert) liest wirklich neu – nicht aus dem 10-Minuten-Zwischenspeicher
+  const lastReload = React.useRef<string | undefined>(undefined);
+  React.useEffect(() => {
+    const explicit = lastReload.current !== undefined && lastReload.current !== props.reloadKey;
+    lastReload.current = props.reloadKey;
+    load(explicit);
+  }, [props.graphFactory, props.reloadKey]);
+  // Rolle gerade aktiviert: nur nach einem Fehler (z. B. Zugriff verweigert) neu laden
+  const lastRole = React.useRef<string | undefined>(props.roleKey);
+  React.useEffect(() => {
+    if (lastRole.current === props.roleKey) {
+      return;
+    }
+    lastRole.current = props.roleKey;
+    if (error && error.kind !== 'consent') {
+      load(false);
+    }
+  }, [props.roleKey]);
 
   const now = Date.now();
   const due = (m: IMcMessage): number | undefined => {

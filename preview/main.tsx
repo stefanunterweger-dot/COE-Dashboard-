@@ -29,9 +29,13 @@ ENV_CONFIRM.maxMs = 1000;
 import { DATABASES, COE_HOST, DEFAULT_HOST, PIPELINES_HOST, PLATFORM_HOST } from './mock/data';
 import { DEFAULT_INFO_URL } from '../src/webparts/coeCockpit/models/notification';
 import { MAIL_TIMING } from '../src/webparts/coeCockpit/services/MailService';
+import { THROTTLE_TIMING } from '../src/webparts/coeCockpit/utils/graphThrottle';
 
 // Vorschau: Versand ohne Exchange-Wartezeit
 MAIL_TIMING.intervalMs = 250;
+// Vorschau: kürzere Mindestpausen nach Graph-Drosselung (im Tenant 30 s bzw. 5 s)
+THROTTLE_TIMING.thrownMinMs = 5000;
+THROTTLE_TIMING.transientMinMs = 1000;
 
 initializeIcons();
 

@@ -3,7 +3,7 @@ import { IRecord } from './ITableConfig';
 import { DataverseService } from '../services/DataverseService';
 import { chooseManagedAttribute, environmentAttributes, managedValue } from './devEnvironments';
 import { displayValue, formatNumber, rawValue } from '../utils/format';
-import { graphGate, graphHold, graphStatusOf, LOW_PRIORITY, retryAfterFrom } from '../utils/graphThrottle';
+import { graphGate, graphGet, graphHold, graphStatusOf, isTransient, LOW_PRIORITY, retryAfterFrom, waitAfterError } from '../utils/graphThrottle';
 
 /**
  * „Betroffen ab Februar 2027“: Ab Februar 2027 öffnet eine App in einem Managed Environment nur noch für Personen mit
@@ -422,6 +422,9 @@ interface IDirectory {
   byUpn: { [upn: string]: IDirUser };
   /** alle Benutzer gelesen – wer fehlt, hat kein Konto („Konto nicht gefunden“) */
   complete: boolean;
+  /** unvollständig wegen eines Fehlers: Statuscode (0 = keine Antwort) und Meldung */
+  failStatus?: number;
+  failMessage?: string;
 }
 
 /**
@@ -429,11 +432,16 @@ interface IDirectory {
  * Ohne subscribedSkus (Berechtigung fehlt) undefined – dann wird je Person geprüft. ctl.stop bricht nach der laufenden Seite ab.
  */
 async function loadDirectory(graph: MSGraphClientV3, ctl: { stop: boolean; users: number; done: boolean; onPage: () => void }): Promise<IDirectory | undefined> {
+  const failed = (e: unknown): IDirectory => ({ skus: {}, byId: {}, byUpn: {}, complete: false, failStatus: graphStatusOf(e), failMessage: (e as IGraphErr).message || String(e) });
   let skuRes: { value?: ISubscribedSku[] };
   try {
-    skuRes = await graph.api('/subscribedSkus').version('v1.0').get() as { value?: ISubscribedSku[] };
-  } catch {
-    return undefined;
+    skuRes = await graphGet(() => graph.api('/subscribedSkus').version('v1.0').get() as Promise<{ value?: ISubscribedSku[] }>, { retries: PAGE_RETRIES, stopped: () => ctl.stop });
+  } catch (e) {
+    if (e && (e as { stopped?: boolean }).stopped) {
+      return { skus: {}, byId: {}, byUpn: {}, complete: false };
+    }
+    // gedrosselt bzw. Dienst gestört: unvollständig (keine Einzelprüfung bei vielen Personen); sonst fehlt die Berechtigung
+    return isTransient(graphStatusOf(e)) ? failed(e) : undefined;
   }
   const dir: IDirectory = { skus: {}, byId: {}, byUpn: {}, complete: false };
   (skuRes.value || []).forEach(s => {
@@ -444,24 +452,18 @@ async function loadDirectory(graph: MSGraphClientV3, ctl: { stop: boolean; users
   });
   let url: string | undefined = '/users?$select=id,userPrincipalName,assignedLicenses&$top=999';
   for (let n = 0; url && n < USER_PAGE_LIMIT && !ctl.stop; n++) {
-    let page: { value?: IDirUser[]; '@odata.nextLink'?: string } | undefined;
+    let page: { value?: IDirUser[]; '@odata.nextLink'?: string };
     // Seite bei Drosselung bzw. Serverfehlern erneut lesen (gemeinsame Pause) – nicht auf Einzelprüfungen ausweichen
-    for (let attempt = 0; !page; attempt++) {
-      await graphGate();
-      try {
-        page = await graph.api(url).version('v1.0').get() as typeof page;
-      } catch (e) {
-        const status = graphStatusOf(e);
-        if ((status === 429 || status >= 500 || status === 0) && attempt < PAGE_RETRIES && !ctl.stop) {
-          const wait = Math.max(retryAfterFrom((e as { headers?: { get?(name: string): string | null } }).headers, attempt + 1), 5000);
-          if (status === 429) {
-            graphHold(wait);
-          }
-          await sleep(wait);
-          continue;
-        }
-        return dir; // unvollständig – siehe Lizenzprüfung (keine Einzelprüfung bei vielen Personen)
+    try {
+      const pageUrl = url;
+      page = await graphGet(() => graph.api(pageUrl).version('v1.0').get() as Promise<{ value?: IDirUser[]; '@odata.nextLink'?: string }>,
+        { retries: PAGE_RETRIES, stopped: () => ctl.stop });
+    } catch (e) {
+      if (!(e && (e as { stopped?: boolean }).stopped)) {
+        dir.failStatus = graphStatusOf(e);
+        dir.failMessage = (e as IGraphErr).message || String(e);
       }
+      return dir; // unvollständig – siehe Lizenzprüfung (keine Einzelprüfung bei vielen Personen)
     }
     const value = page.value || [];
     for (let i = 0; i < value.length; i++) {
@@ -817,7 +819,8 @@ async function loadImpact(service: DataverseService, graphFactory: MSGraphClient
             // ganzer Batch gedrosselt bzw. Serverfehler: alle Gruppen dieses Pakets später erneut
             part.forEach(r => retry(r));
             if (status === 429) {
-              graphHold(Math.max(wait, 10000));
+              wait = Math.max(wait, waitAfterError(e, 0));
+              graphHold(wait);
             }
             if (wait) {
               await sleep(wait);
@@ -967,8 +970,17 @@ async function loadImpact(service: DataverseService, graphFactory: MSGraphClient
         // Verzeichnis unvollständig (z. B. gedrosselt) und noch viele offen: NICHT auf Einzelprüfungen ausweichen –
         // das wären bis zu 60.000 Abfragen genau dann, wenn Graph ohnehin bremst
         if (!dir.complete && targets.length > BULK_LICENSE_MIN) {
-          warnings.push(`${formatNumber(targets.length)} Personen nicht geprüft – das Benutzerverzeichnis ließ sich nicht vollständig lesen `
-            + '(Microsoft Graph hat gebremst). „Ohne Premium“ ist deshalb zu niedrig. Bitte später „Aktualisieren“.');
+          const st = dir.failStatus;
+          if (st === 401 || st === 403) {
+            lic.state = 'forbidden';
+            lic.problem = dir.failMessage || 'Zugriff verweigert';
+          } else if (st === undefined || isTransient(st)) {
+            warnings.push(`${formatNumber(targets.length)} Personen nicht geprüft – das Benutzerverzeichnis ließ sich nicht vollständig lesen `
+              + '(Microsoft Graph hat gebremst bzw. nicht geantwortet). „Ohne Premium“ ist deshalb zu niedrig. Bitte später „Aktualisieren“.');
+          } else {
+            warnings.push(`${formatNumber(targets.length)} Personen nicht geprüft – das Benutzerverzeichnis ließ sich nicht vollständig lesen `
+              + `(Fehler ${st}: ${dir.failMessage || 'unbekannt'}). „Ohne Premium“ ist deshalb zu niedrig.`);
+          }
           targets = [];
         }
       } else if (targets.length > BULK_LICENSE_MIN) {
@@ -1092,7 +1104,7 @@ async function checkPerUser(graph: MSGraphClientV3, targets: IPremiumUser[], lic
         if ((status === 429 || status >= 500) && attempt < BATCH_RETRIES) {
           // ganzer Batch gedrosselt bzw. Serverfehler: dieses Paket nach der Pause erneut
           send.forEach(u => retry.push(u));
-          wait = Math.max(wait, retryAfterFrom((e as { headers?: { get?(name: string): string | null } }).headers, attempt + 1), 10000);
+          wait = Math.max(wait, waitAfterError(e, attempt));
           throttled = status === 429;
         } else {
           lic.state = status === 403 || status === 401 ? 'forbidden' : 'error';

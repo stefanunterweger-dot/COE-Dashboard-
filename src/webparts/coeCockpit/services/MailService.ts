@@ -5,8 +5,9 @@ const GRAPH = 'https://graph.microsoft.com';
 /**
  * Versand über Microsoft Graph im Namen des angemeldeten Benutzers (POST /me/sendMail) – bewusst über AadHttpClient statt
  * MSGraphClientV3: das Graph-SDK wiederholt POSTs bei 429/503/504 selbst (bis zu 3-mal), zusammen mit der eigenen
- * Wiederholung wären das bis zu 16 Versuche je Mail und bei 503/504 möglicherweise Doppelversand. So gibt es genau eine
- * Wiederholung – nur bei echter Drosselung, nach „Retry-After“.
+ * Wiederholung wären das bis zu 16 Versuche je Mail und bei 503/504 möglicherweise Doppelversand. So gibt es höchstens
+ * 3 Wiederholungen – nur bei echter Drosselung (429 bzw. 503 mit „Retry-After“), nach der angegebenen Wartezeit;
+ * bei 504 und 503 ohne „Retry-After“ keinen Neuversuch (Exchange hat die Mail dann oft schon angenommen).
  * Benötigt die delegierte Berechtigung „Microsoft Graph – Mail.Send“ (SharePoint Admin Center → API-Zugriff).
  * Die Mails liegen danach in „Gesendete Elemente“ des Benutzers; Antworten gehen an ihn.
  */

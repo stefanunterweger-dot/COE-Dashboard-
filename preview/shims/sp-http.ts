@@ -76,7 +76,8 @@ export class MSGraphClientV3 {
         return text ? JSON.parse(text) : {};
       }
       const err = JSON.parse(text || '{}') as { error?: { code?: string; message?: string } };
-      throw { statusCode: res.status, code: err.error && err.error.code, message: err.error && err.error.message, headers: res.headers };
+      // wie der GraphError von SPFx: ohne Antwort-Header (also auch ohne „Retry-After“)
+      throw { statusCode: res.status, code: err.error && err.error.code, message: err.error && err.error.message };
     };
     const send = (version: string, body: unknown): Promise<unknown> => (isPimUrl(full(version)) ? mockPim('POST', full(version), JSON.stringify(body)) : mockGraphPost(full(version), JSON.stringify(body))).then(handle);
     const get = (version: string): Promise<unknown> => (isPimUrl(full(version)) ? mockPim('GET', full(version)) : mockGraphGet(full(version))).then(handle);

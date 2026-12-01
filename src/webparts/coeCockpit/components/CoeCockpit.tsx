@@ -349,6 +349,8 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
    * Lizenzen, Message Center) rechnen nur dann neu – das Graph-Kontingent teilen sich alle SPFx-Lösungen des Tenants.
    */
   const [refreshTick, setRefreshTick] = React.useState<number>(0);
+  /** Rolle wurde aktiv bzw. ist abgelaufen: Ansichten mit „Zugriff verweigert“ bzw. rollenabhängigen Teilen neu laden (keine Graph-Großabfragen) */
+  const [roleTick, setRoleTick] = React.useState<number>(0);
   const refreshEverything = (): void => {
     setReloadTick(t => t + 1);
     setRefreshTick(t => t + 1);
@@ -456,6 +458,7 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
           resetPipelineCache(st.state === 'active' && !!cachedScan && cachedScan.denied > 0);
           dropHostScan();
           setReloadTick(t => t + 1);
+          setRoleTick(t => t + 1);
         }
       },
       (e: Error) => { setRoleStatus({ state: 'unknown', roles: [], checkedAt: new Date(), problem: e.message }); setRoleChecking(false); }
@@ -1623,7 +1626,7 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
       />
     )
     : inMessages
-    ? <MessageCenterView graphFactory={props.msGraphClientFactory} reloadKey={String(refreshTick)} />
+    ? <MessageCenterView graphFactory={props.msGraphClientFactory} reloadKey={String(refreshTick)} roleKey={String(roleTick)} />
     : inPipelineHosts && service
     ? (
       <PipelinesView
@@ -1681,6 +1684,7 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
         ppApi={props.showCopilotCredits ? ppApi : undefined}
         managedField={props.devEnvManagedField}
         reloadKey={String(refreshTick)}
+        pipelinesKey={`${refreshTick}|${roleTick}`}
         onOpenApp={id => openRelated('admin_app', id)}
         loadPipelines={props.showPipelineHosts !== false ? loadPipelines : undefined}
       />

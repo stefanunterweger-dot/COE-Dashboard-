@@ -1,6 +1,6 @@
 import { MSGraphClientFactory, MSGraphClientV3 } from '@microsoft/sp-http';
 import { browserCacheGet, browserCacheSet, skuName } from './premiumLicensing';
-import { graphGate, graphHold, graphStatusOf, retryAfterFrom } from '../utils/graphThrottle';
+import { graphGate, graphGet, graphStatusOf, isTransient, LOW_PRIORITY } from '../utils/graphThrottle';
 
 /**
  * „Lizenzen je Benutzer“: live aus Microsoft Graph (nicht im CoE).
@@ -49,6 +49,8 @@ export interface IUserLicenseData {
   loadedAt: Date;
   /** true = Zwischenstand: nur die Lizenzen aus subscribedSkus, Benutzer werden noch gelesen */
   partial?: boolean;
+  /** true = unvollständig wegen Drosselung/Störung – wird nicht als „Stand“ im Browser gespeichert */
+  degraded?: boolean;
 }
 
 export class LicenseLoadError extends Error {
@@ -151,7 +153,8 @@ export function loadUserLicenses(factory: MSGraphClientFactory, onProgress?: (us
   store.at = Date.now();
   store.key = reloadKey !== undefined ? reloadKey : store.key;
   store.promise = p;
-  p.then(d => { browserCacheSet(CACHE_KEY, d).catch(() => undefined); }, () => resetUserLicenseCache());
+  // nur vollständige Ergebnisse als „Stand“ merken – ein gedrosseltes bliebe sonst bis zu 60 Minuten stehen
+  p.then(d => { if (!d.degraded) { browserCacheSet(CACHE_KEY, d).catch(() => undefined); } }, () => resetUserLicenseCache());
   return p;
 }
 
@@ -159,7 +162,7 @@ async function load(factory: MSGraphClientFactory, onProgress?: (users: number) 
   const graph: MSGraphClientV3 = await factory.getClient('3');
   // Lizenzen (gekauft/verbraucht) parallel zur ersten Benutzerseite – unabhängig von den Benutzern
   let usersDone = false;
-  const skuP: Promise<{ list?: ISubscribedSku[]; error?: unknown }> = graph.api('/subscribedSkus').version('v1.0').get()
+  const skuP: Promise<{ list?: ISubscribedSku[]; error?: unknown }> = graphGet(() => graph.api('/subscribedSkus').version('v1.0').get() as Promise<{ value?: ISubscribedSku[] }>)
     .then((res: { value?: ISubscribedSku[] }) => ({ list: res.value || [] }), (error: unknown) => ({ error }));
   if (onSkus) {
     skuP.then(r => {
@@ -177,24 +180,13 @@ async function load(factory: MSGraphClientFactory, onProgress?: (users: number) 
   let pages = 0;
   try {
     while (url && pages < 200) {
-      let page: { value?: { [k: string]: unknown }[]; '@odata.nextLink'?: string } | undefined;
+      let page: { value?: { [k: string]: unknown }[]; '@odata.nextLink'?: string };
       // bei Drosselung bzw. Serverfehlern dieselbe Seite nach der gemeinsamen Pause erneut lesen
-      for (let attempt = 0; !page; attempt++) {
-        await graphGate();
-        try {
-          page = await graph.api(url).version('v1.0').get() as typeof page;
-        } catch (e) {
-          const status = graphStatusOf(e);
-          if ((status === 429 || status >= 500) && attempt < 3) {
-            const wait = Math.max(retryAfterFrom((e as { headers?: { get?(name: string): string | null } }).headers, attempt + 1), 5000);
-            if (status === 429) {
-              graphHold(wait);
-            }
-            await new Promise<void>(resolve => setTimeout(resolve, wait));
-            continue;
-          }
-          throw graphError(e, 'Benutzer konnten nicht gelesen werden');
-        }
+      try {
+        const pageUrl = url;
+        page = await graphGet(() => graph.api(pageUrl).version('v1.0').get() as Promise<{ value?: { [k: string]: unknown }[]; '@odata.nextLink'?: string }>);
+      } catch (e) {
+        throw graphError(e, 'Benutzer konnten nicht gelesen werden');
       }
       const value = page.value || [];
       for (let i = 0; i < value.length; i++) {
@@ -225,10 +217,16 @@ async function load(factory: MSGraphClientFactory, onProgress?: (users: number) 
   // Namen und Mengen: subscribedSkus, sonst licenseDetails einzelner Benutzer
   let skuSource: IUserLicenseData['skuSource'] = 'ids';
   let skuProblem: string | undefined;
+  let degraded = false;
   const sub = await skuP;
   if (sub.list) {
     applySubscribed(skus, sub.list);
     skuSource = 'subscribedSkus';
+  } else if (isTransient(graphStatusOf(sub.error))) {
+    // gedrosselt bzw. gestört – keine Berechtigungsfrage und keine Ersatzabfragen (das wäre nur mehr Last)
+    skuProblem = 'Gekaufte und freie Lizenzen gerade nicht lesbar – Microsoft Graph bremst bzw. antwortet nicht. Angezeigt werden die Lizenz-IDs; '
+      + 'bitte später „Aktualisieren“.';
+    degraded = true;
   } else {
     skuProblem = 'Gekaufte und freie Lizenzen nicht lesbar: Microsoft Graph „subscribedSkus“ braucht zusätzlich „Organization.Read.All“ (Skript -Licenses). Die Namen der Lizenzen kommen aus den Lizenzdetails der Benutzer.';
     // je Lizenz einen Benutzer nehmen und dessen licenseDetails lesen (Pakete à 20, höchstens 4 gleichzeitig)
@@ -244,8 +242,9 @@ async function load(factory: MSGraphClientFactory, onProgress?: (users: number) 
       const worker = async (): Promise<void> => {
         while (next < parts.length) {
           const part = parts[next++];
+          await graphGate();
           const batch = await graph.api('/$batch').version('v1.0').post({
-            requests: part.map((id, n) => ({ id: String(n), method: 'GET', url: `/users/${id}/licenseDetails?$select=skuId,skuPartNumber` }))
+            requests: part.map((id, n) => ({ id: String(n), method: 'GET', url: `/users/${id}/licenseDetails?$select=skuId,skuPartNumber`, headers: LOW_PRIORITY }))
           }) as { responses?: { status: number; body?: { value?: { skuId?: string; skuPartNumber?: string }[] } }[] };
           (batch.responses || []).forEach(r => {
             if (r.status === 200 && r.body && r.body.value) {
@@ -260,15 +259,21 @@ async function load(factory: MSGraphClientFactory, onProgress?: (users: number) 
         }
       };
       const workers: Promise<void>[] = [];
-      for (let k = 0; k < Math.min(4, parts.length); k++) {
+      for (let k = 0; k < Math.min(2, parts.length); k++) {
         workers.push(worker());
       }
       await Promise.all(workers);
-      skuSource = 'licenseDetails';
+      // gedrosselte Einzelantworten nicht still als Erfolg zählen
+      const unnamed = Object.keys(skus).some(id => !skus[id].part);
+      skuSource = unnamed ? 'ids' : 'licenseDetails';
+      if (unnamed) {
+        skuProblem = 'Namen einzelner Lizenzen nicht lesbar (Microsoft Graph bremst bzw. Fehler) – angezeigt werden teils die Lizenz-IDs.';
+        degraded = true;
+      }
     } catch {
       skuProblem = 'Namen der Lizenzen nicht lesbar – angezeigt werden die Lizenz-IDs.';
     }
   }
   nameSkus(skus);
-  return { users, skus, skuSource, skuProblem, truncated, loadedAt: new Date() };
+  return { users, skus, skuSource, skuProblem, truncated, loadedAt: new Date(), degraded: degraded || undefined };
 }

@@ -32,6 +32,8 @@ export interface IPremiumViewProps {
   onOpenApp: (appId: string) => void;
   /** Pipelines aller Hosts (Environments, die Ziel einer Pipeline sind, müssen Managed bleiben) */
   loadPipelines?: () => Promise<IPipelineIndex>;
+  /** ändert sich bei „Aktualisieren“ und nach einem Rollenwechsel – dann werden (nur) die Pipelines neu gelesen */
+  pipelinesKey?: string;
 }
 
 // Zwischenspeicher über Ansichtswechsel hinweg (zusätzlich IndexedDB über das Neuladen der Seite hinweg)
@@ -258,7 +260,7 @@ export const PremiumView: React.FC<IPremiumViewProps> = props => {
     props.loadPipelines().then(ix => { if (alive) { setPipes(ix); setPipeState('ready'); } },
       (e: Error) => { if (alive) { setPipeProblem(e.message); setPipeState('error'); } });
     return () => { alive = false; };
-  }, [props.loadPipelines, props.reloadKey, hasData]);
+  }, [props.loadPipelines, props.pipelinesKey, hasData]);
 
   // ---------- Ansichtsmodell: einmal je Ergebnis ----------
   const vm = React.useMemo(() => {

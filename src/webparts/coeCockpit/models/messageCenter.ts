@@ -1,5 +1,5 @@
 import { MSGraphClientFactory, MSGraphClientV3 } from '@microsoft/sp-http';
-import { graphGate, graphHold, retryAfterFrom } from '../utils/graphThrottle';
+import { graphGate, graphHold, waitAfterError } from '../utils/graphThrottle';
 
 /**
  * „Was ändert Microsoft?“: Meldungen aus dem Microsoft 365 Message Center (Microsoft Graph
@@ -66,14 +66,14 @@ async function load(factory: MSGraphClientFactory): Promise<IMcData> {
   for (let page = 0; url && page < 30; page++) {
     let res: { value?: { [k: string]: unknown }[]; '@odata.nextLink'?: string };
     // gemeinsame Pause nach einer Drosselung (das Message-Center-Kontingent – 800 Abfragen je Stunde – teilen sich alle SPFx-Lösungen)
-    await graphGate();
+    await graphGate('serviceComms');
     try {
       res = await graph.api(url).version('v1.0').get() as typeof res;
     } catch (e) {
       const err = (e || {}) as { statusCode?: number; message?: string; headers?: { get?(name: string): string | null } };
       const msg = err.message || String(e);
       if (err.statusCode === 429) {
-        graphHold(retryAfterFrom(err.headers, 2));
+        graphHold(waitAfterError(e, 1), 'serviceComms');
         throw new MessageLoadError('Microsoft Graph bremst gerade (das Message-Center-Kontingent teilen sich alle SharePoint-Webparts im Tenant: 800 Abfragen je Stunde). '
           + 'Bitte später erneut versuchen.', 'failed', msg);
       }

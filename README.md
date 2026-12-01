@@ -98,8 +98,10 @@ Ausgelegt und getestet für etwa 600 Environments und 60.000 Benutzer:
     auf Einzelprüfungen aus (das wären bis zu 60.000 Abfragen), sondern weist die Personen als „nicht geprüft“ aus;
   - die Lizenz-Optimierung weicht bei Drosselung nicht mehr auf das Laden aller Benutzer aus, höchstens 2 Lizenzarten gleichzeitig;
   - Februar-Auswertung, Lizenzen, Lizenz-Optimierung und Message Center laden nur bei „Aktualisieren“ (bzw. Februar-Auswertung ab 12 h,
-    Lizenzen je Benutzer ab 60 Minuten Alter) neu – nicht nach jeder Aktion oder PIM-Aktivierung;
-  - Mails gehen über `AadHttpClient` mit genau einer Wiederholung (nur bei 429), im Abstand von 2,5 s – kein Doppelversand bei Zeitüberschreitung.
+    Lizenzen je Benutzer ab 60 Minuten Alter) neu – nicht nach jeder Aktion oder PIM-Aktivierung (das Message Center nach einer
+    PIM-Aktivierung nur, wenn es vorher keinen Zugriff hatte);
+  - Mails gehen über `AadHttpClient` im Abstand von 2,5 s, mit höchstens 3 Wiederholungen und nur bei echter Drosselung (429 bzw. 503 mit
+    „Retry-After“) – bei 504 bzw. 503 ohne „Retry-After“ kein Neuversuch, also kein Doppelversand bei Zeitüberschreitung.
   Prüfen im Tenant: Microsoft Graph Activity Logs (Log Analytics, Statuscode 429, App „SharePoint Online Web Client Extensibility“) bzw.
   in den Browser-Entwicklertools die Antwort-Header `x-ms-resource-unit` und `x-ms-throttle-limit-percentage`.
 - **Lizenzen je Benutzer, Copilot-Credits, Dataverse-Speicher:** gespeicherter Stand bzw. Lizenzübersicht sofort, Rest im Hintergrund;
