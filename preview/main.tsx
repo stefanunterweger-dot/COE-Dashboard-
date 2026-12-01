@@ -72,6 +72,8 @@ const environments = DATABASES[0].tables.admin_environment.rows.filter(r => !r.a
 
 // Versandprotokoll: ein Developer-Environment hat ein anderer Admin schon vor zwei Tagen verständigt
 const seededEnv = environments.filter(r => r.admin_environmentsku === 'Developer' && r.admin_governanceprotectionlevel === 'Basic' && r.admin_environmentruntimestate === 'Enabled' && Number(r.admin_numberofapps) > 0)[0];
+// nur für Tests: Environment-Datensätze des simulierten CoE (z. B. Typ ändern, bevor eine Tabelle lädt)
+(window as unknown as { __coeEnvRows?: unknown[] }).__coeEnvRows = environments;
 // nur für Tests: Name → Environment-ID
 (window as unknown as { __coeEnvIds?: { [name: string]: string } }).__coeEnvIds = environments.reduce((m, r) => { m[String(r.admin_displayname)] = String(r.admin_environmentid).toLowerCase(); return m; }, {} as { [name: string]: string });
 if (seededEnv) {
