@@ -53,6 +53,8 @@ export interface IUserLicenseData {
   degraded?: boolean;
   /** Anzahl Lizenzarten ohne Namen (nur Lizenz-ID bekannt) */
   unnamed?: number;
+  /** Beginn des Ladens (ms) – ein „Aktualisieren“ danach verlangt einen neueren Stand */
+  startedAt?: number;
 }
 
 export class LicenseLoadError extends Error {
@@ -151,7 +153,8 @@ export function loadUserLicenses(factory: MSGraphClientFactory, onProgress?: (us
   if (cached) {
     return cached;
   }
-  const p = load(factory, onProgress, onSkus);
+  const startedAt = Date.now();
+  const p = load(factory, onProgress, onSkus).then(d => { d.startedAt = startedAt; return d; });
   store.at = Date.now();
   store.key = reloadKey !== undefined ? reloadKey : store.key;
   store.promise = p;

@@ -93,8 +93,9 @@ export const UserLicensesView: React.FC<IUserLicensesViewProps> = props => {
       }
       if (hit) {
         setData(prev => prev || hit.value);
-        // „Aktualisieren“ im Cockpit nach diesem Stand gedrückt? Dann immer neu laden
-        const explicit = (props.refreshAt || 0) > hit.at;
+        // „Aktualisieren“ im Cockpit nach dem Beginn dieses Stands gedrückt? Dann immer neu laden
+        // (Beginn statt Speicherzeit: ein Laden, das schon vor „Aktualisieren“ lief, gilt nicht als aktuell)
+        const explicit = (props.refreshAt || 0) > (hit.value.startedAt || hit.at);
         if (!explicit && Date.now() - hit.at < AUTO_RELOAD_MS) {
           setLoading(false);
           return;

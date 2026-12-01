@@ -554,9 +554,20 @@ async function loadImpact(service: DataverseService, graphFactory: MSGraphClient
     { field: 'admin_creationtime', from: new Date(since), to: new Date(Date.now() + 86400000) },
     (done, total) => { bg.auditDone = done; bg.auditTotal = total; report(); }, runCtl
   ).then(pairs => ({ pairs }), (e: Error) => ({ error: e && e.message ? e.message : String(e) }));
+  // „Verweigert“ (401/403) heißt hier: Rolle fehlt – nur dann lohnt nach einer Rollenaktivierung eine Neuauswertung;
+  // andere Fehler (Freigabe fehlt, Drosselung, Dienst gestört) werden mit ihrer eigenen Meldung genannt
   let payGoMissing = false;
+  let payGoProblem = '';
   const payGoP: Promise<{ [envId: string]: string }> = opts.payGo
-    ? opts.payGo().catch(() => { payGoMissing = true; return {}; })
+    ? opts.payGo().catch((e: unknown) => {
+      const err = (e || {}) as { kind?: string; status?: number; message?: string };
+      if (err.kind === 'forbidden' || err.status === 401 || err.status === 403) {
+        payGoMissing = true;
+      } else {
+        payGoProblem = err.message || String(e);
+      }
+      return {};
+    })
     : Promise.resolve({});
 
   // ---------- 1. Managed Environments (gleiche Spalte wie „Betroffen ab 15.12.“) ----------
@@ -1005,9 +1016,12 @@ async function loadImpact(service: DataverseService, graphFactory: MSGraphClient
   // ---------- 7. Pay-as-you-go (Power Apps) je Environment – lief seit Beginn parallel ----------
   const payGo = await payGoP;
   (opts.payGoWarnings || []).forEach(w => warnings.push(w));
+  const payGoEffect = 'über Pay-as-you-go gedeckte Environments gelten hier als nicht gedeckt, „Ohne Premium“ kann zu hoch sein.';
   if (payGoMissing) {
-    warnings.push('Pay-as-you-go-Abrechnungspläne nicht lesbar (z. B. ohne aktive Rolle Power Platform Administrator) – über Pay-as-you-go gedeckte '
-      + 'Environments gelten hier als nicht gedeckt, „Ohne Premium“ kann zu hoch sein. Nach dem Aktivieren der Rolle wird neu ausgewertet.');
+    warnings.push(`Pay-as-you-go-Abrechnungspläne nicht lesbar – dafür ist die aktive Rolle Power Platform Administrator nötig; ${payGoEffect} `
+      + (opts.roleActive ? 'Ist die Rolle gerade erst aktiviert, in 1–2 Minuten „Aktualisieren“.' : 'Nach dem Aktivieren der Rolle wird neu ausgewertet.'));
+  } else if (payGoProblem) {
+    warnings.push(`Pay-as-you-go-Abrechnungspläne nicht lesbar (${payGoProblem}) – ${payGoEffect}`);
   }
 
   // ---------- 8. Zusammenfassen: ein Durchlauf über alle Zugriffe (Stempel je App und Environment) ----------
