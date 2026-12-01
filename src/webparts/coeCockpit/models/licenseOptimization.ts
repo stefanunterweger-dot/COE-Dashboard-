@@ -92,7 +92,7 @@ function inBackground<T>(job: () => Promise<T>): Promise<T> {
 const LAUNCH_FILTER = "admin_operation eq 'LaunchPowerApp'";
 
 type PremiumSku = IOptData['skus'][0];
-interface IHolders { users: ILicUser[]; skus: PremiumSku[]; skuSource: IUserLicenseData['skuSource']; loadedAt: Date }
+interface IHolders { users: ILicUser[]; skus: PremiumSku[]; skuSource: IUserLicenseData['skuSource']; loadedAt: Date; unnamed?: number }
 interface IPart<T> { value?: T; problems: string[] }
 
 function message(e: unknown): string {
@@ -126,7 +126,7 @@ function holdersFromAll(lic: IUserLicenseData): IHolders {
     .map(s => ({ id: s.id, part: s.part, name: s.name, kind: PREMIUM_SKUS[s.part].kind })).sort(byName);
   const premium: { [id: string]: boolean } = {};
   skus.forEach(s => { premium[s.id] = true; });
-  return { users: lic.users.filter(u => u.skus.some(id => !!premium[id])), skus, skuSource: lic.skuSource, loadedAt: lic.loadedAt };
+  return { users: lic.users.filter(u => u.skus.some(id => !!premium[id])), skus, skuSource: lic.skuSource, loadedAt: lic.loadedAt, unnamed: lic.unnamed };
 }
 
 /**
@@ -349,6 +349,8 @@ export function startLicenseOptimization(service: DataverseService, graph: MSGra
     const problems: string[] = [];
     if (lic.skuSource === 'ids') {
       problems.push('Namen der Lizenzen nicht lesbar – Premium-Lizenzen können nicht erkannt werden.');
+    } else if (lic.unnamed) {
+      problems.push(`Namen von ${lic.unnamed} Lizenzart(en) nicht lesbar – ist darunter eine Premium-Lizenz, fehlen deren Inhaber hier.`);
     }
     [pairsR, lastR, appsR, flowsR].forEach(r => r.problems.forEach(p => problems.push(p)));
     const pairs = pairsR.value;

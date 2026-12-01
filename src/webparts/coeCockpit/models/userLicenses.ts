@@ -1,6 +1,6 @@
 import { MSGraphClientFactory, MSGraphClientV3 } from '@microsoft/sp-http';
 import { browserCacheGet, browserCacheSet, skuName } from './premiumLicensing';
-import { graphGate, graphGet, graphStatusOf, isTransient, LOW_PRIORITY } from '../utils/graphThrottle';
+import { graphGate, graphGet, graphHold, graphStatusOf, isTransient, LOW_PRIORITY, retryAfterFrom } from '../utils/graphThrottle';
 
 /**
  * „Lizenzen je Benutzer“: live aus Microsoft Graph (nicht im CoE).
@@ -51,6 +51,8 @@ export interface IUserLicenseData {
   partial?: boolean;
   /** true = unvollständig wegen Drosselung/Störung – wird nicht als „Stand“ im Browser gespeichert */
   degraded?: boolean;
+  /** Anzahl Lizenzarten ohne Namen (nur Lizenz-ID bekannt) */
+  unnamed?: number;
 }
 
 export class LicenseLoadError extends Error {
@@ -228,7 +230,10 @@ async function load(factory: MSGraphClientFactory, onProgress?: (users: number) 
       + 'bitte später „Aktualisieren“.';
     degraded = true;
   } else {
-    skuProblem = 'Gekaufte und freie Lizenzen nicht lesbar: Microsoft Graph „subscribedSkus“ braucht zusätzlich „Organization.Read.All“ (Skript -Licenses). Die Namen der Lizenzen kommen aus den Lizenzdetails der Benutzer.';
+    // Berechtigungshinweis bleibt immer stehen – Probleme beim Ersatzweg werden angehängt, nicht stattdessen gezeigt
+    const permissionHint = 'Gekaufte und freie Lizenzen nicht lesbar: Microsoft Graph „subscribedSkus“ braucht zusätzlich „Organization.Read.All“ (Skript -Licenses). Die Namen der Lizenzen kommen aus den Lizenzdetails der Benutzer.';
+    skuProblem = permissionHint;
+    let transientFail = false;
     // je Lizenz einen Benutzer nehmen und dessen licenseDetails lesen (Pakete à 20, höchstens 4 gleichzeitig)
     const probe: { [userId: string]: true } = {};
     Object.keys(skus).filter(id => !skus[id].part).forEach(id => { if (sample[id]) { probe[sample[id]] = true; } });
@@ -245,7 +250,7 @@ async function load(factory: MSGraphClientFactory, onProgress?: (users: number) 
           await graphGate();
           const batch = await graph.api('/$batch').version('v1.0').post({
             requests: part.map((id, n) => ({ id: String(n), method: 'GET', url: `/users/${id}/licenseDetails?$select=skuId,skuPartNumber`, headers: LOW_PRIORITY }))
-          }) as { responses?: { status: number; body?: { value?: { skuId?: string; skuPartNumber?: string }[] } }[] };
+          }) as { responses?: { status: number; headers?: { [h: string]: string }; body?: { value?: { skuId?: string; skuPartNumber?: string }[] } }[] };
           (batch.responses || []).forEach(r => {
             if (r.status === 200 && r.body && r.body.value) {
               r.body.value.forEach(l => {
@@ -254,6 +259,11 @@ async function load(factory: MSGraphClientFactory, onProgress?: (users: number) 
                   skus[id].part = String(l.skuPartNumber || '');
                 }
               });
+            } else if (isTransient(r.status)) {
+              transientFail = true;
+              if (r.status === 429) {
+                graphHold(retryAfterFrom(r.headers, 1));
+              }
             }
           });
         }
@@ -263,17 +273,23 @@ async function load(factory: MSGraphClientFactory, onProgress?: (users: number) 
         workers.push(worker());
       }
       await Promise.all(workers);
-      // gedrosselte Einzelantworten nicht still als Erfolg zählen
-      const unnamed = Object.keys(skus).some(id => !skus[id].part);
-      skuSource = unnamed ? 'ids' : 'licenseDetails';
-      if (unnamed) {
-        skuProblem = 'Namen einzelner Lizenzen nicht lesbar (Microsoft Graph bremst bzw. Fehler) – angezeigt werden teils die Lizenz-IDs.';
-        degraded = true;
+      // fehlende Namen nicht still als Erfolg zählen; „ids“ nur, wenn gar kein Name ermittelt wurde
+      const named = Object.keys(skus).some(id => !!skus[id].part);
+      skuSource = named ? 'licenseDetails' : 'ids';
+      if (Object.keys(skus).some(id => !skus[id].part)) {
+        skuProblem = permissionHint + (transientFail
+          ? ' Namen einzelner Lizenzen gerade nicht lesbar (Microsoft Graph bremst) – dort steht die Lizenz-ID; bitte später „Aktualisieren“.'
+          : ' Namen einzelner Lizenzen nicht ermittelbar – dort steht die Lizenz-ID.');
+        // nur bei Drosselung/Störung nicht als Stand speichern – ein dauerhaftes Problem würde sonst jedes Öffnen neu laden
+        degraded = transientFail;
       }
-    } catch {
-      skuProblem = 'Namen der Lizenzen nicht lesbar – angezeigt werden die Lizenz-IDs.';
+    } catch (e) {
+      skuSource = 'ids';
+      skuProblem = permissionHint + ' Namen der Lizenzen gerade nicht lesbar – angezeigt werden die Lizenz-IDs.';
+      degraded = isTransient(graphStatusOf(e));
     }
   }
+  const unnamed = Object.keys(skus).filter(id => !skus[id].part).length;
   nameSkus(skus);
-  return { users, skus, skuSource, skuProblem, truncated, loadedAt: new Date(), degraded: degraded || undefined };
+  return { users, skus, skuSource, skuProblem, truncated, loadedAt: new Date(), degraded: degraded || undefined, unnamed: unnamed || undefined };
 }
