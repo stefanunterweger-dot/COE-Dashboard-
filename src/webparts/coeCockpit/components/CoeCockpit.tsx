@@ -344,6 +344,15 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
   const [data, setData] = React.useState<{ [key: string]: ITableState }>({});
   const [kpis, setKpis] = React.useState<{ [key: string]: IKpiState }>({});
   const [reloadTick, setReloadTick] = React.useState<number>(0);
+  /**
+   * Nur ausdrückliches „Aktualisieren“ (nicht nach Aktionen oder PIM-Wechsel): die Graph-lastigen Ansichten (Februar-Auswertung,
+   * Lizenzen, Message Center) rechnen nur dann neu – das Graph-Kontingent teilen sich alle SPFx-Lösungen des Tenants.
+   */
+  const [refreshTick, setRefreshTick] = React.useState<number>(0);
+  const refreshEverything = (): void => {
+    setReloadTick(t => t + 1);
+    setRefreshTick(t => t + 1);
+  };
   const ppApi = React.useMemo(() => new PowerPlatformApiService(props.aadHttpClientFactory), [props.aadHttpClientFactory]);
   const [search, setSearch] = React.useState<string>('');
   const [filters, setFilters] = React.useState<{ [field: string]: IColumnFilter }>({});
@@ -378,8 +387,8 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
   /** Environments für den Serienversand (Panel offen, solange gesetzt). */
   const [bulkRecords, setBulkRecords] = React.useState<IRecord[] | undefined>(undefined);
   const mailService = React.useMemo(
-    () => (props.notifyAutoSend ? new MailService(props.msGraphClientFactory) : undefined),
-    [props.notifyAutoSend, props.msGraphClientFactory]
+    () => (props.notifyAutoSend ? new MailService(props.aadHttpClientFactory) : undefined),
+    [props.notifyAutoSend, props.aadHttpClientFactory]
   );
   const accentColor = String((themeVars as { [k: string]: unknown })['--coe-accent'] || '#0f6cbd');
   // Cockpit-Aktionen (Aufträge in der SharePoint-Liste, ausgeführt von einem Flow)
@@ -1263,7 +1272,7 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
           {anyDenied && <div className={styles.accessHint}>{ADMIN_ROLE_HINT}</div>}
         </div>
         <div className={styles.accessActions}>
-          <DefaultButton text="Erneut prüfen" iconProps={{ iconName: 'Refresh' }} onClick={() => setReloadTick(t => t + 1)} />
+          <DefaultButton text="Erneut prüfen" iconProps={{ iconName: 'Refresh' }} onClick={refreshEverything} />
           <IconButton iconProps={{ iconName: 'Cancel' }} ariaLabel="Hinweis ausblenden" title="Hinweis ausblenden" onClick={() => setAccessDismissed(true)} />
         </div>
       </div>
@@ -1614,7 +1623,7 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
       />
     )
     : inMessages
-    ? <MessageCenterView graphFactory={props.msGraphClientFactory} reloadKey={String(reloadTick)} />
+    ? <MessageCenterView graphFactory={props.msGraphClientFactory} reloadKey={String(refreshTick)} />
     : inPipelineHosts && service
     ? (
       <PipelinesView
@@ -1644,7 +1653,7 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
     : inStorage && service
     ? <StorageView service={service} ppApi={ppApi} reloadKey={String(reloadTick)} onOpenEnvironment={id => openRelated('admin_environment', id)} />
     : inLicenseOpt && service
-    ? <LicenseOptimizationView service={service} graphFactory={props.msGraphClientFactory} reloadKey={String(reloadTick)} />
+    ? <LicenseOptimizationView service={service} graphFactory={props.msGraphClientFactory} reloadKey={String(refreshTick)} />
     : inOrphans && service
     ? (
       <OrphansView
@@ -1663,7 +1672,7 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
       />
     )
     : inUserLicenses
-    ? <UserLicensesView graphFactory={props.msGraphClientFactory} reloadKey={String(reloadTick)} />
+    ? <UserLicensesView graphFactory={props.msGraphClientFactory} reloadKey={String(refreshTick)} />
     : inPremium && service
     ? (
       <PremiumView
@@ -1671,7 +1680,7 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
         graphFactory={props.msGraphClientFactory}
         ppApi={props.showCopilotCredits ? ppApi : undefined}
         managedField={props.devEnvManagedField}
-        reloadKey={String(reloadTick)}
+        reloadKey={String(refreshTick)}
         onOpenApp={id => openRelated('admin_app', id)}
         loadPipelines={props.showPipelineHosts !== false ? loadPipelines : undefined}
       />
@@ -1860,7 +1869,7 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
           <p className={styles.stateText}>{state.errorHint}</p>
           <p className={`${styles.stateText} ${styles.mono}`}>{state.error}</p>
           <div className={styles.stateActions}>
-            <DefaultButton text="Erneut versuchen" iconProps={{ iconName: 'Refresh' }} onClick={() => setReloadTick(t => t + 1)} />
+            <DefaultButton text="Erneut versuchen" iconProps={{ iconName: 'Refresh' }} onClick={refreshEverything} />
           </div>
         </div>
       );
@@ -2410,7 +2419,7 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
             )}
             {service && (
               <TooltipHost content="Daten neu laden">
-                <IconButton iconProps={{ iconName: 'Refresh' }} ariaLabel="Aktualisieren" onClick={() => setReloadTick(t => t + 1)} disabled={loading} />
+                <IconButton iconProps={{ iconName: 'Refresh' }} ariaLabel="Aktualisieren" onClick={refreshEverything} disabled={loading} />
               </TooltipHost>
             )}
             {isEditMode && (

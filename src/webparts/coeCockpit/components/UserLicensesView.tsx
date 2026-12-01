@@ -33,6 +33,11 @@ const QUICK_TEST: { [q in Quick]: (u: ILicUser) => boolean } = {
   guestLicensed: u => u.guest && u.skus.length > 0
 };
 
+/** Gespeicherter Stand (Browser) gilt so lange als aktuell – erst danach wird beim Öffnen automatisch neu geladen (60.000 Benutzer) */
+const AUTO_RELOAD_MS = 60 * 60000;
+/** zuletzt gesehener Zähler von „Aktualisieren“ im Cockpit – ändert er sich, wird neu geladen */
+let seenReloadKey: string | undefined;
+
 export const UserLicensesView: React.FC<IUserLicensesViewProps> = props => {
   const [data, setData] = React.useState<IUserLicenseData | undefined>(undefined);
   /** Lizenzen aus subscribedSkus, solange die Benutzer noch gelesen werden (nur ohne gespeichertes Ergebnis) */
@@ -75,11 +80,15 @@ export const UserLicensesView: React.FC<IUserLicensesViewProps> = props => {
   };
   React.useEffect(() => {
     let alive = true;
+    // „Aktualisieren“ im Cockpit gedrückt (Zähler geändert)? Dann immer neu laden
+    const explicit = seenReloadKey !== undefined && seenReloadKey !== props.reloadKey;
+    seenReloadKey = props.reloadKey;
     if (peekUserLicenses(props.reloadKey)) {
       start(false); // frisch im Modulspeicher
       return;
     }
-    // Letztes Ergebnis aus dem Browser sofort zeigen, im Hintergrund neu laden
+    // Letztes Ergebnis aus dem Browser sofort zeigen; neu geladen wird nur, wenn es älter als 60 Minuten ist
+    // (oder nach „Aktualisieren“) – nicht bei jedem Öffnen der Seite (schont das gemeinsame Graph-Kontingent)
     setLoading(true);
     readCachedUserLicenses().then(hit => {
       if (!alive) {
@@ -87,6 +96,10 @@ export const UserLicensesView: React.FC<IUserLicensesViewProps> = props => {
       }
       if (hit) {
         setData(prev => prev || hit.value);
+        if (!explicit && Date.now() - hit.at < AUTO_RELOAD_MS) {
+          setLoading(false);
+          return;
+        }
       }
       start(false);
     }, () => { if (alive) { start(false); } });

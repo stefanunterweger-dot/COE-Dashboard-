@@ -3,6 +3,7 @@ import { DataverseService } from '../services/DataverseService';
 import { daysAgoIso } from './overview';
 import { skuName } from './premiumLicensing';
 import { graphError, ILicUser, IUserLicenseData, loadUserLicenses, peekUserLicenses, toLicUser, USER_FIELDS } from './userLicenses';
+import { graphGate, graphHold, graphStatusOf, retryAfterFrom } from '../utils/graphThrottle';
 
 /**
  * Lizenz-Optimierung: Wer hat eine Power-Platform-Premium-Lizenz (live aus Microsoft Graph), nutzt sie aber nicht?
@@ -156,15 +157,40 @@ async function loadHolders(factory: MSGraphClientFactory, reloadKey: string | un
     return { id: String(s.skuId || '').toLowerCase(), part, name: skuName(part), kind: PREMIUM_SKUS[part].kind };
   }).filter(s => !!s.id).sort(byName);
   const byId: { [id: string]: ILicUser } = {};
+  /** Eine Seite lesen – bei Drosselung bzw. Serverfehlern nach der gemeinsamen Pause erneut (nicht ausweichen) */
+  const getPage = async (url: string, advanced: boolean): Promise<{ value?: { [k: string]: unknown }[]; '@odata.nextLink'?: string }> => {
+    for (let attempt = 0; ; attempt++) {
+      await graphGate();
+      try {
+        const req = graph.api(url).version('v1.0');
+        return await (advanced ? req.header('ConsistencyLevel', 'eventual') : req).get() as { value?: { [k: string]: unknown }[]; '@odata.nextLink'?: string };
+      } catch (e) {
+        const status = graphStatusOf(e);
+        if ((status === 429 || status >= 500) && attempt < 3) {
+          const wait = Math.max(retryAfterFrom((e as { headers?: { get?(name: string): string | null } }).headers, attempt + 1), 5000);
+          if (status === 429) {
+            graphHold(wait);
+          }
+          await new Promise<void>(resolve => setTimeout(resolve, wait));
+          continue;
+        }
+        throw e;
+      }
+    }
+  };
+  /** Drosselung, Serverfehler und fehlende Rechte: nicht auf teurere Abfragen ausweichen */
+  const noFallback = (e: unknown): boolean => {
+    const status = graphStatusOf(e);
+    return status === 401 || status === 403 || status === 429 || status >= 500;
+  };
   const readAll = async (skuId: string, advanced: boolean): Promise<void> => {
-    // Standardfilter; lehnt Graph ihn ab, mit „ConsistencyLevel: eventual“ (erweiterte Abfrage)
+    // Standardfilter; lehnt Graph ihn ab (z. B. 400), mit „ConsistencyLevel: eventual“ (erweiterte Abfrage)
     let url: string | undefined = `/users?$filter=assignedLicenses/any(x:x/skuId eq ${skuId})&$select=${USER_FIELDS}&$top=999${advanced ? '&$count=true' : ''}`;
     for (let pages = 0; url; pages++) {
       if (pages >= 200) {
         throw new Error('Zu viele Seiten');
       }
-      const req = graph.api(url).version('v1.0');
-      const page = await (advanced ? req.header('ConsistencyLevel', 'eventual') : req).get() as { value?: { [k: string]: unknown }[]; '@odata.nextLink'?: string };
+      const page = await getPage(url, advanced);
       (page.value || []).forEach(raw => {
         const u = toLicUser(raw);
         byId[u.id] = u;
@@ -173,15 +199,23 @@ async function loadHolders(factory: MSGraphClientFactory, reloadKey: string | un
     }
   };
   try {
-    await Promise.all(skus.map(s => readAll(s.id, false).catch((e: { statusCode?: number }) => {
-      if (e && (e.statusCode === 401 || e.statusCode === 403)) {
-        throw e;
+    // höchstens 2 Lizenzarten gleichzeitig (gemeinsames Graph-Kontingent aller SPFx-Lösungen)
+    let next = 0;
+    const worker = async (): Promise<void> => {
+      while (next < skus.length) {
+        const s = skus[next++];
+        await readAll(s.id, false).catch((e: unknown) => {
+          if (noFallback(e)) {
+            throw e;
+          }
+          return readAll(s.id, true);
+        });
       }
-      return readAll(s.id, true);
-    })));
+    };
+    await Promise.all([worker(), worker()]);
   } catch (e) {
-    const status = (e as { statusCode?: number }).statusCode;
-    if (status === 401 || status === 403) {
+    if (noFallback(e)) {
+      // gedrosselt bzw. Serverfehler: nicht alle Benutzer laden (das wäre ein Vielfaches an Abfragen) – später erneut versuchen
       throw graphError(e, 'Benutzer konnten nicht gelesen werden');
     }
     return all();

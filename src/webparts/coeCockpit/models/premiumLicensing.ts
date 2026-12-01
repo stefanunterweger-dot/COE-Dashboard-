@@ -3,6 +3,7 @@ import { IRecord } from './ITableConfig';
 import { DataverseService } from '../services/DataverseService';
 import { chooseManagedAttribute, environmentAttributes, managedValue } from './devEnvironments';
 import { displayValue, formatNumber, rawValue } from '../utils/format';
+import { graphGate, graphHold, graphStatusOf, LOW_PRIORITY, retryAfterFrom } from '../utils/graphThrottle';
 
 /**
  * „Betroffen ab Februar 2027“: Ab Februar 2027 öffnet eine App in einem Managed Environment nur noch für Personen mit
@@ -37,7 +38,12 @@ const PRINCIPAL_TABLE_LIMIT = 500000;
 const BULK_LICENSE_MIN = 1000;
 const USER_PAGE_LIMIT = 500;
 const GROUP_BATCH = 20;
-const GROUP_POOL = 4;
+/** Parallele $batch-Anfragen beim Auflösen der Gruppen – das Graph-Kontingent teilen sich alle SPFx-Lösungen des Tenants */
+const GROUP_POOL = 2;
+/** Parallele $batch-Anfragen bei der Lizenzprüfung je Person */
+const LICENSE_POOL = 2;
+/** Wiederholungen einer Verzeichnisseite (zusätzlich zu den Wiederholungen des Graph-SDK) */
+const PAGE_RETRIES = 3;
 /** Seiten (à 999 Mitglieder) je Gruppe – darüber wird gewarnt statt still abgeschnitten. */
 const GROUP_PAGE_LIMIT = 300;
 
@@ -340,11 +346,9 @@ function sleep(ms: number): Promise<void> {
 
 interface IGraphErr { statusCode?: number; code?: string; message?: string }
 
-/** Wartezeit aus „Retry-After“ einer $batch-Einzelantwort, sonst 2, 4, 8 s; höchstens 30 s. */
+/** Wartezeit aus „Retry-After“ einer $batch-Einzelantwort, sonst 2, 4, 8 s; höchstens 180 s (wie das Graph-SDK). */
 function retryAfterMs(headers: { [h: string]: string } | undefined, attempt: number): number {
-  const key = headers ? Object.keys(headers).filter(h => /^retry-after$/i.test(h))[0] : undefined;
-  const sec = key ? Number(headers![key]) : NaN;
-  return Math.min(!isNaN(sec) && sec >= 0 ? sec * 1000 : Math.pow(2, attempt + 1) * 1000, 30000);
+  return retryAfterFrom(headers, attempt);
 }
 
 /**
@@ -440,11 +444,24 @@ async function loadDirectory(graph: MSGraphClientV3, ctl: { stop: boolean; users
   });
   let url: string | undefined = '/users?$select=id,userPrincipalName,assignedLicenses&$top=999';
   for (let n = 0; url && n < USER_PAGE_LIMIT && !ctl.stop; n++) {
-    let page: { value?: IDirUser[]; '@odata.nextLink'?: string };
-    try {
-      page = await graph.api(url).version('v1.0').get() as typeof page;
-    } catch {
-      return dir; // unvollständig: wer nicht gefunden wird, wird einzeln geprüft
+    let page: { value?: IDirUser[]; '@odata.nextLink'?: string } | undefined;
+    // Seite bei Drosselung bzw. Serverfehlern erneut lesen (gemeinsame Pause) – nicht auf Einzelprüfungen ausweichen
+    for (let attempt = 0; !page; attempt++) {
+      await graphGate();
+      try {
+        page = await graph.api(url).version('v1.0').get() as typeof page;
+      } catch (e) {
+        const status = graphStatusOf(e);
+        if ((status === 429 || status >= 500 || status === 0) && attempt < PAGE_RETRIES && !ctl.stop) {
+          const wait = Math.max(retryAfterFrom((e as { headers?: { get?(name: string): string | null } }).headers, attempt + 1), 5000);
+          if (status === 429) {
+            graphHold(wait);
+          }
+          await sleep(wait);
+          continue;
+        }
+        return dir; // unvollständig – siehe Lizenzprüfung (keine Einzelprüfung bei vielen Personen)
+      }
     }
     const value = page.value || [];
     for (let i = 0; i < value.length; i++) {
@@ -773,20 +790,8 @@ async function loadImpact(service: DataverseService, graphFactory: MSGraphClient
             part.forEach(r => { failed[r.gid] = true; });
             return;
           }
-          let res: { responses?: IBatchResponse[] };
-          try {
-            res = await graph.api('/$batch').version('v1.0').post({
-              requests: part.map((r, i) => ({ id: String(i), method: 'GET', url: r.url }))
-            }) as { responses?: IBatchResponse[] };
-          } catch (e) {
-            if (graphStatus(e) === 403 || graphStatus(e) === 401) {
-              groupState = 'forbidden';
-            }
-            part.forEach(r => { failed[r.gid] = true; });
-            return;
-          }
-          const answered: { [id: string]: boolean } = {};
           let wait = 0;
+          let throttled = false;
           const retry = (r: { gid: string; url: string; page: number; attempt: number }, headers?: { [h: string]: string }): void => {
             if (r.attempt < BATCH_RETRIES) {
               queue.push({ gid: r.gid, url: r.url, page: r.page, attempt: r.attempt + 1 });
@@ -795,6 +800,31 @@ async function loadImpact(service: DataverseService, graphFactory: MSGraphClient
               failed[r.gid] = true;
             }
           };
+          await graphGate();
+          let res: { responses?: IBatchResponse[] };
+          try {
+            res = await graph.api('/$batch').version('v1.0').post({
+              // niedrige Priorität: bei Drosselung zuerst abgewiesen, interaktive Abfragen anderer Lösungen kommen eher durch
+              requests: part.map((r, i) => ({ id: String(i), method: 'GET', url: r.url, headers: LOW_PRIORITY }))
+            }) as { responses?: IBatchResponse[] };
+          } catch (e) {
+            const status = graphStatus(e);
+            if (status === 403 || status === 401) {
+              groupState = 'forbidden';
+              part.forEach(r => { failed[r.gid] = true; });
+              return;
+            }
+            // ganzer Batch gedrosselt bzw. Serverfehler: alle Gruppen dieses Pakets später erneut
+            part.forEach(r => retry(r));
+            if (status === 429) {
+              graphHold(Math.max(wait, 10000));
+            }
+            if (wait) {
+              await sleep(wait);
+            }
+            return;
+          }
+          const answered: { [id: string]: boolean } = {};
           (res.responses || []).forEach(resp => {
             const r = part[Number(resp.id)];
             if (!r) {
@@ -814,6 +844,7 @@ async function loadImpact(service: DataverseService, graphFactory: MSGraphClient
                 groupsDone++;
               }
             } else if (resp.status === 429 || resp.status >= 500) {
+              throttled = throttled || resp.status === 429;
               retry(r, resp.headers);
             } else {
               if (resp.status === 403 || resp.status === 401) {
@@ -823,6 +854,10 @@ async function loadImpact(service: DataverseService, graphFactory: MSGraphClient
             }
           });
           part.forEach((r, i) => { if (!answered[String(i)]) { retry(r); } });
+          // gedrosselt: ALLE Stränge pausieren (gemeinsame Pause), nicht nur dieser
+          if (throttled) {
+            graphHold(wait);
+          }
           if (wait) {
             await sleep(wait);
           }
@@ -929,6 +964,16 @@ async function loadImpact(service: DataverseService, graphFactory: MSGraphClient
           return true;
         };
         targets = targets.filter(u => !fromDirectory(u));
+        // Verzeichnis unvollständig (z. B. gedrosselt) und noch viele offen: NICHT auf Einzelprüfungen ausweichen –
+        // das wären bis zu 60.000 Abfragen genau dann, wenn Graph ohnehin bremst
+        if (!dir.complete && targets.length > BULK_LICENSE_MIN) {
+          warnings.push(`${formatNumber(targets.length)} Personen nicht geprüft – das Benutzerverzeichnis ließ sich nicht vollständig lesen `
+            + '(Microsoft Graph hat gebremst). „Ohne Premium“ ist deshalb zu niedrig. Bitte später „Aktualisieren“.');
+          targets = [];
+        }
+      } else if (targets.length > BULK_LICENSE_MIN) {
+        warnings.push('Lizenzübersicht (subscribedSkus) nicht lesbar – die Lizenzen werden je Person geprüft. Das dauert bei vielen Personen lange; '
+          + 'Abhilfe: Berechtigung „Organization.Read.All“ freigeben (Skript Grant-CoeCockpitPermissions.ps1 -Licenses).');
       }
     } else {
       dirCtl.stop = true; // wenige Personen: einzeln prüfen, Verzeichnis nicht weiter lesen
@@ -1000,7 +1045,7 @@ async function checkPerUser(graph: MSGraphClientV3, targets: IPremiumUser[], lic
   let done = 0;
   let unchecked = 0;
   let rejected = 0;
-  await pool(chunks(targets, GRAPH_BATCH), 3, async part => {
+  await pool(chunks(targets, GRAPH_BATCH), LICENSE_POOL, async part => {
     if (lic.state !== 'ok') {
       return;
     }
@@ -1010,9 +1055,11 @@ async function checkPerUser(graph: MSGraphClientV3, targets: IPremiumUser[], lic
       const send = todo;
       const retry: IPremiumUser[] = [];
       let wait = 0;
+      let throttled = false;
+      await graphGate();
       try {
         const res = await graph.api('/$batch').version('v1.0').post({
-          requests: send.map((u, i) => ({ id: String(i), method: 'GET', url: `/users/${encodeURIComponent(u.id || u.upn)}/licenseDetails?$select=skuPartNumber,servicePlans` }))
+          requests: send.map((u, i) => ({ id: String(i), method: 'GET', url: `/users/${encodeURIComponent(u.id || u.upn)}/licenseDetails?$select=skuPartNumber,servicePlans`, headers: LOW_PRIORITY }))
         }) as { responses?: { id: string; status: number; headers?: { [h: string]: string }; body?: { value?: { skuPartNumber?: string; servicePlans?: { servicePlanName?: string; provisioningStatus?: string }[] }[]; error?: { message?: string } } }[] };
         const answered: { [id: string]: boolean } = {};
         (res.responses || []).forEach(r => {
@@ -1032,6 +1079,7 @@ async function checkPerUser(graph: MSGraphClientV3, targets: IPremiumUser[], lic
             lic.problem = (r.body && r.body.error && r.body.error.message) || 'Zugriff verweigert';
           } else if (r.status === 429 || r.status >= 500) {
             // nur Drosselung und Serverfehler wiederholen – andere Fehler bleiben „nicht geprüft“ (ohne Wiederholung)
+            throttled = throttled || r.status === 429;
             retry.push(u);
             wait = Math.max(wait, retryAfterMs(r.headers, attempt));
           } else {
@@ -1040,9 +1088,20 @@ async function checkPerUser(graph: MSGraphClientV3, targets: IPremiumUser[], lic
         });
         send.forEach((u, i) => { if (!answered[String(i)]) { retry.push(u); } });
       } catch (e) {
-        lic.state = graphStatus(e) === 403 || graphStatus(e) === 401 ? 'forbidden' : 'error';
-        lic.problem = (e as IGraphErr).message || String(e);
-        return;
+        const status = graphStatus(e);
+        if ((status === 429 || status >= 500) && attempt < BATCH_RETRIES) {
+          // ganzer Batch gedrosselt bzw. Serverfehler: dieses Paket nach der Pause erneut
+          send.forEach(u => retry.push(u));
+          wait = Math.max(wait, retryAfterFrom((e as { headers?: { get?(name: string): string | null } }).headers, attempt + 1), 10000);
+          throttled = status === 429;
+        } else {
+          lic.state = status === 403 || status === 401 ? 'forbidden' : 'error';
+          lic.problem = (e as IGraphErr).message || String(e);
+          return;
+        }
+      }
+      if (throttled) {
+        graphHold(wait);
       }
       todo = retry;
       if (todo.length && attempt < BATCH_RETRIES) {

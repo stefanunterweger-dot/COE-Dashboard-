@@ -160,7 +160,16 @@ const App: React.FC = () => {
   const [noUserRead, setNoUserRead] = React.useState<boolean>(false);
   const [noCoeRead, setNoCoeRead] = React.useState<boolean>(false);
   (window as unknown as { __coeDenyUserRead?: boolean }).__coeDenyUserRead = noUserRead;
-  React.useMemo(() => { resetPremiumCache(); resetUserLicenseCache(); browserCacheClear().catch(() => undefined); resetMessageCache(); resetDlpCache(); resetPipelineCache(true); }, [noUserRead, noAdmin]);
+  // Browser-Zwischenspeicher nur beim Umschalten der Berechtigungen leeren (nicht beim Laden – sonst ließe sich „Stand aus dem Browser“ nicht testen)
+  const firstCacheReset = React.useRef<boolean>(true);
+  React.useMemo(() => {
+    resetPremiumCache(); resetUserLicenseCache(); resetMessageCache(); resetDlpCache(); resetPipelineCache(true);
+    if (firstCacheReset.current) {
+      firstCacheReset.current = false;
+    } else {
+      browserCacheClear().catch(() => undefined);
+    }
+  }, [noUserRead, noAdmin]);
   (window as unknown as { __spNotMember?: boolean }).__spNotMember = notMember;
   // ohne Admin-Rolle liefert die DLP-Schnittstelle 403 – das Cockpit zeigt dann die Richtlinien aus dem CoE
   (window as unknown as { __coeBapDown?: boolean }).__coeBapDown = noAdmin;

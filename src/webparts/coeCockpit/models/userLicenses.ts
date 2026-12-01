@@ -1,5 +1,6 @@
 import { MSGraphClientFactory, MSGraphClientV3 } from '@microsoft/sp-http';
 import { browserCacheGet, browserCacheSet, skuName } from './premiumLicensing';
+import { graphGate, graphHold, graphStatusOf, retryAfterFrom } from '../utils/graphThrottle';
 
 /**
  * „Lizenzen je Benutzer“: live aus Microsoft Graph (nicht im CoE).
@@ -69,6 +70,10 @@ export function graphError(e: unknown, what: string): LicenseLoadError {
   }
   if (err.statusCode === 401 || err.statusCode === 403 || /Authorization_RequestDenied|Insufficient privileges/i.test(msg)) {
     return new LicenseLoadError(`${what}: Zugriff verweigert. Nötig ist die Berechtigung „User.Read.All“ für SharePoint (Skript -Licenses).`, 'forbidden', msg);
+  }
+  if (err.statusCode === 429) {
+    return new LicenseLoadError(`${what}: Microsoft Graph bremst gerade (zu viele Abfragen – das Kontingent teilen sich alle SharePoint-Webparts im Tenant). `
+      + 'Bitte in ein paar Minuten erneut versuchen.', 'failed', msg);
   }
   return new LicenseLoadError(`${what}: ${msg}`, 'failed', msg);
 }
@@ -172,11 +177,24 @@ async function load(factory: MSGraphClientFactory, onProgress?: (users: number) 
   let pages = 0;
   try {
     while (url && pages < 200) {
-      let page: { value?: { [k: string]: unknown }[]; '@odata.nextLink'?: string };
-      try {
-        page = await graph.api(url).version('v1.0').get() as typeof page;
-      } catch (e) {
-        throw graphError(e, 'Benutzer konnten nicht gelesen werden');
+      let page: { value?: { [k: string]: unknown }[]; '@odata.nextLink'?: string } | undefined;
+      // bei Drosselung bzw. Serverfehlern dieselbe Seite nach der gemeinsamen Pause erneut lesen
+      for (let attempt = 0; !page; attempt++) {
+        await graphGate();
+        try {
+          page = await graph.api(url).version('v1.0').get() as typeof page;
+        } catch (e) {
+          const status = graphStatusOf(e);
+          if ((status === 429 || status >= 500) && attempt < 3) {
+            const wait = Math.max(retryAfterFrom((e as { headers?: { get?(name: string): string | null } }).headers, attempt + 1), 5000);
+            if (status === 429) {
+              graphHold(wait);
+            }
+            await new Promise<void>(resolve => setTimeout(resolve, wait));
+            continue;
+          }
+          throw graphError(e, 'Benutzer konnten nicht gelesen werden');
+        }
       }
       const value = page.value || [];
       for (let i = 0; i < value.length; i++) {

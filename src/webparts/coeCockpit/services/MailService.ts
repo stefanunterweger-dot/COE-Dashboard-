@@ -1,14 +1,18 @@
-import { MSGraphClientFactory, MSGraphClientV3 } from '@microsoft/sp-http';
+import { AadHttpClient, AadHttpClientFactory, HttpClientResponse } from '@microsoft/sp-http';
+
+const GRAPH = 'https://graph.microsoft.com';
 
 /**
- * Versand über Microsoft Graph im Namen des angemeldeten Benutzers (POST /me/sendMail) mit dem von
- * Microsoft für Graph empfohlenen MSGraphClientV3.
+ * Versand über Microsoft Graph im Namen des angemeldeten Benutzers (POST /me/sendMail) – bewusst über AadHttpClient statt
+ * MSGraphClientV3: das Graph-SDK wiederholt POSTs bei 429/503/504 selbst (bis zu 3-mal), zusammen mit der eigenen
+ * Wiederholung wären das bis zu 16 Versuche je Mail und bei 503/504 möglicherweise Doppelversand. So gibt es genau eine
+ * Wiederholung – nur bei echter Drosselung, nach „Retry-After“.
  * Benötigt die delegierte Berechtigung „Microsoft Graph – Mail.Send“ (SharePoint Admin Center → API-Zugriff).
  * Die Mails liegen danach in „Gesendete Elemente“ des Benutzers; Antworten gehen an ihn.
  */
 
-/** Abstand zwischen zwei Mails – Exchange Online erlaubt etwa 30 Nachrichten pro Minute und Postfach. */
-export const MAIL_TIMING = { intervalMs: 2100, maxRetries: 3 };
+/** Abstand zwischen zwei Mails – Exchange Online erlaubt etwa 30 Nachrichten pro Minute und Postfach (2,5 s = 24 pro Minute, mit Puffer). */
+export const MAIL_TIMING = { intervalMs: 2500, maxRetries: 3 };
 
 export type MailErrorKind = 'notApproved' | 'throttled' | 'failed';
 
@@ -32,9 +36,9 @@ export const NOT_APPROVED_HINT = 'Die Berechtigung „Microsoft Graph – Mail.S
 const wait = (ms: number): Promise<void> => new Promise(resolve => window.setTimeout(resolve, ms));
 
 export class MailService {
-  private _client: Promise<MSGraphClientV3> | undefined;
+  private _client: Promise<AadHttpClient> | undefined;
 
-  constructor(private _factory: MSGraphClientFactory) {}
+  constructor(private _factory: AadHttpClientFactory) {}
 
   /** Eine Mail senden; bei Drosselung (429/503) wird nach „Retry-After“ erneut versucht. */
   public async send(mail: IOutgoingMail): Promise<void> {
@@ -52,9 +56,9 @@ export class MailService {
     }
   }
 
-  private _getClient(): Promise<MSGraphClientV3> {
+  private _getClient(): Promise<AadHttpClient> {
     if (!this._client) {
-      const p = this._factory.getClient('3');
+      const p = this._factory.getClient(GRAPH);
       this._client = p;
       p.catch(() => { this._client = undefined; });
     }
@@ -62,7 +66,7 @@ export class MailService {
   }
 
   private async _sendOnce(mail: IOutgoingMail): Promise<void> {
-    let client: MSGraphClientV3;
+    let client: AadHttpClient;
     try {
       client = await this._getClient();
     } catch (e) {
@@ -79,14 +83,27 @@ export class MailService {
       },
       saveToSentItems: true
     };
+    let res: HttpClientResponse;
     try {
-      await client.api('/me/sendMail').version('v1.0').post(payload);
+      res = await client.post(`${GRAPH}/v1.0/me/sendMail`, AadHttpClient.configurations.v1, {
+        headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+        body: JSON.stringify(payload)
+      });
     } catch (e) {
-      // GraphError: statusCode, code, message, headers
-      const g = e as { statusCode?: number; code?: string; message?: string; headers?: { get?(name: string): string | null } };
-      const retry = g.headers && g.headers.get ? Number(g.headers.get('Retry-After') || 0) : 0;
-      const text = [g.code, g.message].filter(x => !!x && x !== 'null').join(' ') || String(e);
-      throw this._toError(Number(g.statusCode || 0), text, retry > 0 ? retry * 1000 : undefined);
+      // Token bzw. Netzwerk (z. B. AADSTS65001 – Berechtigung nicht genehmigt)
+      throw this._toError(0, e instanceof Error ? e.message : String(e));
+    }
+    if (!res.ok) {
+      let text = `HTTP ${res.status}`;
+      try {
+        const body = await res.text();
+        const j = body ? JSON.parse(body) as { error?: { code?: string; message?: string } } : {};
+        text = [j.error && j.error.code, j.error && j.error.message].filter(x => !!x).join(' ') || body || text;
+      } catch {
+        // Text bleibt „HTTP …“
+      }
+      const retry = Number((res.headers && res.headers.get && res.headers.get('Retry-After')) || 0);
+      throw this._toError(res.status, text, retry > 0 ? retry * 1000 : undefined);
     }
   }
 
@@ -95,7 +112,7 @@ export class MailService {
       return new MailError(message, 'notApproved', status);
     }
     // Nur echte Drosselung erneut versuchen. Bei 503 ohne „Retry-After“ und 504 hat Exchange die Mail oft schon angenommen –
-    // ein automatischer Neuversuch würde sie doppelt zustellen (Microsoft Graph versucht ohnehin selbst schon erneut).
+    // ein automatischer Neuversuch würde sie doppelt zustellen.
     if (status === 429 || (status === 503 && !!retryAfterMs)) {
       return new MailError(message, 'throttled', status, retryAfterMs);
     }

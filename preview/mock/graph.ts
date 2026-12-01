@@ -140,6 +140,14 @@ export function mockGraphGet(url: string): Promise<IMockResponse> {
     }
     // Benutzer mit zugewiesenen Lizenzen (Seiten zu 40, damit das Weiterblättern mitgetestet wird)
     if (/\/v1\.0\/users\?/.test(url) || /\/v1\.0\/users$/.test(url)) {
+      // Test: die nächsten N Benutzerseiten antworten mit 429 (Drosselung, Retry-After 1 s)
+      const thr = (window as unknown as { __coeGraph429?: number; __coeGraph429Seen?: number });
+      if (thr.__coeGraph429 && thr.__coeGraph429 > 0) {
+        thr.__coeGraph429--;
+        thr.__coeGraph429Seen = (thr.__coeGraph429Seen || 0) + 1;
+        resolve(respond(429, { error: { code: 'TooManyRequests', message: 'Too many requests' } }, { 'Retry-After': '1' }));
+        return;
+      }
       if (w.__coeDenyUserRead) {
         resolve(respond(403, { error: { code: 'Authorization_RequestDenied', message: 'Insufficient privileges to complete the operation.' } }));
         return;
@@ -147,6 +155,7 @@ export function mockGraphGet(url: string): Promise<IMockResponse> {
       const skip = Number((/[?&]\$skiptoken=(\d+)/.exec(url) || [])[1] || 0);
       const all = allUsers();
       const page = all.slice(skip, skip + 40);
+      (window as unknown as { __coeGraphUserPages?: number }).__coeGraphUserPages = ((window as unknown as { __coeGraphUserPages?: number }).__coeGraphUserPages || 0) + 1;
       resolve(respond(200, { value: page, '@odata.nextLink': skip + 40 < all.length ? `https://graph.microsoft.com/v1.0/users?$select=id&$top=999&$skiptoken=${skip + 40}` : undefined }));
       return;
     }
