@@ -324,9 +324,12 @@ export const RecordPanel: React.FC<IRecordPanelProps> = props => {
                 </thead>
                 <tbody>
                   {st.records.slice(0, RELATED_RENDER).map((r, i) => {
-                    const relId = st.primaryId ? String(r[st.primaryId] || '') : '';
-                    const clickable = !!relId && !!props.onOpenRelated && !!props.canOpen && props.canOpen(rel.logicalName);
-                    const openIt = (): void => { if (clickable) { props.onOpenRelated!(rel.logicalName, relId); } };
+                    // verwiesener Datensatz (z. B. App oder Flow einer Verbindungsreferenz) statt des Verknüpfungsdatensatzes
+                    const target = (rel.openLookup || []).filter(o => !!r[o.field])[0];
+                    const relLogical = target ? target.logicalName : rel.openLookup && rel.openLookup.length ? '' : rel.logicalName;
+                    const relId = target ? String(r[target.field] || '') : st.primaryId ? String(r[st.primaryId] || '') : '';
+                    const clickable = !!relId && !!relLogical && !!props.onOpenRelated && !!props.canOpen && props.canOpen(relLogical);
+                    const openIt = (): void => { if (clickable) { props.onOpenRelated!(relLogical, relId); } };
                     return (
                       <tr
                         key={i}

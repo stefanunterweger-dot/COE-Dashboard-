@@ -1,5 +1,5 @@
 import { AadHttpClient, AadHttpClientFactory, HttpClientResponse } from '@microsoft/sp-http';
-import { ActionCode, COE_WRITTEN, ENV_CONFIRMED, IActionRequest, UNMANAGED_DEVELOPER } from '../models/actions';
+import { ActionCode, COE_WRITTEN, DEVELOPER_NO_DISABLE, ENV_CONFIRMED, IActionRequest, UNMANAGED_DEVELOPER } from '../models/actions';
 import { DataverseService, IAttributeMeta } from './DataverseService';
 import { chooseManagedAttribute, detectStateAttribute, environmentAttributes } from '../models/devEnvironments';
 import { PowerPlatformApiService, PpApiError } from './PowerPlatformApiService';
@@ -669,6 +669,12 @@ export class DirectActionService {
         if (disable && live && this.isCoeEnvironment(live.instanceUrl)) {
           throw new DirectActionError('rejected', 'In diesem Environment liegt das CoE (die Datenquelle des Cockpits) – Deaktivieren abgelehnt.');
         }
+        if (disable && live && /^developer$/i.test(live.sku)) {
+          throw new DirectActionError('rejected', DEVELOPER_NO_DISABLE);
+        }
+        if (disable && live && live.disallowed.disable) {
+          throw new DirectActionError('rejected', `Microsoft lässt das Deaktivieren dieses Environments derzeit nicht zu: ${live.disallowed.disable}`);
+        }
         if (live && live.runtime.toLowerCase() === target.toLowerCase()) {
           return { text: `Keine Änderung nötig: Das Environment ist laut Microsoft bereits ${word}.`, note: await this.coeEnvUpdate(req, { runtime: target }) };
         }
@@ -679,6 +685,12 @@ export class DirectActionService {
           await this.call(POWERAPPS_RESOURCE, 'PATCH', `${BAP_ENVIRONMENTS}/${env}?api-version=2021-04-01`, { properties: { states: { runtime: { id: target } } } });
         } catch (e) {
           const err = e instanceof DirectActionError ? e : new DirectActionError('failed', errorText(e));
+          // Microsoft lehnt den Zielzustand für diesen Typ ab (z. B. Developer) – kein zweiter Weg, verständlich als „Abgelehnt“ melden
+          if (/runtime state cannot be updated/i.test(`${err.message} ${err.detail || ''}`)) {
+            throw new DirectActionError('rejected', `Microsoft lässt das ${disable ? 'Deaktivieren' : 'Aktivieren'} dieses Environments nicht zu`
+              + `${live ? ` (Typ „${live.sku}“)` : ''}. ${disable ? 'Manche Typen (z. B. Developer) deaktiviert nur Microsoft selbst. ' : ''}`
+              + `(Meldung von Microsoft: ${err.detail || err.message})`);
+          }
           if (err.kind !== 'forbidden' && err.kind !== 'consent') {
             throw envBusy(err);
           }

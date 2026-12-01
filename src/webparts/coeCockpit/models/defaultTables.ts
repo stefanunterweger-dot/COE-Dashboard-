@@ -26,7 +26,8 @@ function sharedWith(lookupField: string): IRelatedConfig {
     columns: [
       { field: '_admin_powerplatformuser_value', label: 'Benutzer / Gruppe', type: 'person' },
       { field: 'admin_rolename', label: 'Rolle', type: 'status', statusMap: { ...ROLE_MAP } }
-    ]
+    ],
+    openLookup: [{ field: '_admin_powerplatformuser_value', logicalName: 'admin_powerplatformuser' }]
   };
 }
 
@@ -35,7 +36,8 @@ function connections(lookupField: string, withSource: boolean): IRelatedConfig {
   if (withSource) {
     columns.push({ field: 'admin_flow_connectionreferencesource', label: 'Verwendung', type: 'text' });
   }
-  return { key: 'connections', title: 'Verbindungen', logicalName: 'admin_connectionreference', lookupField, columns };
+  return { key: 'connections', title: 'Verbindungen', logicalName: 'admin_connectionreference', lookupField, columns,
+    openLookup: [{ field: '_admin_connector_value', logicalName: 'admin_connector' }] };
 }
 
 const RESOURCE_APPS = (lookupField: string, title: string = 'Apps'): IRelatedConfig => ({
@@ -251,9 +253,14 @@ export function getDefaultTables(): ITableConfig[] {
         { field: 'admin_displayname', label: 'Connector', type: 'title' },
         { field: 'admin_tier', label: 'Stufe', type: 'status', statusMap: { 'Premium': 'warning', 'Standard': 'neutral', 'Benutzerdefiniert': 'info' } },
         { field: 'admin_publisher', label: 'Herausgeber', type: 'choice' },
+        // Custom Connectors: wer ihn erstellt hat (CoE „Maker“; Microsoft-Connectors haben keinen)
+        { field: '_admin_maker_value', label: 'Maker', type: 'person' },
         { field: 'admin_iscustomapi', label: 'Benutzerdefiniert', type: 'boolean' },
         { field: 'admin_numapps', label: 'Apps', type: 'number' },
         { field: 'admin_numflows', label: 'Flows', type: 'number' },
+        { field: '_admin_environmentcustomconnector_value', label: 'Environment (Custom Connector)', type: 'text', hidden: true },
+        { field: 'admin_connectorcreatordisplayname', label: 'Erstellt von (Name laut CoE)', type: 'text', hidden: true },
+        { field: 'admin_connectorcreateddatetime', label: 'Erstellt', type: 'date', hidden: true },
         { field: 'admin_name', label: 'Name', type: 'text', hidden: true },
         { field: 'admin_customconnectorhost', label: 'Host (Custom Connector)', type: 'text', hidden: true },
         { field: 'admin_customconnectorhostishttp', label: 'Unverschlüsselt (HTTP)', type: 'boolean', hidden: true }
@@ -263,12 +270,14 @@ export function getDefaultTables(): ITableConfig[] {
         {
           key: 'usedapps', title: 'Verwendet in Apps', logicalName: 'admin_connectionreference', lookupField: '_admin_connector_value',
           filter: '_admin_app_value ne null',
-          columns: [{ field: '_admin_app_value', label: 'App', type: 'title' }]
+          columns: [{ field: '_admin_app_value', label: 'App', type: 'title' }],
+          openLookup: [{ field: '_admin_app_value', logicalName: 'admin_app' }]
         },
         {
           key: 'usedflows', title: 'Verwendet in Flows', logicalName: 'admin_connectionreference', lookupField: '_admin_connector_value',
           filter: '_admin_flow_value ne null',
-          columns: [{ field: '_admin_flow_value', label: 'Flow', type: 'title' }]
+          columns: [{ field: '_admin_flow_value', label: 'Flow', type: 'title' }],
+          openLookup: [{ field: '_admin_flow_value', logicalName: 'admin_flow' }]
         }
       ]
     },
@@ -485,7 +494,8 @@ export function getDefaultTables(): ITableConfig[] {
             { field: '_admin_flow_value', label: 'Flow', type: 'text' },
             { field: 'admin_rolename', label: 'Rolle', type: 'status', statusMap: { ...ROLE_MAP } },
             { field: '_admin_environment_value', label: 'Environment', type: 'text' }
-          ]
+          ],
+          openLookup: [{ field: '_admin_app_value', logicalName: 'admin_app' }, { field: '_admin_flow_value', logicalName: 'admin_flow' }]
         },
         {
           // Zuordnung über die Entra-Objekt-ID (= Maker-ID) – nicht über den Anzeigenamen (gleiche Namen, Namensänderungen)
@@ -504,6 +514,16 @@ export function getDefaultTables(): ITableConfig[] {
             { field: 'admin_displayname', label: 'Environment', type: 'title' },
             { field: 'admin_environmentsku', label: 'Typ', type: 'choice' },
             { field: 'admin_environmentcreatedon', label: 'Erstellt', type: 'date' }
+          ]
+        },
+        {
+          key: 'connectors', title: 'Custom Connectors', logicalName: 'admin_connector', lookupField: '_admin_maker_value',
+          filter: 'statecode eq 0 and admin_connectordeleted ne true',
+          columns: [
+            { field: 'admin_displayname', label: 'Connector', type: 'title' },
+            { field: '_admin_environmentcustomconnector_value', label: 'Environment', type: 'text' },
+            { field: 'admin_numapps', label: 'Apps', type: 'number' },
+            { field: 'admin_numflows', label: 'Flows', type: 'number' }
           ]
         }
       ]
@@ -535,7 +555,8 @@ export function getDefaultTables(): ITableConfig[] {
             { field: '_admin_flow_value', label: 'Flow', type: 'text' },
             { field: 'admin_rolename', label: 'Rolle', type: 'status', statusMap: { ...ROLE_MAP } },
             { field: '_admin_environment_value', label: 'Environment', type: 'text' }
-          ]
+          ],
+          openLookup: [{ field: '_admin_app_value', logicalName: 'admin_app' }, { field: '_admin_flow_value', logicalName: 'admin_flow' }]
         }
       ]
     },

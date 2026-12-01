@@ -568,6 +568,8 @@ connectors.forEach(c => {
   (c as Record<string, unknown>)._admin_maker_value = c.admin_iscustomapi ? humans[3 % humans.length].admin_makerid : null;
   (c as Record<string, unknown>)._admin_environmentcustomconnector_value = c.admin_iscustomapi ? environments[1].admin_environmentid : null;
   (c as Record<string, unknown>).admin_connectormodified = c.admin_iscustomapi ? '2026-09-14T08:30:00Z' : null;
+  (c as Record<string, unknown>).admin_connectorcreatordisplayname = c.admin_iscustomapi ? humans[3 % humans.length].admin_displayname : null;
+  (c as Record<string, unknown>).admin_connectorcreateddatetime = c.admin_iscustomapi ? '2025-11-03T09:15:00Z' : null;
   c.admin_customconnectorhostishttp = c.admin_displayname === 'Contoso Lager-API';
 });
 
@@ -771,7 +773,8 @@ export const DATABASES: IDatabase[] = [
       A('admin_publisher', 'String', 'Publisher'), A('admin_iscustomapi', 'Boolean', 'Is Custom API'), A('admin_connectordeleted', 'Boolean', 'Connector Deleted'),
       A('admin_numapps', 'Integer', 'Number of Apps'), A('admin_numflows', 'Integer', 'Number of Flows'),
       A('admin_customconnectorhost', 'String', 'Custom Connector Host'), A('admin_customconnectorhostishttp', 'Boolean', 'Custom Connector Host is HTTP'),
-      MAKER_LK('admin_maker', 'Maker'), ENV_LK('admin_environmentcustomconnector'), A('admin_connectormodified', 'DateTime', 'Connector Modified')
+      MAKER_LK('admin_maker', 'Maker'), ENV_LK('admin_environmentcustomconnector'), A('admin_connectormodified', 'DateTime', 'Connector Modified'),
+      A('admin_connectorcreatordisplayname', 'String', 'Connector Creator Display Name'), A('admin_connectorcreateddatetime', 'DateTime', 'Connector Created Date Time')
     ], connectorRows),
     table('admin_connectionreference', 'admin_connectionreferences', 'Connection Reference', 'admin_connectionreferenceid', 'admin_name', [
       A('admin_name', 'String', 'Name'), LK('admin_app', 'App', 'admin_app'), LK('admin_flow', 'Flow', 'admin_flow'), LK('admin_connector', 'Connector', 'admin_connector'),

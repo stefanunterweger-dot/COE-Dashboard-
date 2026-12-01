@@ -3,6 +3,7 @@ import * as ReactDom from 'react-dom';
 import { createTheme, ITheme, Panel, PanelType, TextField, Toggle, Dropdown, PrimaryButton, Label, initializeIcons } from '@fluentui/react';
 import CoeCockpit from '../src/webparts/coeCockpit/components/CoeCockpit';
 import { getDefaultTables } from '../src/webparts/coeCockpit/models/defaultTables';
+import { upgradeTables } from '../src/webparts/coeCockpit/models/tableUpgrades';
 import { ITableConfig } from '../src/webparts/coeCockpit/models/ITableConfig';
 import { AadHttpClientFactory, AadTokenProviderFactory, MSGraphClientFactory, SPHttpClient } from './shims/sp-http';
 import { seedActions, seedNotifyEntry } from './mock/sharepoint';
@@ -88,8 +89,16 @@ const App: React.FC = () => {
     if (!/[?&]alteTabellen=1/.test(window.location.search)) {
       return t;
     }
-    const drop = ['admin_issolutionapp', 'admin_issolutionflow', 'admin_appisquarantined', 'admin_quarantineapp'];
-    return t.map(x => ({ ...x, columns: x.columns.filter(c => drop.indexOf(c.field) < 0) }));
+    const drop = ['admin_issolutionapp', 'admin_issolutionflow', 'admin_appisquarantined', 'admin_quarantineapp',
+      '_admin_maker_value', '_admin_environmentcustomconnector_value', 'admin_connectorcreatordisplayname', 'admin_connectorcreateddatetime'];
+    const old = t.map(x => ({
+      ...x,
+      columns: x.columns.filter(c => drop.indexOf(c.field) < 0 || x.key !== 'connectors' && c.field === '_admin_maker_value'),
+      // ältere Konfigurationen kennen „Datensatz öffnen über“ (openLookup) noch nicht
+      related: (x.related || []).filter(r => !(x.key === 'makers' && r.key === 'connectors')).map(r => ({ ...r, openLookup: undefined }))
+    }));
+    // wie das Webpart beim Laden: neue Standardspalten/-reiter nachrüsten (Stufe 0 = vor der ersten Nachrüstung)
+    return upgradeTables(old, 0);
   });
   const [editMode, setEditMode] = React.useState<boolean>(true);
   const [dark, setDark] = React.useState<boolean>(false);

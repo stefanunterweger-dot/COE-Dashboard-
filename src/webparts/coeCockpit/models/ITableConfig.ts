@@ -63,6 +63,11 @@ export interface IRelatedConfig {
   filter?: string;
   defaultSort?: ISortConfig;
   columns: IColumnConfig[];
+  /**
+   * Klick auf eine Zeile öffnet statt des Verknüpfungsdatensatzes (z. B. Verbindungsreferenz) den verwiesenen Datensatz:
+   * der erste Eintrag mit Wert gewinnt (z. B. App, sonst Flow).
+   */
+  openLookup?: { field: string; logicalName: string }[];
 }
 
 export interface ISortConfig {

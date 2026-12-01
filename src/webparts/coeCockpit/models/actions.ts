@@ -121,7 +121,8 @@ export const ACTION_HINT: { [c in ActionCode]: string } = {
   flowoff: 'Der Flow wird angehalten und startet nicht mehr, bis er wieder eingeschaltet wird.',
   flowon: 'Der Flow startet wieder bei seinem Auslöser bzw. nach Zeitplan.',
   envmanaged: 'Das Environment wird zum Managed Environment und bleibt nach dem 15.12.2026 erhalten. Wer dort Apps oder Flows nutzt, braucht dann eine Premium-Lizenz (ab Februar 2027 werden Apps für Benutzer ohne Lizenz blockiert); für Agents (Copilot Studio) gilt auch eine Copilot-Studio-Lizenz bzw. Microsoft 365 Copilot.',
-  envdisable: 'Das Environment wird deaktiviert: Apps, Flows und Bots darin laufen nicht mehr, niemand kann es verwenden. Die Daten bleiben erhalten – ein Admin kann es wieder aktivieren.',
+  envdisable: 'Das Environment wird deaktiviert: Apps, Flows und Bots darin laufen nicht mehr, niemand kann es verwenden. Die Daten bleiben erhalten – ein Admin kann es wieder aktivieren. '
+    + 'Nicht möglich für Developer-Environments (lehnt Microsoft ab).',
   envenable: 'Das Environment wird wieder aktiviert; Apps, Flows und Bots laufen wieder.',
   envadminon: 'Im Administrationsmodus können sich nur Systemadministratoren und System Customizer anmelden – alle anderen Benutzer sind ausgesperrt '
     + '(z. B. für Wartung oder einen Notfall). Optional werden auch Hintergrundvorgänge (Flows mit Dataverse-Trigger, E-Mails) angehalten.',
@@ -321,6 +322,13 @@ export const UNMANAGED_DEVELOPER = 'Developer-Environments müssen Managed bleib
 
 /** Frühestens so viele Tage nach dem Deaktivieren darf ein Environment gelöscht werden. */
 export const ENV_DELETE_AFTER_DAYS = 30;
+/**
+ * Developer-Environments: Microsoft lehnt das Deaktivieren durch Admins ab („The environment runtime state cannot be updated to
+ * 'Disabled'“) – deaktiviert werden sie nur automatisch (Inaktivität; nicht verwaltete ab 15.12.2026 gesperrt). Auch
+ * Administrationsmodus und Sicherheitsgruppe gibt es dort nicht.
+ */
+export const DEVELOPER_NO_DISABLE = 'Developer-Environments lassen sich von Admins nicht deaktivieren – Microsoft lehnt das ab. Deaktiviert werden sie nur '
+  + 'automatisch (nach Inaktivität; nicht verwaltete ab 15.12.2026). Zum Behalten: auf Managed umstellen.';
 const DAY_MS = 24 * 3600000;
 
 /** Typ (SKU) eines Environments als CoE-Rohwert in Kleinbuchstaben: production, sandbox, trial, developer, default, teams … */
@@ -479,7 +487,10 @@ export function envDeleteBlocked(r: IRecord, envId: string, ctx: IEnvActionConte
     return 'In diesem Environment liegt das CoE (die Datenquelle des Cockpits) – Löschen gesperrt.';
   }
   if (!isEnvDisabled(r)) {
-    return `Erst deaktivieren: Gelöscht werden darf ein Environment frühestens ${ENV_DELETE_AFTER_DAYS} Tage nach dem Deaktivieren.`;
+    return sku === 'developer'
+      ? `Developer-Environments lassen sich nicht deaktivieren – die Regel „frühestens ${ENV_DELETE_AFTER_DAYS} Tage nach dem Deaktivieren löschen“ kann hier `
+        + 'nicht erfüllt werden. Löschen bitte im Power Platform Admin Center.'
+      : `Erst deaktivieren: Gelöscht werden darf ein Environment frühestens ${ENV_DELETE_AFTER_DAYS} Tage nach dem Deaktivieren.`;
   }
   if (ctx.history === undefined) {
     return 'Seit wann das Environment deaktiviert ist, wird im Aktionsprotokoll nachgesehen …';
@@ -538,7 +549,8 @@ export function actionsFor(type: ResourceType, r: IRecord, deleteRequiresStop: b
       out.push({
         code: 'envdisable',
         disabled: sku === 'default' ? 'Das Default Environment kann nicht deaktiviert werden.'
-          : coe ? 'In diesem Environment liegt das CoE (die Datenquelle des Cockpits) – Deaktivieren gesperrt.' : undefined
+          : coe ? 'In diesem Environment liegt das CoE (die Datenquelle des Cockpits) – Deaktivieren gesperrt.'
+            : sku === 'developer' ? DEVELOPER_NO_DISABLE : undefined
       });
     }
     out.push({ code: 'envdelete', disabled: envDeleteBlocked(r, env ? env.id : '', ctx) || undefined });

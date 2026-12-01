@@ -20,6 +20,7 @@ import * as strings from 'CoeCockpitWebPartStrings';
 import CoeCockpit, { ICoeCockpitProps } from './components/CoeCockpit';
 import { ITableConfig } from './models/ITableConfig';
 import { getDefaultTables } from './models/defaultTables';
+import { TABLES_SCHEMA, upgradeTables } from './models/tableUpgrades';
 import { ISettingsValues, IWebPartSettings } from './models/settings';
 import { IMailTemplateOverrides } from './models/mailTemplates';
 import { isValidEnvironmentUrl } from './utils/format';
@@ -34,6 +35,8 @@ export interface ICoeCockpitWebPartProps {
   subtitle: string;
   environmentUrl: string;
   tables: ITableConfig[];
+  /** Zuletzt angewendete Nachrüstung der Standardtabellen (neue Spalten/Reiter) – siehe tableUpgrades.ts */
+  tablesSchema?: number;
   pageSize: number;
   maxRecords: number;
   showKpis: boolean;
@@ -113,6 +116,11 @@ export default class CoeCockpitWebPart extends BaseClientSideWebPart<ICoeCockpit
 
     if (!this.properties.tables || this.properties.tables.length === 0) {
       this.properties.tables = getDefaultTables();
+      this.properties.tablesSchema = TABLES_SCHEMA;
+    } else if ((this.properties.tablesSchema || 0) < TABLES_SCHEMA) {
+      // neue Standardspalten/-reiter in gespeicherte Tabellen übernehmen (einmalig je Stufe, eigene Anpassungen bleiben)
+      this.properties.tables = upgradeTables(this.properties.tables, this.properties.tablesSchema || 0);
+      this.properties.tablesSchema = TABLES_SCHEMA;
     }
     // Früheren Standard-Link (allgemeine deutsche Seite) auf den direkten Abschnitt umstellen
     if (OLD_INFO_URLS.indexOf((this.properties.notifyInfoUrl || '').trim()) >= 0) {

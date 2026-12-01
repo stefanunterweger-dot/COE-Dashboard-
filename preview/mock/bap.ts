@@ -252,6 +252,11 @@ export function mockBapCall(method: string, url: string, body?: string): Promise
       if (method === 'PATCH') {
         const st = (parsed as { properties?: { displayName?: string; states?: { runtime?: { id?: string } }; linkedEnvironmentMetadata?: { securityGroupId?: string } } } | undefined || {}).properties;
         const rt = st && st.states && st.states.runtime && st.states.runtime.id;
+        // wie im Tenant beobachtet: Developer-Environments lassen sich von Admins nicht deaktivieren
+        if (rt === 'Disabled' && /^developer$/i.test(live.sku)) {
+          resolve(respond(400, { error: { code: 'BadRequest', message: "The environment runtime state cannot be updated to 'Disabled'." } }));
+          return;
+        }
         if (rt) {
           setLive(id, { runtime: rt });
         }
