@@ -1,5 +1,7 @@
 import { IActionSetupState } from '../services/ActionService';
 import { IMailTemplateOverrides } from './mailTemplates';
+import { IDesignSettings } from './design';
+import { IAssetImage } from '../services/AssetService';
 
 /** Alle Webpart-Eigenschaften, die im Bereich „Webpart-Einstellungen“ bearbeitet werden. */
 export interface ISettingsValues {
@@ -43,6 +45,8 @@ export interface ISettingsValues {
   showActions: boolean;
   actionsGroup: string;
   deleteRequiresStop: boolean;
+  /** Design (Vorlage, Farben, Logo, Hintergründe, Form) */
+  design: IDesignSettings;
 }
 
 export interface ISettingsOption { key: string | number; text: string }
@@ -73,4 +77,8 @@ export interface IWebPartSettings {
   onOpenTableEditor: () => void;
   /** Klassischen SharePoint-Eigenschaftenbereich öffnen. */
   onOpenPropertyPane: () => void;
+  /** Bild in „Websiteobjekte/CoE Cockpit“ hochladen – liefert die Adresse */
+  onUploadImage?: (kind: string, file: File) => Promise<string>;
+  /** Bereits hochgeladene Bilder */
+  onListImages?: () => Promise<IAssetImage[]>;
 }

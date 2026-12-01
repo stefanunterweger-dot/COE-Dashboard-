@@ -68,7 +68,8 @@ import {
   displayValue, downloadText, formatCount, formatNumber, formatTime, hostOf, isValidEnvironmentUrl, ppacEnvironmentUrl, sortValue, toCsv
 } from '../utils/format';
 import { describeFilter, IColumnFilter, isFilterActive, matchesFilter } from '../utils/filters';
-import { buildThemeVars } from './themeVars';
+import { buildDesignTheme } from './themeVars';
+import { IDesignSettings } from '../models/design';
 import { DataTable } from './DataTable';
 import { IKpiState, KpiStrip } from './KpiStrip';
 import { RecordPanel } from './RecordPanel';
@@ -85,6 +86,8 @@ export interface ICoeCockpitProps {
   showKpis: boolean;
   density: 'compact' | 'comfortable';
   theme: IReadonlyTheme | undefined;
+  /** Design aus den Webpart-Einstellungen (Logo, Farben, Hintergründe, Form) */
+  design?: Partial<IDesignSettings>;
   isEditMode: boolean;
   editorRequest: number;
   aadHttpClientFactory: AadHttpClientFactory;
@@ -266,7 +269,12 @@ function withNotifyInfo(r: IRecord, log: INotifyLogMap): IRecord {
 
 const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
   const { tables, theme, isEditMode, showKpis, maxRecords } = props;
-  const themeVars = React.useMemo(() => buildThemeVars(theme), [theme]);
+  const designTheme = React.useMemo(() => buildDesignTheme(theme, props.design), [theme, props.design]);
+  const themeVars = designTheme.vars;
+  const design = designTheme.design;
+  const look = designTheme.look;
+  // Logo, das nicht geladen werden kann (z. B. keine Leserechte), nicht als kaputtes Bild zeigen
+  const [logoFailed, setLogoFailed] = React.useState<string>('');
   const envValid = isValidEnvironmentUrl(props.environmentUrl);
   // Browser-Zwischenspeicher (Lizenzen, Februar-Auswertung) je angemeldeter Person trennen
   setBrowserCacheUser(props.currentUser.email || props.currentUser.displayName);
@@ -2375,11 +2383,32 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
   const lastLoaded = state && state.loadedAt;
 
   return (
-    <ThemeProvider theme={theme as unknown as PartialTheme} applyTo="none">
-      <section ref={rootRef} className={`${styles.root} ${narrow ? styles.narrow : ''}`} style={themeVars}>
+    <ThemeProvider theme={designTheme.theme as unknown as PartialTheme} applyTo="none">
+      <section
+        ref={rootRef}
+        className={[
+          styles.root,
+          narrow ? styles.narrow : '',
+          look.backdrop ? styles.dBackdrop : '',
+          look.headerDark ? styles.dHeaderDark : '',
+          design.headerSize === 'banner' ? styles.dBanner : '',
+          design.cardStyle === 'raised' ? styles.dRaised : '',
+          design.cardStyle === 'glass' ? styles.dGlass : '',
+          design.navStyle !== 'light' ? styles.dNavCustom : ''
+        ].filter(c => !!c).join(' ')}
+        style={themeVars}
+        data-design={design.preset}
+      >
         <header className={styles.header}>
           <div className={styles.brand}>
-            <div className={styles.brandMark}><Icon iconName="Org" /></div>
+            {design.logoUrl && logoFailed !== design.logoUrl
+              ? (
+                <div className={`${styles.brandLogo} ${look.logoPlate ? styles.brandLogoPlate : ''}`}>
+                  <img src={design.logoUrl} alt="Logo" style={{ height: look.logoHeight }} onError={() => setLogoFailed(design.logoUrl)} />
+                </div>
+              )
+              : design.showMark && <div className={styles.brandMark}><Icon iconName="Org" /></div>}
+            {design.logoUrl && logoFailed !== design.logoUrl && !look.logoPlate && <span className={styles.brandDivider} aria-hidden="true" />}
             <div style={{ minWidth: 0 }}>
               <h2 className={styles.title}>{props.title || 'CoE Cockpit'}</h2>
               <div className={styles.subtitle}>
@@ -2440,6 +2469,7 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
           </div>
         </header>
 
+        <div className={styles.stage}>
         {!coeService && renderOnboarding()}
         {coeService && !service && renderAccessGate()}
 
@@ -2490,6 +2520,7 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
               : renderMain()}
           </>
         )}
+        </div>
 
         <RecordPanel
           record={panel ? panel.record : undefined}
@@ -2648,6 +2679,7 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
             }}
             themeVars={themeVars}
             accent={accentColor}
+            siteAccent={(theme && theme.palette && theme.palette.themePrimary) || '#0f6cbd'}
             onDismiss={() => setSettingsOpen(false)}
           />
         )}

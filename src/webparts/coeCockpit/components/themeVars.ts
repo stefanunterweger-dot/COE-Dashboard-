@@ -1,6 +1,8 @@
 import * as React from 'react';
 import { IReadonlyTheme } from '@microsoft/sp-component-base';
+import { createTheme } from '@fluentui/react';
 import { withAlpha } from '../utils/format';
+import { accentPalette, designVars, IDesignResult, IDesignSettings, normalizeDesign } from '../models/design';
 
 type Dict = { [key: string]: string | undefined };
 
@@ -77,4 +79,32 @@ export function buildThemeVars(theme: IReadonlyTheme | undefined): React.CSSProp
     '--coe-hero-end': dark ? '#2c2170' : '#5b4bd6'
   };
   return vars as unknown as React.CSSProperties;
+}
+
+/** Ergebnis von Theme + Design: Fluent-Theme (mit eigener Akzentfarbe), CSS-Variablen und Darstellungs-Merkmale. */
+export interface IDesignTheme {
+  theme: IReadonlyTheme | undefined;
+  vars: React.CSSProperties;
+  design: IDesignSettings;
+  look: IDesignResult;
+}
+
+/**
+ * Wendet die Design-Einstellungen an: eigene Akzentfarbe ins Fluent-Theme (Schaltflächen, Umschalter …),
+ * danach die CSS-Variablen des Webparts und die Design-Variablen (Kopf, Navigation, Hintergrund, Karten, Form, Schrift).
+ */
+export function buildDesignTheme(theme: IReadonlyTheme | undefined, raw: Partial<IDesignSettings> | undefined): IDesignTheme {
+  const design = normalizeDesign(raw);
+  let eff = theme;
+  if (design.accent) {
+    const base = (theme || {}) as { palette?: Dict; isInverted?: boolean; fonts?: unknown };
+    eff = createTheme({
+      palette: { ...(base.palette || {}), ...accentPalette(design.accent) },
+      isInverted: !!base.isInverted,
+      fonts: base.fonts as never
+    }) as unknown as IReadonlyTheme;
+  }
+  const baseVars = buildThemeVars(eff) as unknown as { [k: string]: string };
+  const look = designVars(design, baseVars['--coe-accent'], baseVars['--coe-bg'], !!(eff && eff.isInverted));
+  return { theme: eff, vars: { ...baseVars, ...look.vars } as unknown as React.CSSProperties, design, look };
 }

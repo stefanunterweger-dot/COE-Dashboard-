@@ -5,9 +5,10 @@
 .root {
   position: relative;
   color: var(--coe-text);
+  font-family: var(--coe-font, inherit);
   background: var(--coe-bg);
   border: 1px solid var(--coe-border);
-  border-radius: 12px;
+  border-radius: var(--coe-r-12, 12px);
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04), 0 8px 24px rgba(0, 0, 0, 0.04);
   overflow: hidden;
   font-size: 14px;
@@ -20,12 +21,44 @@
 
 // ---------- Kopfbereich ----------
 .header {
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 16px;
   flex-wrap: wrap;
-  padding: 20px 24px 16px;
+  padding: var(--coe-header-pad, 20px 24px 16px);
+  color: var(--coe-header-fg, var(--coe-text));
+  background: var(--coe-header-bg, transparent);
+  box-shadow: inset 0 -3px 0 var(--coe-header-line, transparent);
+}
+
+// Logo (Webpart-Einstellungen → Design)
+.brandLogo {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+
+  img {
+    display: block;
+    width: auto;
+    max-width: 240px;
+    object-fit: contain;
+  }
+}
+
+.brandLogoPlate {
+  padding: 8px 12px;
+  background: #ffffff;
+  border-radius: var(--coe-r-10, 10px);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.18);
+}
+
+.brandDivider {
+  align-self: stretch;
+  width: 1px;
+  margin: 2px 2px;
+  background: var(--coe-header-chip-border, var(--coe-border));
 }
 
 .brand {
@@ -38,7 +71,7 @@
 .brandMark {
   width: 42px;
   height: 42px;
-  border-radius: 11px;
+  border-radius: var(--coe-r-11, 11px);
   flex-shrink: 0;
   display: flex;
   align-items: center;
@@ -51,11 +84,11 @@
 
 .title {
   margin: 0;
-  font-size: 20px;
-  line-height: 26px;
+  font-size: var(--coe-title-size, 20px);
+  line-height: var(--coe-title-line, 26px);
   font-weight: 600;
   letter-spacing: -0.01em;
-  color: var(--coe-text);
+  color: var(--coe-header-fg, var(--coe-text));
 }
 
 .subtitle {
@@ -65,7 +98,7 @@
   gap: 8px;
   margin-top: 3px;
   font-size: 12px;
-  color: var(--coe-text-2);
+  color: var(--coe-header-fg-2, var(--coe-text-2));
 }
 
 .envChip {
@@ -74,10 +107,10 @@
   gap: 6px;
   height: 20px;
   padding: 0 8px;
-  border-radius: 10px;
-  border: 1px solid var(--coe-border);
-  background: var(--coe-surface);
-  color: var(--coe-text-2);
+  border-radius: var(--coe-r-10, 10px);
+  border: 1px solid var(--coe-header-chip-border, var(--coe-border));
+  background: var(--coe-header-chip-bg, var(--coe-surface));
+  color: var(--coe-header-fg-2, var(--coe-text-2));
   font-family: 'Cascadia Mono', Consolas, 'Courier New', monospace;
   font-size: 11px;
 }
@@ -125,9 +158,11 @@
   text-align: left;
   font: inherit;
   color: var(--coe-text);
-  background: var(--coe-bg);
-  border: 1px solid var(--coe-border);
-  border-radius: 10px;
+  background: var(--coe-card-bg, var(--coe-bg));
+  border: 1px solid var(--coe-card-border, var(--coe-border));
+  border-radius: var(--coe-r-10, 10px);
+  box-shadow: var(--coe-card-elev, none);
+  backdrop-filter: var(--coe-card-blur, none);
   cursor: pointer;
   transition: border-color 0.15s ease, box-shadow 0.15s ease;
 
@@ -167,7 +202,7 @@
 .kpiIcon {
   width: 32px;
   height: 32px;
-  border-radius: 8px;
+  border-radius: var(--coe-r-8, 8px);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -266,7 +301,7 @@
   height: 18px;
   padding: 0 6px;
   box-sizing: border-box;
-  border-radius: 9px;
+  border-radius: var(--coe-r-9, 9px);
   border: 1px solid var(--coe-border);
   background: var(--coe-surface);
   color: var(--coe-text-2);
@@ -288,7 +323,7 @@
 .envBanner {
   margin: 16px 24px 2px;
   border: 1px solid var(--coe-border);
-  border-radius: 12px;
+  border-radius: var(--coe-r-12, 12px);
   overflow: hidden;
   background: linear-gradient(180deg, var(--coe-accent-soft) 0%, var(--coe-bg) 100%);
 }
@@ -305,7 +340,7 @@
   width: 40px;
   height: 40px;
   flex-shrink: 0;
-  border-radius: 10px;
+  border-radius: var(--coe-r-10, 10px);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -351,7 +386,7 @@
   white-space: nowrap;
   background: var(--coe-bg);
   border: 1px solid var(--coe-border);
-  border-radius: 6px;
+  border-radius: var(--coe-r-6, 6px);
 
   &:hover {
     border-color: var(--coe-accent-border);
@@ -412,7 +447,7 @@
   width: 32px;
   height: 32px;
   flex-shrink: 0;
-  border-radius: 8px;
+  border-radius: var(--coe-r-8, 8px);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -482,7 +517,7 @@
   color: var(--coe-text-2);
   background: var(--coe-surface);
   border: 1px solid var(--coe-border);
-  border-radius: 14px;
+  border-radius: var(--coe-r-14, 14px);
   font-variant-numeric: tabular-nums;
 
   strong {
@@ -516,7 +551,7 @@
   background: none;
   border: 0;
   padding: 4px 6px;
-  border-radius: 4px;
+  border-radius: var(--coe-r-4, 4px);
   cursor: pointer;
 
   &:hover {
@@ -648,7 +683,7 @@
     width: 22px;
     height: 22px;
     font-size: 10px;
-    border-radius: 6px;
+    border-radius: var(--coe-r-6, 6px);
   }
 }
 
@@ -694,7 +729,7 @@
   color: var(--coe-text-3);
   background: none;
   border: 0;
-  border-radius: 5px;
+  border-radius: var(--coe-r-5, 5px);
   cursor: pointer;
   transition: color 0.12s ease, background 0.12s ease;
 
@@ -725,7 +760,7 @@
   max-width: calc(100vw - 32px);
   font-size: 13px;
   background: var(--coe-bg);
-  border-radius: 10px;
+  border-radius: var(--coe-r-10, 10px);
 }
 
 .filterHead {
@@ -760,7 +795,7 @@
   color: var(--coe-text);
   background: none;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--coe-r-6, 6px);
   cursor: pointer;
 
   &:hover:not(:disabled) {
@@ -800,7 +835,7 @@
 
 .filterOption {
   padding: 5px 8px;
-  border-radius: 6px;
+  border-radius: var(--coe-r-6, 6px);
 
   &:hover {
     background: var(--coe-hover);
@@ -858,7 +893,7 @@
   color: var(--coe-accent);
   background: var(--coe-accent-soft);
   border: 1px solid transparent;
-  border-radius: 14px;
+  border-radius: var(--coe-r-14, 14px);
   cursor: pointer;
 
   &:hover {
@@ -892,7 +927,7 @@
   width: 28px;
   height: 28px;
   flex-shrink: 0;
-  border-radius: 7px;
+  border-radius: var(--coe-r-7, 7px);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -935,7 +970,7 @@
   gap: 6px;
   height: 22px;
   padding: 0 10px 0 8px;
-  border-radius: 11px;
+  border-radius: var(--coe-r-11, 11px);
   font-size: 12px;
   font-weight: 600;
   white-space: nowrap;
@@ -956,7 +991,7 @@
   align-items: center;
   height: 22px;
   padding: 0 8px;
-  border-radius: 6px;
+  border-radius: var(--coe-r-6, 6px);
   font-size: 12px;
   white-space: nowrap;
   color: var(--coe-text);
@@ -1023,7 +1058,7 @@
 .skeleton {
   display: block;
   height: 10px;
-  border-radius: 5px;
+  border-radius: var(--coe-r-5, 5px);
   background: linear-gradient(90deg, var(--coe-hover) 25%, var(--coe-surface) 45%, var(--coe-hover) 65%);
   background-size: 400% 100%;
   animation: shimmer 1.4s ease-in-out infinite;
@@ -1033,7 +1068,7 @@
   height: 26px;
   width: 64px;
   margin: 3px 0;
-  border-radius: 6px;
+  border-radius: var(--coe-r-6, 6px);
 }
 
 @keyframes shimmer {
@@ -1078,7 +1113,7 @@
   color: var(--coe-text);
   background: var(--coe-bg);
   border: 1px solid var(--coe-border);
-  border-radius: 6px;
+  border-radius: var(--coe-r-6, 6px);
   cursor: pointer;
 
   &:hover:not(:disabled) {
@@ -1114,7 +1149,7 @@
   width: 52px;
   height: 52px;
   margin-bottom: 6px;
-  border-radius: 14px;
+  border-radius: var(--coe-r-14, 14px);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1161,7 +1196,7 @@
 .step {
   padding: 14px 16px;
   border: 1px solid var(--coe-border);
-  border-radius: 10px;
+  border-radius: var(--coe-r-10, 10px);
   background: var(--coe-bg);
   font-size: 13px;
   line-height: 19px;
@@ -1200,7 +1235,7 @@
   width: 44px;
   height: 44px;
   flex-shrink: 0;
-  border-radius: 11px;
+  border-radius: var(--coe-r-11, 11px);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1255,7 +1290,7 @@
   grid-template-columns: minmax(120px, 34%) 1fr;
   overflow: hidden;
   border: 1px solid var(--coe-border);
-  border-radius: 10px;
+  border-radius: var(--coe-r-10, 10px);
 }
 
 .fieldLabel,
@@ -1303,7 +1338,7 @@
   color: var(--coe-text);
   text-decoration: none;
   border: 1px solid var(--coe-border);
-  border-radius: 10px;
+  border-radius: var(--coe-r-10, 10px);
   background: var(--coe-bg);
   transition: border-color 0.12s ease, background 0.12s ease;
 
@@ -1317,7 +1352,7 @@
   width: 30px;
   height: 30px;
   flex-shrink: 0;
-  border-radius: 8px;
+  border-radius: var(--coe-r-8, 8px);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1350,7 +1385,7 @@
   line-height: 19px;
   color: var(--coe-text);
   border: 1px dashed var(--coe-accent-border);
-  border-radius: 10px;
+  border-radius: var(--coe-r-10, 10px);
   background: var(--coe-accent-soft);
 }
 
@@ -1395,7 +1430,7 @@
   color: var(--coe-text);
   background: none;
   border: 0;
-  border-radius: 8px;
+  border-radius: var(--coe-r-8, 8px);
   cursor: pointer;
 
   &:hover {
@@ -1535,7 +1570,7 @@
   color: var(--coe-text);
   background: var(--coe-bg);
   border: 1px solid var(--coe-border);
-  border-radius: 8px;
+  border-radius: var(--coe-r-8, 8px);
   cursor: pointer;
 
   &:hover:not(:disabled) {
@@ -1561,7 +1596,7 @@
   justify-content: center;
   width: 32px;
   height: 32px;
-  border-radius: 8px;
+  border-radius: var(--coe-r-8, 8px);
   color: var(--coe-accent);
   background: var(--coe-accent-soft);
 }
@@ -1651,8 +1686,9 @@
 
 .sideNav {
   padding: 12px 8px 16px;
-  background: var(--coe-surface);
-  border-right: 1px solid var(--coe-border);
+  color: var(--coe-nav-fg, var(--coe-text));
+  background: var(--coe-nav-bg, var(--coe-surface));
+  border-right: 1px solid var(--coe-nav-border, var(--coe-border));
 }
 
 .sideGroup {
@@ -1668,19 +1704,19 @@
   font: inherit;
   font-size: 13px;
   font-weight: 600;
-  color: var(--coe-text);
+  color: var(--coe-nav-fg, var(--coe-text));
   background: none;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--coe-r-6, 6px);
   cursor: pointer;
 
   i {
     font-size: 11px;
-    color: var(--coe-text-2);
+    color: var(--coe-nav-fg-2, var(--coe-text-2));
   }
 
   &:hover {
-    background: var(--coe-hover);
+    background: var(--coe-nav-hover, var(--coe-hover));
   }
 
   &:focus-visible {
@@ -1700,14 +1736,14 @@
   font: inherit;
   font-size: 14px;
   text-align: left;
-  color: var(--coe-text);
+  color: var(--coe-nav-fg, var(--coe-text));
   background: none;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--coe-r-6, 6px);
   cursor: pointer;
 
   &:hover {
-    background: var(--coe-hover);
+    background: var(--coe-nav-hover, var(--coe-hover));
   }
 
   &:focus-visible {
@@ -1722,7 +1758,8 @@
 
 .sideItemActive {
   font-weight: 600;
-  background: var(--coe-bg);
+  color: var(--coe-nav-active-fg, var(--coe-text));
+  background: var(--coe-nav-active-bg, var(--coe-bg));
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
 
   &::before {
@@ -1732,19 +1769,23 @@
     top: 8px;
     bottom: 8px;
     width: 3px;
-    border-radius: 3px;
-    background: var(--coe-accent);
+    border-radius: var(--coe-r-3, 3px);
+    background: var(--coe-nav-mark, var(--coe-accent));
   }
 
   &:hover {
-    background: var(--coe-bg);
+    background: var(--coe-nav-active-bg, var(--coe-bg));
   }
 }
 
 .sideItemIcon {
   flex: 0 0 auto;
   font-size: 16px;
-  color: var(--coe-text-2);
+  color: var(--coe-nav-fg-2, var(--coe-text-2));
+}
+
+.sideItemActive .sideItemIcon {
+  color: var(--coe-nav-mark, var(--coe-accent));
 }
 
 .sideItemText {
@@ -1823,7 +1864,7 @@
   align-items: stretch;
   gap: 20px;
   padding: 28px 28px 24px;
-  border-radius: 16px;
+  border-radius: var(--coe-r-16, 16px);
   color: #ffffff;
   background:
     radial-gradient(900px 300px at 85% -40%, rgba(255, 255, 255, 0.22), transparent 60%),
@@ -1933,7 +1974,7 @@
   color: #ffffff;
   background: rgba(10, 10, 20, 0.22);
   border: 1px solid rgba(255, 255, 255, 0.24);
-  border-radius: 14px;
+  border-radius: var(--coe-r-14, 14px);
   cursor: pointer;
   backdrop-filter: blur(6px);
   transition: background 0.15s ease, transform 0.15s ease;
@@ -2001,9 +2042,11 @@
   font: inherit;
   text-align: left;
   color: var(--coe-text);
-  background: var(--coe-bg);
-  border: 1px solid var(--coe-border);
-  border-radius: 12px;
+  background: var(--coe-card-bg, var(--coe-bg));
+  border: 1px solid var(--coe-card-border, var(--coe-border));
+  border-radius: var(--coe-r-12, 12px);
+  box-shadow: var(--coe-card-elev, none);
+  backdrop-filter: var(--coe-card-blur, none);
   cursor: pointer;
   transition: border-color 0.15s ease, box-shadow 0.15s ease, transform 0.15s ease;
 
@@ -2031,7 +2074,7 @@
   justify-content: center;
   width: 28px;
   height: 28px;
-  border-radius: 8px;
+  border-radius: var(--coe-r-8, 8px);
   color: var(--coe-accent);
   background: var(--coe-accent-soft);
 }
@@ -2117,10 +2160,11 @@
   display: flex;
   flex-direction: column;
   min-width: 0;
-  background: var(--coe-bg);
-  border: 1px solid var(--coe-border);
-  border-radius: 14px;
-  box-shadow: 0 1px 2px var(--coe-card-shadow);
+  background: var(--coe-card-bg, var(--coe-bg));
+  border: 1px solid var(--coe-card-border, var(--coe-border));
+  border-radius: var(--coe-r-14, 14px);
+  box-shadow: var(--coe-card-elev, 0 1px 2px var(--coe-card-shadow));
+  backdrop-filter: var(--coe-card-blur, none);
 }
 
 .ovCardHead {
@@ -2137,7 +2181,7 @@
   width: 30px;
   height: 30px;
   flex: 0 0 auto;
-  border-radius: 8px;
+  border-radius: var(--coe-r-8, 8px);
   color: var(--coe-accent);
   background: var(--coe-accent-soft);
 }
@@ -2164,7 +2208,7 @@
   color: var(--coe-accent);
   background: none;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--coe-r-6, 6px);
   cursor: pointer;
   white-space: nowrap;
 
@@ -2213,7 +2257,7 @@
   background: none;
   border: 0;
   border-bottom: 1px solid var(--coe-border-soft);
-  border-radius: 8px;
+  border-radius: var(--coe-r-8, 8px);
   cursor: pointer;
 
   &:hover:not(:disabled) {
@@ -2237,7 +2281,7 @@ li:last-child > .govItem {
   flex: 0 0 auto;
   width: 34px;
   height: 34px;
-  border-radius: 10px;
+  border-radius: var(--coe-r-10, 10px);
   font-size: 16px;
 }
 
@@ -2320,7 +2364,7 @@ li:last-child > .govItem {
   width: 10px;
   height: 10px;
   flex: 0 0 auto;
-  border-radius: 3px;
+  border-radius: var(--coe-r-3, 3px);
 }
 
 .chartGrid {
@@ -2375,7 +2419,7 @@ li:last-child > .govItem {
   color: var(--coe-text);
   background: var(--coe-bg);
   border: 1px solid var(--coe-border);
-  border-radius: 8px;
+  border-radius: var(--coe-r-8, 8px);
   box-shadow: 0 6px 18px var(--coe-card-shadow);
   pointer-events: none;
 }
@@ -2422,7 +2466,7 @@ li:last-child > .govItem {
   white-space: nowrap;
   overflow: hidden;
   border: 0;
-  border-radius: 4px;
+  border-radius: var(--coe-r-4, 4px);
   cursor: pointer;
   transition: opacity 0.15s ease, filter 0.15s ease;
 
@@ -2454,7 +2498,7 @@ li:last-child > .govItem {
   color: var(--coe-text);
   background: none;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--coe-r-6, 6px);
   cursor: pointer;
 
   &:hover:not(:disabled) {
@@ -2502,7 +2546,7 @@ li:last-child > .govItem {
   color: var(--coe-text);
   background: none;
   border: 0;
-  border-radius: 8px;
+  border-radius: var(--coe-r-8, 8px);
   cursor: pointer;
 
   &:hover:not(:disabled) {
@@ -2613,7 +2657,7 @@ li:last-child > .govItem {
   color: var(--coe-accent);
   background: none;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--coe-r-6, 6px);
   cursor: pointer;
 
   &:hover {
@@ -2785,7 +2829,7 @@ li:last-child > .govItem {
   padding: 14px 16px;
   border: 1px solid var(--coe-border);
   border-left: 4px solid var(--coe-status-warning);
-  border-radius: 10px;
+  border-radius: var(--coe-r-10, 10px);
   background: var(--coe-warning-bg);
 }
 
@@ -2796,7 +2840,7 @@ li:last-child > .govItem {
   flex: 0 0 auto;
   width: 32px;
   height: 32px;
-  border-radius: 8px;
+  border-radius: var(--coe-r-8, 8px);
   font-size: 15px;
   color: #0b0b0b;
   background: var(--coe-status-warning);
@@ -2864,10 +2908,11 @@ li:last-child > .govItem {
   font: inherit;
   text-align: left;
   color: var(--coe-text);
-  background: var(--coe-bg);
-  border: 1px solid var(--coe-border);
-  border-radius: 12px;
-  box-shadow: 0 1px 2px var(--coe-card-shadow);
+  background: var(--coe-card-bg, var(--coe-bg));
+  border: 1px solid var(--coe-card-border, var(--coe-border));
+  border-radius: var(--coe-r-12, 12px);
+  box-shadow: var(--coe-card-elev, 0 1px 2px var(--coe-card-shadow));
+  backdrop-filter: var(--coe-card-blur, none);
   cursor: pointer;
   transition: border-color 0.15s ease, transform 0.15s ease;
 
@@ -2917,7 +2962,7 @@ li:last-child > .govItem {
   font-weight: 600;
   white-space: nowrap;
   border: 1px solid transparent;
-  border-radius: 14px;
+  border-radius: var(--coe-r-14, 14px);
   cursor: pointer;
 
   &:focus-visible {
@@ -3001,7 +3046,7 @@ li:last-child > .govItem {
   color: var(--coe-text);
   background: none;
   border: 0;
-  border-radius: 8px;
+  border-radius: var(--coe-r-8, 8px);
   cursor: pointer;
 
   &:hover {
@@ -3106,7 +3151,7 @@ li:last-child > .govItem {
   padding: 16px;
   background: var(--coe-bg);
   border: 1px solid var(--coe-border);
-  border-radius: 12px;
+  border-radius: var(--coe-r-12, 12px);
 }
 
 .setCardTitle {
@@ -3299,7 +3344,7 @@ li:last-child > .govItem {
   font-size: 13px;
   background: var(--coe-surface);
   border: 1px solid var(--coe-border);
-  border-radius: 6px;
+  border-radius: var(--coe-r-6, 6px);
 }
 
 // =====================================================================
@@ -3308,7 +3353,7 @@ li:last-child > .govItem {
 .solBox {
   overflow: hidden;
   border: 1px solid var(--coe-border);
-  border-radius: 10px;
+  border-radius: var(--coe-r-10, 10px);
   background: var(--coe-bg);
 }
 
@@ -3366,7 +3411,7 @@ li:last-child > .govItem {
   text-align: center;
   color: var(--coe-text-2);
   background: var(--coe-border-soft);
-  border-radius: 9px;
+  border-radius: var(--coe-r-9, 9px);
 }
 
 .solBody {
@@ -3427,7 +3472,7 @@ button.solItem {
   flex: 0 0 auto;
   width: 28px;
   height: 28px;
-  border-radius: 8px;
+  border-radius: var(--coe-r-8, 8px);
   font-size: 14px;
   color: var(--coe-accent);
   background: var(--coe-accent-soft);
@@ -3538,7 +3583,7 @@ button.solItem {
   flex-wrap: wrap;
   gap: 4px;
   padding: 3px;
-  border-radius: 8px;
+  border-radius: var(--coe-r-8, 8px);
   background: var(--coe-surface);
   border: 1px solid var(--coe-border);
 }
@@ -3555,7 +3600,7 @@ button.solItem {
   color: var(--coe-text-2);
   background: none;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--coe-r-6, 6px);
   cursor: pointer;
 
   &:hover {
@@ -3597,14 +3642,14 @@ button.solItem {
   width: 56px;
   height: 6px;
   overflow: hidden;
-  border-radius: 3px;
+  border-radius: var(--coe-r-3, 3px);
   background: var(--coe-border-soft);
 }
 
 .ccMeterFill {
   display: block;
   height: 100%;
-  border-radius: 3px;
+  border-radius: var(--coe-r-3, 3px);
   background: var(--coe-status-good);
 }
 
@@ -3669,7 +3714,7 @@ button.solItem {
   color: var(--coe-accent);
   background: transparent;
   border: 1px solid transparent;
-  border-radius: 8px;
+  border-radius: var(--coe-r-8, 8px);
   cursor: pointer;
 
   &:hover:not(:disabled),
@@ -3763,7 +3808,7 @@ button.solItem {
   width: 100%;
   height: 420px;
   border: 1px solid var(--coe-border);
-  border-radius: 8px;
+  border-radius: var(--coe-r-8, 8px);
   background: #ffffff;
 }
 
@@ -3822,7 +3867,7 @@ button.solItem {
   max-height: 560px;
   overflow: auto;
   border: 1px solid var(--coe-border);
-  border-radius: 8px;
+  border-radius: var(--coe-r-8, 8px);
 }
 
 .bulkListTools {
@@ -3968,7 +4013,7 @@ button.solItem {
 .actionSuggest {
   margin-top: 4px;
   border: 1px solid var(--coe-border);
-  border-radius: 8px;
+  border-radius: var(--coe-r-8, 8px);
   max-height: 220px;
   overflow: auto;
   background: var(--coe-bg);
@@ -3999,7 +4044,7 @@ button.solItem {
   margin-top: 10px;
   padding: 8px 10px;
   border: 1px solid var(--coe-border);
-  border-radius: 8px;
+  border-radius: var(--coe-r-8, 8px);
   background: var(--coe-surface);
   font-size: 12px;
 }
@@ -4042,7 +4087,7 @@ button.solItem {
   margin: 0 0 8px;
   padding: 8px 12px;
   border: 1px solid var(--coe-border);
-  border-radius: 10px;
+  border-radius: var(--coe-r-10, 10px);
   background: var(--coe-bg);
   font-size: 13px;
   color: var(--coe-text);
@@ -4058,7 +4103,7 @@ button.solItem {
 
 .actionGroup {
   border: 1px solid var(--coe-border);
-  border-radius: 10px;
+  border-radius: var(--coe-r-10, 10px);
   padding: 10px 12px;
   background: var(--coe-bg);
 }
@@ -4133,7 +4178,7 @@ button.solItem {
   white-space: nowrap;
   color: var(--coe-text);
   background: var(--coe-border-soft);
-  border-radius: 9px;
+  border-radius: var(--coe-r-9, 9px);
 }
 
 // Übersicht: Reihen im Diagramm „Neu erstellt pro Monat“
@@ -4156,7 +4201,7 @@ button.solItem {
   color: var(--coe-text-2);
   background: var(--coe-surface);
   border: 1px solid var(--coe-border);
-  border-radius: 14px;
+  border-radius: var(--coe-r-14, 14px);
   cursor: pointer;
 
   &:hover {
@@ -4244,7 +4289,7 @@ button.solItem {
     color: var(--coe-text);
     background: var(--coe-bg);
     border: 1px solid var(--coe-border);
-    border-radius: 6px;
+    border-radius: var(--coe-r-6, 6px);
   }
 }
 
@@ -4262,7 +4307,7 @@ button.solItem {
   padding: 14px 16px;
   background: var(--coe-bg);
   border: 1px solid var(--coe-border);
-  border-radius: 10px;
+  border-radius: var(--coe-r-10, 10px);
 }
 
 .stTitle {
@@ -4292,13 +4337,13 @@ button.solItem {
   height: 8px;
   overflow: hidden;
   background: var(--coe-border-soft);
-  border-radius: 4px;
+  border-radius: var(--coe-r-4, 4px);
 
   > span {
     position: absolute;
     inset: 0 auto 0 0;
     background: var(--coe-status-ok, var(--coe-success));
-    border-radius: 4px;
+    border-radius: var(--coe-r-4, 4px);
   }
 }
 
@@ -4322,7 +4367,7 @@ button.solItem {
   margin-right: 8px;
   vertical-align: middle;
   background: var(--coe-border-soft);
-  border-radius: 3px;
+  border-radius: var(--coe-r-3, 3px);
   overflow: hidden;
 
   > span {
@@ -4341,7 +4386,7 @@ button.solItem {
 
 .mcItem {
   border: 1px solid var(--coe-border);
-  border-radius: 10px;
+  border-radius: var(--coe-r-10, 10px);
   background: var(--coe-bg);
   overflow: hidden;
 }
@@ -4400,7 +4445,7 @@ button.solItem {
   white-space: nowrap;
   color: var(--coe-warning);
   background: var(--coe-warning-bg);
-  border-radius: 10px;
+  border-radius: var(--coe-r-10, 10px);
 }
 
 .mcDueSoon {
@@ -4418,7 +4463,7 @@ button.solItem {
     margin-top: 10px;
     border: 0;
     background: #fff;
-    border-radius: 6px;
+    border-radius: var(--coe-r-6, 6px);
   }
 }
 
@@ -4455,7 +4500,7 @@ a.ovHeroChip {
   color: var(--coe-text);
   background: transparent;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--coe-r-6, 6px);
   cursor: pointer;
 
   &:hover:not(:disabled) {
@@ -4508,7 +4553,7 @@ a.ovHeroChip {
   color: var(--coe-text-2);
   background: transparent;
   border: 0;
-  border-radius: 8px;
+  border-radius: var(--coe-r-8, 8px);
   cursor: pointer;
 
   &:hover:not(:disabled) {
@@ -4601,7 +4646,7 @@ a.ovHeroChip {
   flex-direction: column;
   min-width: 0;
   border: 1px solid var(--coe-border);
-  border-radius: 10px;
+  border-radius: var(--coe-r-10, 10px);
   background: var(--coe-bg);
 }
 
@@ -4654,7 +4699,7 @@ a.ovHeroChip {
   font-size: 11px;
   font-weight: 600;
   line-height: 18px;
-  border-radius: 10px;
+  border-radius: var(--coe-r-10, 10px);
   white-space: nowrap;
 }
 
@@ -4690,7 +4735,7 @@ a.ovHeroChip {
   gap: 2px;
   padding: 10px 12px;
   border: 1px solid var(--coe-border);
-  border-radius: 10px;
+  border-radius: var(--coe-r-10, 10px);
   background: var(--coe-bg);
 
   span {
@@ -4755,7 +4800,7 @@ a.ovHeroChip {
   gap: 8px;
   padding: 12px 14px;
   border: 1px solid var(--coe-border);
-  border-radius: 10px;
+  border-radius: var(--coe-r-10, 10px);
   background: var(--coe-bg);
 }
 
@@ -4873,7 +4918,7 @@ a.ovHeroChip {
   align-items: flex-start;
   gap: 12px;
   padding: 10px 8px;
-  border-radius: 10px;
+  border-radius: var(--coe-r-10, 10px);
   border-bottom: 1px solid var(--coe-border-soft);
 
   &:last-child {
@@ -4944,5 +4989,592 @@ a.ovHeroChip {
 .narrow {
   .helpEntry {
     flex-wrap: wrap;
+  }
+}
+
+// =====================================================================================================================
+// Design (Webpart-Einstellungen → Design): Klassen am Wurzelelement, Werte als CSS-Variablen (models/design.ts)
+// =====================================================================================================================
+
+// Inhalt unter dem Kopf – über einem Seitenhintergrund wird er zur Karte
+.stage {
+  position: relative;
+  min-width: 0;
+}
+
+// Großer Kopfbereich (Banner)
+.dBanner {
+  .brandMark {
+    width: 56px;
+    height: 56px;
+    font-size: 26px;
+    border-radius: var(--coe-r-14, 14px);
+  }
+
+  .subtitle {
+    margin-top: 6px;
+    font-size: 13px;
+  }
+}
+
+// Dunkler bzw. farbiger Kopf: Schrift, Symbole und Schaltflächen hell
+.dHeaderDark .header {
+  .brandMark {
+    color: #ffffff;
+    background: rgba(255, 255, 255, 0.16);
+    border: 1px solid rgba(255, 255, 255, 0.3);
+    box-shadow: none;
+  }
+
+  .envDot {
+    box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.22);
+  }
+
+  .metaText {
+    color: var(--coe-header-fg-2);
+  }
+
+  :global(.ms-Button--icon) {
+    color: var(--coe-header-fg);
+
+    &:hover,
+    &:active {
+      color: #ffffff;
+      background: rgba(255, 255, 255, 0.16);
+    }
+
+    &:global(.is-disabled) {
+      color: rgba(255, 255, 255, 0.45);
+      background: transparent;
+    }
+  }
+
+  :global(.ms-Button--icon .ms-Button-icon) {
+    color: inherit;
+  }
+
+  :global(.ms-Button--default) {
+    color: #ffffff;
+    background: rgba(255, 255, 255, 0.12);
+    border-color: rgba(255, 255, 255, 0.42);
+
+    &:hover,
+    &:active {
+      color: #ffffff;
+      background: rgba(255, 255, 255, 0.22);
+    }
+  }
+
+  :global(.ms-Button--default .ms-Button-icon) {
+    color: #ffffff;
+  }
+
+  .globalSearch :global(.ms-SearchBox) {
+    background: rgba(255, 255, 255, 0.96);
+    border-color: transparent;
+    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.12);
+  }
+
+  // Rollen-Abzeichen bleibt eine helle Plakette (Statusfarben gut lesbar)
+  .roleBadge {
+    background-color: #ffffff;
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.15);
+  }
+}
+
+// Seitenhintergrund (Farbe, Muster, Bild): Kopf liegt auf dem Hintergrund, Inhalt als Karte darüber
+.dBackdrop {
+  background: var(--coe-page-bg);
+  border-color: transparent;
+
+  > .stage {
+    margin: 0 16px 16px;
+    overflow: hidden;
+    color: var(--coe-text);
+    background: var(--coe-panel-bg, var(--coe-bg));
+    border: 1px solid var(--coe-card-border, var(--coe-border));
+    border-radius: var(--coe-r-14, 14px);
+    box-shadow: var(--coe-card-elev, 0 8px 24px rgba(0, 0, 0, 0.12));
+    backdrop-filter: var(--coe-card-blur, none);
+  }
+
+  .layout {
+    border-top: 0;
+  }
+
+  // Kopf ohne eigene Fläche (Stil „Hell“ oder „Transparent“): Schrift passt sich dem Hintergrund an
+  .header {
+    color: var(--coe-header-fg);
+  }
+}
+
+// Karten-Stil „Schatten“: Kacheln etwas angehoben, beim Darüberfahren deutlicher
+.dRaised {
+  .kpi:hover,
+  .ovTile:hover:not(:disabled),
+  .secTile:hover:not(:disabled) {
+    box-shadow: 0 2px 4px rgba(15, 23, 42, 0.08), 0 12px 28px rgba(15, 23, 42, 0.14);
+  }
+}
+
+// Navigation mit eigener Farbe: Zähler-Abzeichen und Trennlinien angleichen
+.dNavCustom {
+  .sideNav .badge {
+    color: var(--coe-nav-fg-2);
+    background: transparent;
+    border-color: var(--coe-nav-border);
+  }
+
+  .sideItemActive .badge {
+    color: var(--coe-nav-active-fg);
+    border-color: var(--coe-nav-mark);
+  }
+
+  .sideGroupHead i {
+    color: var(--coe-nav-fg-2);
+  }
+}
+
+// Glas: matte, halbtransparente Flächen (nur sichtbar über einem Hintergrund)
+.dGlass {
+  .sideNav {
+    backdrop-filter: blur(10px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dRaised .kpi,
+  .dRaised .ovTile,
+  .dRaised .secTile {
+    transition: none;
+  }
+}
+
+// ---------- Webpart-Einstellungen → Design ----------
+.dsSectionTitle {
+  margin: 0 0 8px;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--coe-text);
+}
+
+.dsField {
+  margin: 10px 0 14px;
+}
+
+.dsLabel {
+  margin-bottom: 6px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--coe-text);
+}
+
+.dsHint {
+  margin-top: 6px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--coe-text-2);
+
+  i {
+    margin-right: 4px;
+    vertical-align: -2px;
+  }
+}
+
+.dsError {
+  margin-top: 6px;
+  font-size: 12px;
+  color: var(--coe-danger);
+}
+
+.dsSwatches {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.dsSwatch {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid rgba(0, 0, 0, 0.16);
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 2px rgba(255, 255, 255, 0.3);
+  cursor: pointer;
+  transition: transform 0.1s ease;
+
+  &:hover {
+    transform: scale(1.1);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--coe-accent);
+    outline-offset: 2px;
+  }
+}
+
+.dsSwatchOn {
+  box-shadow: 0 0 0 2px var(--coe-bg), 0 0 0 4px var(--coe-text);
+}
+
+.dsSwatchTheme {
+  font-size: 12px;
+  color: #ffffff;
+  outline: 1px dashed var(--coe-text-2);
+  outline-offset: 2px;
+}
+
+.dsSwatchCustom {
+  font-size: 12px;
+  color: #ffffff;
+  background: conic-gradient(#e2002a, #f2a600, #107c41, #00a3a3, #0f6cbd, #6d4aff, #e2002a);
+}
+
+.dsPicker {
+  padding: 12px 4px 12px;
+}
+
+.dsPickerFoot {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 0 12px;
+}
+
+.dsChoices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.dsChoice {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 12px;
+  font: inherit;
+  font-size: 13px;
+  color: var(--coe-text);
+  background: var(--coe-bg);
+  border: 1px solid var(--coe-border);
+  border-radius: var(--coe-r-6, 6px);
+  cursor: pointer;
+
+  i {
+    font-size: 13px;
+    color: var(--coe-text-2);
+  }
+
+  &:hover {
+    background: var(--coe-hover);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--coe-accent);
+    outline-offset: 1px;
+  }
+}
+
+.dsChoiceOn {
+  font-weight: 600;
+  color: var(--coe-accent-dark);
+  background: var(--coe-accent-soft);
+  border-color: var(--coe-accent);
+
+  i {
+    color: var(--coe-accent);
+  }
+
+  &:hover {
+    background: var(--coe-accent-soft);
+  }
+}
+
+.dsPresets {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  gap: 12px;
+}
+
+.dsPreset {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  padding: 8px 8px 10px;
+  font: inherit;
+  text-align: left;
+  color: var(--coe-text);
+  background: var(--coe-bg);
+  border: 1px solid var(--coe-border);
+  border-radius: var(--coe-r-10, 10px);
+  cursor: pointer;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+
+  &:hover {
+    border-color: var(--coe-accent-border);
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.08);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--coe-accent);
+    outline-offset: 2px;
+  }
+}
+
+.dsPresetOn {
+  border-color: var(--coe-accent);
+  box-shadow: inset 0 0 0 1px var(--coe-accent);
+}
+
+.dsPresetName {
+  padding: 0 2px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.dsPresetDesc {
+  padding: 0 2px;
+  font-size: 12px;
+  line-height: 1.35;
+  color: var(--coe-text-2);
+}
+
+.dsCurrent {
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 16px;
+}
+
+.dsCurrentText {
+  display: flex;
+  flex: 1 1 240px;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.dsCurrentName {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.dsTag {
+  padding: 1px 8px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--coe-accent-dark);
+  background: var(--coe-accent-soft);
+  border-radius: 10px;
+}
+
+.dsImage {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.dsThumb {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  width: 120px;
+  height: 72px;
+  overflow: hidden;
+  font-size: 22px;
+  color: var(--coe-text-3);
+  background: repeating-conic-gradient(#f3f2f1 0% 25%, #ffffff 0% 50%) 0 0 / 14px 14px;
+  border: 1px solid var(--coe-border);
+  border-radius: var(--coe-r-8, 8px);
+
+  img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+}
+
+.dsThumbContain img {
+  box-sizing: border-box;
+  padding: 6px;
+  object-fit: contain;
+}
+
+.dsImageBody {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.dsImageButtons {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.dsImageDrop {
+  flex: 1 1 200px;
+  min-width: 180px;
+}
+
+// Mini-Vorschau eines Designs
+.dmRoot {
+  display: flex;
+  flex-direction: column;
+  height: 104px;
+  overflow: hidden;
+  font-family: var(--coe-font, inherit);
+  background: var(--coe-bg);
+  border: 1px solid var(--coe-border);
+  border-radius: var(--coe-r-8, 8px);
+}
+
+.dmLarge {
+  flex: none;
+  width: 280px;
+  height: 160px;
+}
+
+.dmBackdrop {
+  background: var(--coe-page-bg);
+}
+
+.dmHeader {
+  display: flex;
+  flex: 0 0 26%;
+  align-items: center;
+  gap: 5px;
+  min-height: 22px;
+  padding: 0 8px;
+  background: var(--coe-header-bg);
+  box-shadow: inset 0 -2px 0 var(--coe-header-line, transparent);
+}
+
+.dmMark {
+  width: 12px;
+  height: 12px;
+  border-radius: 3px;
+  background: var(--coe-accent);
+}
+
+.dmLogo {
+  display: inline-flex;
+  align-items: center;
+  height: 62%;
+
+  img {
+    width: auto;
+    max-width: 64px;
+    height: 100%;
+    object-fit: contain;
+  }
+}
+
+.dmLogoPlate {
+  padding: 1px 4px;
+  background: #ffffff;
+  border-radius: 2px;
+}
+
+.dmTitle {
+  width: 32%;
+  height: 5px;
+  border-radius: 3px;
+  opacity: 0.9;
+}
+
+.dmSearch {
+  width: 22%;
+  height: 8px;
+  margin-left: auto;
+  background: rgba(255, 255, 255, 0.9);
+  border: 1px solid rgba(0, 0, 0, 0.12);
+  border-radius: 4px;
+}
+
+.dmStage {
+  display: flex;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.dmBackdrop .dmStage {
+  margin: 0 6px 6px;
+  overflow: hidden;
+  background: var(--coe-panel-bg);
+  border: 1px solid var(--coe-card-border);
+  border-radius: var(--coe-r-6, 6px);
+  box-shadow: var(--coe-card-elev);
+}
+
+.dmNav {
+  display: flex;
+  flex: 0 0 24%;
+  flex-direction: column;
+  gap: 5px;
+  padding: 7px 4px;
+  background: var(--coe-nav-bg);
+  border-right: 1px solid var(--coe-nav-border);
+}
+
+.dmNavItem {
+  height: 5px;
+  margin: 0 3px;
+  background: var(--coe-nav-fg-2);
+  border-radius: 2px;
+  opacity: 0.45;
+}
+
+.dmNavActive {
+  background: var(--coe-nav-mark);
+  opacity: 1;
+}
+
+.dmMain {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+  padding: 6px;
+}
+
+.dmHero {
+  flex: 0 0 36%;
+  background: linear-gradient(120deg, var(--coe-hero-start, var(--coe-accent)) 0%, var(--coe-hero-mid, var(--coe-accent)) 55%, var(--coe-hero-end, var(--coe-accent)) 100%);
+  border-radius: var(--coe-r-6, 6px);
+}
+
+.dmCards {
+  display: grid;
+  flex: 1 1 auto;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 5px;
+}
+
+.dmCard {
+  position: relative;
+  background: var(--coe-card-bg);
+  border: 1px solid var(--coe-card-border);
+  border-radius: var(--coe-r-6, 6px);
+  box-shadow: var(--coe-card-elev);
+
+  i {
+    position: absolute;
+    top: 5px;
+    left: 5px;
+    width: 8px;
+    height: 8px;
+    border-radius: 2px;
+    opacity: 0.8;
   }
 }

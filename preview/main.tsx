@@ -29,6 +29,8 @@ ENV_CONFIRM.maxMs = 1000;
 import { DATABASES, COE_HOST, DEFAULT_HOST, PIPELINES_HOST, PLATFORM_HOST } from './mock/data';
 import { DEFAULT_INFO_URL } from '../src/webparts/coeCockpit/models/notification';
 import { MAIL_TIMING } from '../src/webparts/coeCockpit/services/MailService';
+import { applyPreset, DEFAULT_DESIGN, IDesignSettings, normalizeDesign } from '../src/webparts/coeCockpit/models/design';
+import { AssetService } from '../src/webparts/coeCockpit/services/AssetService';
 import { THROTTLE_TIMING } from '../src/webparts/coeCockpit/utils/graphThrottle';
 
 // Vorschau: Versand ohne Exchange-Wartezeit
@@ -151,8 +153,12 @@ const App: React.FC = () => {
     showDlp: true,
     showPipelineHosts: true,
     showMyRoles: true,
-    mailTemplates: {} as IMailTemplateOverrides
+    mailTemplates: {} as IMailTemplateOverrides,
+    // ?design=oebb (Vorlage) – sonst Standard
+    design: applyPreset(DEFAULT_DESIGN, (/[?&]design=([a-zA-Z]+)/.exec(window.location.search) || ['', 'sharepoint'])[1]) as IDesignSettings
   });
+  // Test-Zugriff: Design von außen setzen (Screenshots, Tests)
+  (window as unknown as { __coeSetDesign?: (d: Partial<IDesignSettings>) => void }).__coeSetDesign = d => setP(prev => ({ ...prev, design: normalizeDesign({ ...prev.design, ...d }) }));
   const notify = React.useMemo(() => ({
     formal: p.notifyTone !== 'du', replyDays: p.notifyReplyDays, infoUrl: DEFAULT_INFO_URL,
     feedbackUrl: p.notifyFeedbackUrl, cc: p.notifyCc, signature: p.notifySignature, templates: p.mailTemplates
@@ -194,6 +200,7 @@ const App: React.FC = () => {
   const loadSetup = (group: string): void => {
     Promise.all([actionSvc.listGroups(), actionSvc.getSetupState(group)]).then(([g, st]) => setSetup(prev => ({ ...prev, groups: g.map(x => x.title), state: st })));
   };
+  const assetSvc = React.useMemo(() => new AssetService(spClient as never, 'https://contoso.sharepoint.com/sites/powerplatform'), [spClient]);
   const settings: IWebPartSettings = {
     values: { ...p, notifyInfoUrl: p.notifyInfoUrl },
     envOptions: [{ key: '', text: 'Automatisch erkennen (Umgebungstyp „Default“)' }].concat(
@@ -224,7 +231,9 @@ const App: React.FC = () => {
       ).then(() => loadSetup(p.actionsGroup));
     },
     onOpenTableEditor: () => setEditorRequest(n => n + 1),
-    onOpenPropertyPane: () => setPaneOpen(true)
+    onOpenPropertyPane: () => setPaneOpen(true),
+    onUploadImage: (kind, file) => assetSvc.upload(kind, file),
+    onListImages: () => assetSvc.list()
   };
 
   return (
@@ -251,6 +260,7 @@ const App: React.FC = () => {
           instanceId="preview"
           title={p.title}
           subtitle={p.subtitle}
+          design={p.design}
           environmentUrl={p.environmentUrl}
           tables={tables}
           pageSize={p.pageSize}

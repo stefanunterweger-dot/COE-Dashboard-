@@ -23,6 +23,8 @@ import { getDefaultTables } from './models/defaultTables';
 import { TABLES_SCHEMA, upgradeTables } from './models/tableUpgrades';
 import { ISettingsValues, IWebPartSettings } from './models/settings';
 import { IMailTemplateOverrides } from './models/mailTemplates';
+import { IDesignSettings, normalizeDesign } from './models/design';
+import { AssetService } from './services/AssetService';
 import { isValidEnvironmentUrl } from './utils/format';
 import { DataverseService, normalizeDataverseUrl } from './services/DataverseService';
 import { detectManagedAttribute, managedCandidates } from './models/devEnvironments';
@@ -86,6 +88,8 @@ export interface ICoeCockpitWebPartProps {
   notifyAutoSend: boolean;
   /** Gepflegte Mail-Texte (nur Abweichungen vom Standard; Webpart-Einstellungen → E-Mail & Vorlagen). */
   mailTemplates: IMailTemplateOverrides;
+  /** Design aus „Webpart-Einstellungen → Design“ */
+  design?: Partial<IDesignSettings>;
   /** Aktionen für Apps und Flows anbieten. */
   showActions: boolean;
   /** SharePoint-Gruppe, deren Mitglieder Aktionen auslösen dürfen. */
@@ -138,6 +142,7 @@ export default class CoeCockpitWebPart extends BaseClientSideWebPart<ICoeCockpit
       instanceId: this.context.instanceId,
       title: this.properties.title,
       subtitle: this.properties.subtitle,
+      design: this.properties.design,
       environmentUrl: (this.properties.environmentUrl || '').trim(),
       tables: this.properties.tables || [],
       pageSize: this.properties.pageSize || 25,
@@ -258,7 +263,8 @@ export default class CoeCockpitWebPart extends BaseClientSideWebPart<ICoeCockpit
         mailTemplates: p.mailTemplates || {},
         showActions: p.showActions !== false,
         actionsGroup: this._groupName,
-        deleteRequiresStop: p.deleteRequiresStop !== false
+        deleteRequiresStop: p.deleteRequiresStop !== false,
+        design: normalizeDesign(p.design)
       },
       envOptions: this._environmentDropdownOptions().map(o => ({ key: o.key, text: o.text })),
       envStatus: this._environmentStatusText(),
@@ -275,8 +281,19 @@ export default class CoeCockpitWebPart extends BaseClientSideWebPart<ICoeCockpit
       onLoad: () => { this._loadEnvironmentOptions(); this._loadActionSetup(); },
       onActionSetup: kind => this._runActionSetup(kind),
       onOpenTableEditor: () => this._openEditor(),
-      onOpenPropertyPane: () => this.context.propertyPane.open()
+      onOpenPropertyPane: () => this.context.propertyPane.open(),
+      onUploadImage: (kind, file) => this._assets().upload(kind, file),
+      onListImages: () => this._assets().list()
     };
+  }
+
+  private _assetService: AssetService | undefined;
+  /** Bilder für das Design in „Websiteobjekte/CoE Cockpit“ */
+  private _assets(): AssetService {
+    if (!this._assetService) {
+      this._assetService = new AssetService(this.context.spHttpClient, this.context.pageContext.web.absoluteUrl);
+    }
+    return this._assetService;
   }
 
   /** Änderungen aus den Webpart-Einstellungen übernehmen – wie eine Änderung im Eigenschaftenbereich. */

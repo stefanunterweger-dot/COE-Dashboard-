@@ -45,7 +45,7 @@ protokolliert jede in einer SharePoint-Liste; nur „Solution löschen“ läuft
 | Default Environment | Apps und Flows aus dem CoE-Inventar, Solutions live aus dem Dataverse des Default Environments |
 | Nachfrage Verwendung | In der Detailansicht von **Apps, Flows, Environments, Connectors, Bots, Desktop Flows, Power Pages, Business Process Flows, Solutions und AI-Modellen**: E-Mail an den Besitzer laut CoE (Maker-Tabelle), ob die Komponente noch benötigt wird – mit Steckbrief (Typ, Name, Environment, Besitzer, letzte Verwendung), nummerierten Antwortmöglichkeiten, Frist und Link zum Öffnen. Versand wie bei „Betroffen ab 15.12.“: als Outlook-Entwurf, über die Zwischenablage oder direkt (Microsoft Graph). Jede Nachfrage wird im gemeinsamen Versandprotokoll vermerkt; wer erneut nachfragen will, sieht „Bereits nachgefragt – am … von …“. |
 | E-Mail-Vorlagen | Webpart-Einstellungen → **„E-Mail & Vorlagen“**: Texte der Vorlagen „Nachfrage Verwendung“ und „Betroffen ab 15.12.“ (Betreff, Überschrift, Anrede, Einleitung, Bitte um Rückmeldung, Antwortmöglichkeiten, Hinweis, Grußformel) mit Platzhaltern wie `{Name}`, `{Typ}`, `{Environment}`, `{Besitzer}`, `{Frist}` und Live-Vorschau. Für „Nachfrage Verwendung“ optional eigene Fassungen je Komponententyp (z. B. nur für Flows) – nicht geänderte Felder kommen aus der gemeinsamen Vorlage. Gespeichert werden nur Abweichungen vom Standard; „Auf Standard zurücksetzen“ stellt den Originaltext wieder her. |
-| Webpart-Einstellungen | Schaltfläche **„Webpart-Einstellungen“** oben neben „Tabellen verwalten“ (Bearbeitungsmodus): alle Einstellungen nach Bereichen (Verbindung, Ansichten, Default Environment, Betroffen ab 15.12., E-Mail an Maker, Aktionen, ALM-Pipelines, Darstellung, Tabellen) mit Status-Punkten, Einrichtung der Aktionen mit Checkliste. Der klassische Eigenschaftenbereich bleibt erreichbar (Abschnitte zugeklappt). |
+| Webpart-Einstellungen | Schaltfläche **„Webpart-Einstellungen“** oben neben „Tabellen verwalten“ (Bearbeitungsmodus): alle Einstellungen nach Bereichen (Verbindung, **Design** – Logo, Farben, Hintergrundbilder, Vorlagen –, Ansichten, Default Environment, Betroffen ab 15.12., E-Mail an Maker, Aktionen, ALM-Pipelines, Darstellung, Tabellen) mit Status-Punkten, Einrichtung der Aktionen mit Checkliste. Der klassische Eigenschaftenbereich bleibt erreichbar (Abschnitte zugeklappt). |
 | Tabellen-Editor | Tabellen **aus einer Liste wählen** (alle Admin-View-Tabellen als Vorlagen oder jede andere Tabelle der Umgebung), Spalten aus Dataverse auswählen, JSON-Import/-Export |
 | SharePoint-App-Leiste | Die Leiste am linken Rand (z. B. „Discover, Publish, Build, OneDrive“) wird auf der Seite mit dem Cockpit ausgeblendet (Webpart-Einstellungen → Darstellung, Standard: an). Microsoft bietet dafür keinen offiziellen Schalter mehr; das Cockpit setzt einen Stil auf `#sp-appBar` – ändert Microsoft die Seite, bleibt die Leiste einfach sichtbar. |
 | Robustheit | Spalten, die es in der eigenen CoE-Version nicht gibt, werden übersprungen und als Hinweis angezeigt |
@@ -572,11 +572,37 @@ Das Cockpit prüft den Zugriff beim Start und zeigt vorab, welche Bereiche gerad
 | Spalte mit dem Managed-Status | Auswahlliste mit den Spalten der CoE-Environment-Tabelle. Standard: **automatisch erkennen** |
 | Default Environment | Auswahlliste mit allen Umgebungen aus dem CoE-Inventar. Standard: **automatisch erkennen** (Umgebungstyp „Default“) |
 | Tabellen | Über den Tabellen-Editor (Button im Eigenschaftenbereich oder „Tabellen verwalten“ im Bearbeitungsmodus) |
+| Design | Webpart-Einstellungen → **„Design“** (siehe unten): Vorlage, Logo, Farben, Kopfbereich, Navigation, Hintergrund, Karten, Ecken, Schrift |
 | Titel / Untertitel | Überschrift des Webparts |
 | Kennzahlen anzeigen | Kennzahlen-Leiste ein-/ausblenden |
 | Zeilenhöhe | Normal oder kompakt (Benutzer können zusätzlich selbst umschalten) |
 | Einträge pro Seite | 10, 25, 50 oder 100 |
 | Maximale Anzahl geladener Einträge | 1.000 – 50.000 pro Tabelle (Standard 20.000) |
+
+### Design (Logo, Farben, Hintergrundbilder)
+
+Webpart-Einstellungen (Bearbeitungsmodus) → **„Design“**. Alle Änderungen sind sofort sichtbar und werden mit der Seite gespeichert
+(„Erneut veröffentlichen“). Oben zeigt eine Mini-Vorschau das aktuelle Design.
+
+- **Vorlagen:** SharePoint-Standard, ÖBB Rot, ÖBB Banner (Schienen-Muster), Nachtblau, Glas, Graphit, Petrol. Eine Vorlage setzt Farben,
+  Kopf, Navigation, Hintergrund und Form auf einmal – **Logo und eigene Bilder bleiben erhalten**. Danach ist jeder Wert einzeln änderbar
+  (das Design gilt dann als „angepasst“); „Auf Standard zurücksetzen“ führt zurück (das Logo bleibt).
+- **Logo:** „Hochladen“ legt das Bild in der Bibliothek **„Websiteobjekte“** der Website im Ordner **„CoE Cockpit“** ab (PNG, JPG, GIF,
+  SVG, WebP, max. 5 MB; Bearbeitungsrechte auf der Website nötig). Bereits hochgeladene Bilder stehen in einer Auswahlliste; alternativ eine
+  https-Adresse oder einen Pfad der Website eintragen. Größe (klein bis sehr groß) und Fläche dahinter (automatisch = weiß auf farbigem Kopf).
+  Das offizielle Firmenlogo bitte aus dem eigenen Brand-Bereich hochladen – im Paket ist kein Logo enthalten.
+- **Farbe:** Akzentfarbe für Schaltflächen, Markierungen und Auswahl – aus Farbfeldern wählen (u. a. ÖBB-Rot) oder „Eigene Farbe …“;
+  das Farbfeld mit dem Haus-Symbol übernimmt wieder die Farbe des SharePoint-Themes.
+- **Kopfbereich:** Hell, Akzentfarbe, Farbverlauf, Verlauf mit Muster (Polarlicht, Wellen, Schienen, Netz, Punkte, Raster – in den
+  gewählten Farben erzeugt), eigenes Bild (mit Abdunkeln für lesbare Schrift) oder „Auf Hintergrund“; Höhe kompakt/normal/Banner,
+  optional eine Linie in Akzentfarbe. Schrift und Schaltflächen werden auf dunklen Flächen automatisch hell.
+- **Navigation:** Hellgrau, Weiß, Dunkel, Akzentfarbe oder Glas.
+- **Hintergrund:** Farbe, Muster oder eigenes Bild über die ganze Fläche (am Bildschirm fixiert); die Inhalte liegen dann als Karte darüber.
+- **Form und Schrift:** Karten flach, mit Schatten oder als Glas; Ecken eckig, leicht abgerundet oder rund; Schrift Segoe UI,
+  Segoe UI Variable, Aptos, Arial, Verdana oder Georgia (nur Schriften, die auf den Geräten vorhanden sind – kein Download).
+
+Gespeichert wird alles in der Webpart-Eigenschaft `design`; Bilder nur als Adresse (keine Bilddaten in der Seite). Bildadressen werden
+geprüft (nur https bzw. Pfade der Website).
 
 ### Tabellen-Konfiguration (JSON)
 

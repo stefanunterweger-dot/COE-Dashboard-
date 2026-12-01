@@ -112,7 +112,7 @@ export class SPHttpClient {
   public get(url: string, _config: unknown, _options?: unknown): Promise<HttpClientResponse> {
     return mockSharePoint('GET', url);
   }
-  public post(url: string, _config: unknown, options?: { body?: string; headers?: { [k: string]: string } }): Promise<HttpClientResponse> {
+  public post(url: string, _config: unknown, options?: { body?: unknown; headers?: { [k: string]: string } }): Promise<HttpClientResponse> {
     return mockSharePoint('POST', url, options && options.body, options && options.headers);
   }
 }

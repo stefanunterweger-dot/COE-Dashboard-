@@ -12,13 +12,15 @@ import { parseAddresses } from '../models/notification';
 import { isValidEnvironmentUrl } from '../utils/format';
 import { TemplateEditor } from './TemplateEditor';
 import { isCustomized } from '../models/mailTemplates';
+import { DesignSettings } from './DesignSettings';
+import { DESIGN_PRESETS } from '../models/design';
 
 /**
  * „Webpart-Einstellungen“: übersichtlicher Ersatz für den langen SharePoint-Eigenschaftenbereich.
  * Links Bereiche mit Status, rechts die Einstellungen des gewählten Bereichs. Änderungen gelten sofort
  * und werden mit der Seite gespeichert (im Bearbeitungsmodus „Erneut veröffentlichen“).
  */
-type SectionKey = 'connection' | 'views' | 'default' | 'dev' | 'mail' | 'actions' | 'alm' | 'display' | 'tables';
+type SectionKey = 'connection' | 'design' | 'views' | 'default' | 'dev' | 'mail' | 'actions' | 'alm' | 'display' | 'tables';
 type Tone = 'ok' | 'warn' | 'error' | 'off';
 
 export interface ISettingsPanelProps {
@@ -27,6 +29,8 @@ export interface ISettingsPanelProps {
   themeVars: React.CSSProperties;
   /** Akzentfarbe (für die Vorschau der Mail-Vorlagen). */
   accent: string;
+  /** Akzentfarbe des SharePoint-Themes (Design-Vorschau ohne eigene Farbe) */
+  siteAccent?: string;
   onDismiss: () => void;
 }
 
@@ -95,6 +99,10 @@ export const SettingsPanel: React.FC<ISettingsPanelProps> = props => {
 
   const sections: { key: SectionKey; label: string; icon: string; tone: Tone; hint: string }[] = [
     { key: 'connection', label: 'Verbindung', icon: 'PlugConnected', tone: urlOk ? 'ok' : 'error', hint: urlOk ? 'CoE-Umgebung eingetragen' : 'URL fehlt' },
+    {
+      key: 'design', label: 'Design', icon: 'Color', tone: 'ok',
+      hint: `${(DESIGN_PRESETS.filter(x => x.key === v.design.preset)[0] || { name: 'Angepasst' }).name}${v.design.logoUrl ? ' · mit Logo' : ''}`
+    },
     { key: 'views', label: 'Ansichten', icon: 'ViewDashboard', tone: 'ok', hint: 'Übersicht, Sicherheit, Copilot-Credits' },
     { key: 'default', label: 'Default Environment', icon: 'Home', tone: v.showDefaultEnvironment ? 'ok' : 'off', hint: v.showDefaultEnvironment ? 'eingeblendet' : 'ausgeblendet' },
     { key: 'dev', label: 'Betroffen ab 15.12.', icon: 'Warning', tone: v.showDevEnvironments ? 'ok' : 'off', hint: v.showDevEnvironments ? 'eingeblendet' : 'ausgeblendet' },
@@ -108,13 +116,14 @@ export const SettingsPanel: React.FC<ISettingsPanelProps> = props => {
       hint: !v.showActions ? 'ausgeschaltet' : actionsReady ? 'eingerichtet' : st ? 'Einrichtung unvollständig' : 'wird geprüft …'
     },
     { key: 'alm', label: 'ALM-Pipelines', icon: 'Rocket', tone: v.pipelinesHostUrl ? 'ok' : 'off', hint: v.pipelinesHostUrl ? 'Host gewählt' : 'ausgeblendet' },
-    { key: 'display', label: 'Darstellung', icon: 'Color', tone: 'ok', hint: 'Titel, Kennzahlen, Seitengröße' },
+    { key: 'display', label: 'Darstellung', icon: 'TextField', tone: 'ok', hint: 'Titel, Kennzahlen, Seitengröße' },
     { key: 'tables', label: 'Tabellen', icon: 'Table', tone: 'ok', hint: `${s.tableCount} Tabellen` }
   ];
   const current = sections.filter(x => x.key === section)[0];
 
   const intro: { [k in SectionKey]: string } = {
     connection: 'Aus dieser Dataverse-Umgebung mit dem CoE Starter Kit liest das Cockpit alle Daten – mit den Rechten der angemeldeten Person.',
+    design: 'Aussehen des Cockpits: Vorlage wählen und nach Belieben anpassen – Logo, Farben, Kopfbereich, Navigation, Hintergrundbild, Karten, Ecken und Schrift.',
     views: 'Welche Ansichten in der Navigation erscheinen.',
     default: 'Eigener Bereich für das Default Environment: Apps und Flows aus dem CoE, Solutions live aus dem Environment.',
     dev: 'Nicht verwaltete Developer-Environments, die Microsoft ab 15.12.2026 sperrt und ab 15.01.2027 löscht.',
@@ -128,6 +137,16 @@ export const SettingsPanel: React.FC<ISettingsPanelProps> = props => {
 
   const renderSection = (): JSX.Element => {
     switch (section) {
+      case 'design':
+        return (
+          <DesignSettings
+            design={v.design}
+            themeAccent={props.siteAccent || props.accent}
+            onChange={d => set({ design: d })}
+            onUploadImage={s.onUploadImage}
+            onListImages={s.onListImages}
+          />
+        );
       case 'connection':
         return (
           <div className={styles.setCard}>

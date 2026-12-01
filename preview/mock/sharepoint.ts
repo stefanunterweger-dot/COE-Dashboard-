@@ -124,14 +124,106 @@ function eqFilter(u: string): (x: Record<string, unknown>) => boolean {
   return x => (isOr ? clauses.some(c => test(x, c)) : clauses.every(c => test(x, c)));
 }
 
-export function mockSharePoint(method: 'GET' | 'POST', url: string, body?: string, headers?: { [k: string]: string }): Promise<IMockResponse> {
-  return new Promise(resolve => setTimeout(() => resolve(handle(method, url, body, headers || {})), 80));
+export function mockSharePoint(method: 'GET' | 'POST', url: string, body?: unknown, headers?: { [k: string]: string }): Promise<IMockResponse> {
+  return new Promise(resolve => setTimeout(() => resolve(typeof body === 'string' || body === undefined
+    ? handle(method, url, body as string | undefined, headers || {})
+    : handleAsset(method, url, body, headers || {})), 80));
+}
+
+// ---- Websiteobjekte (Bilder für das Design) ----
+const ASSET_ROOT = '/sites/powerplatform/SiteAssets';
+interface IAssetFile { Name: string; ServerRelativeUrl: string; TimeLastModified: string }
+interface IAssetWindow { __spAssets?: { folders: string[]; files: { [folder: string]: IAssetFile[] } }; __spAssetUploads?: number; __spAssetDeny?: boolean }
+const aw = window as unknown as IAssetWindow;
+
+function svgBlob(svg: string): string {
+  return URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' }));
+}
+
+/** Beispielbilder der Vorschau: neutrales Platzhalter-Logo und ein abstraktes Hintergrundbild */
+function assets(): NonNullable<IAssetWindow['__spAssets']> {
+  if (!aw.__spAssets) {
+    const logo = '<svg xmlns="http://www.w3.org/2000/svg" width="360" height="96" viewBox="0 0 360 96"><rect x="4" y="14" width="68" height="68" rx="16" fill="#0f6cbd"/>'
+      + '<path d="M24 48a14 14 0 1 1 28 0a14 14 0 1 1-28 0z" fill="none" stroke="#fff" stroke-width="7"/><text x="90" y="62" font-family="Segoe UI, Arial, sans-serif" font-size="40" font-weight="700" fill="#1f2937">contoso</text></svg>';
+    const bg = '<svg xmlns="http://www.w3.org/2000/svg" width="1920" height="1080" viewBox="0 0 1920 1080"><defs>'
+      + '<linearGradient id="s" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1e3a5f"/><stop offset="0.55" stop-color="#3b6e8f"/><stop offset="1" stop-color="#e8b38a"/></linearGradient></defs>'
+      + '<rect width="1920" height="1080" fill="url(#s)"/><circle cx="1450" cy="640" r="120" fill="#ffd9a8" opacity="0.85"/>'
+      + '<path d="M0 760 L320 520 L560 700 L860 420 L1180 720 L1500 500 L1920 780 L1920 1080 L0 1080 Z" fill="#24384d"/>'
+      + '<path d="M0 860 L400 700 L760 840 L1100 660 L1480 860 L1920 720 L1920 1080 L0 1080 Z" fill="#16212e"/></svg>';
+    aw.__spAssets = {
+      folders: [`${ASSET_ROOT}/CoE Cockpit`],
+      files: {
+        [`${ASSET_ROOT}/CoE Cockpit`]: [
+          { Name: 'beispiel-logo-contoso.svg', ServerRelativeUrl: svgBlob(logo), TimeLastModified: '2026-11-30T08:00:00Z' },
+          { Name: 'beispiel-hintergrund-berge.svg', ServerRelativeUrl: svgBlob(bg), TimeLastModified: '2026-11-29T08:00:00Z' }
+        ]
+      }
+    };
+  }
+  return aw.__spAssets;
+}
+
+function assetRoute(method: 'GET' | 'POST', u: string): IMockResponse | undefined {
+  const a = assets();
+  if (method === 'POST' && /\/_api\/web\/lists\/EnsureSiteAssetsLibrary\(\)$/.test(u)) {
+    return respond(200, { Id: '5a1e7c00-0000-4000-8000-0000000a55e7', Title: 'Websiteobjekte' });
+  }
+  if (method === 'GET' && /\/_api\/web\/lists\(guid'[^']+'\)\/RootFolder/.test(u)) {
+    return respond(200, { ServerRelativeUrl: ASSET_ROOT });
+  }
+  if (method === 'GET' && /\/_api\/web\/lists\?.*EntityTypeName eq 'SiteAssets'/.test(u)) {
+    return respond(200, { value: [{ Id: '5a1e7c00-0000-4000-8000-0000000a55e7', RootFolder: { ServerRelativeUrl: ASSET_ROOT } }] });
+  }
+  let m = /GetFolderByServerRelativePath\(decodedurl='(.+?)'\)\/Files\?/.exec(u);
+  if (method === 'GET' && m) {
+    const folder = m[1].replace(/''/g, "'");
+    return a.folders.indexOf(folder) >= 0 ? respond(200, { value: (a.files[folder] || []).slice().sort((x, y) => y.TimeLastModified.localeCompare(x.TimeLastModified)) }) : notFound(`Der Ordner „${folder}“`);
+  }
+  m = /GetFolderByServerRelativePath\(decodedurl='(.+?)'\)\?\$select=Exists/.exec(u);
+  if (method === 'GET' && m) {
+    return respond(200, { Exists: a.folders.indexOf(m[1].replace(/''/g, "'")) >= 0 });
+  }
+  m = /\/_api\/web\/folders\/add\('(.+?)'\)$/.exec(u);
+  if (method === 'POST' && m) {
+    const folder = m[1].replace(/''/g, "'");
+    if (a.folders.indexOf(folder) < 0) {
+      a.folders.push(folder);
+    }
+    return respond(200, { ServerRelativeUrl: folder });
+  }
+  return undefined;
+}
+
+function handleAsset(method: 'GET' | 'POST', url: string, body: unknown, headers: { [k: string]: string }): IMockResponse {
+  const u = decodeURIComponent(url);
+  const m = /GetFolderByServerRelativePath\(decodedurl='(.+?)'\)\/Files\/AddUsingPath\(decodedurl='(.+?)',overwrite=true\)/.exec(u);
+  if (method === 'POST' && m) {
+    if (aw.__spAssetDeny) {
+      return respond(403, { 'odata.error': { code: '-2147024891, System.UnauthorizedAccessException', message: { lang: 'de-DE', value: 'Zugriff verweigert.' } } });
+    }
+    const folder = m[1].replace(/''/g, "'");
+    const name = m[2].replace(/''/g, "'");
+    const a = assets();
+    if (a.folders.indexOf(folder) < 0) {
+      return notFound(`Der Ordner „${folder}“`);
+    }
+    const blobUrl = URL.createObjectURL(new Blob([body as ArrayBuffer], { type: headers['Content-Type'] || 'application/octet-stream' }));
+    const file = { Name: name, ServerRelativeUrl: blobUrl, TimeLastModified: new Date().toISOString() };
+    a.files[folder] = (a.files[folder] || []).filter(f => f.Name !== name).concat([file]);
+    aw.__spAssetUploads = (aw.__spAssetUploads || 0) + 1;
+    return respond(200, file);
+  }
+  return respond(400, { 'odata.error': { code: '-1', message: { lang: 'de-DE', value: `Unerwartete Anfrage ${method} ${u}` } } });
 }
 
 function handle(method: 'GET' | 'POST', url: string, body: string | undefined, headers: { [k: string]: string }): IMockResponse {
   const s = all();
   const u = decodeURIComponent(url);
   const json = (): Record<string, unknown> => (body ? JSON.parse(body) as Record<string, unknown> : {});
+  const assetHit = assetRoute(method, u);
+  if (assetHit) {
+    return assetHit;
+  }
 
   // ---- Gruppen und Benutzer ----
   let m = /\/_api\/web\/sitegroups\/getbyname\('(.+?)'\)/.exec(u);
