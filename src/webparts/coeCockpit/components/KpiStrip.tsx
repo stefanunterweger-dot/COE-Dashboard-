@@ -90,6 +90,19 @@ function viewOf(t: ITableConfig, k: IKpiState | undefined, props: IKpiStripProps
   return view;
 }
 
+/**
+ * Abweichung ohne Ziel (nur Text, lässt die Maus durch): Tooltip mit dem vollen Text über der ganzen Kennzahl,
+ * auch wenn der Text gekürzt ist. Als aria-hidden-Fläche in der Schaltfläche – kein zusätzlicher title an ihr selbst,
+ * der neben ihrem Namen noch einmal als Beschreibung vorgelesen würde. Ohne solche Abweichung: nichts.
+ */
+function staticTip(v: IKpiView): JSX.Element | null {
+  const h = v.highlight;
+  if (!h || h.onClick) {
+    return null;
+  }
+  return <span className={styles.tipLayer} aria-hidden="true" title={`${v.table.title}: ${h.value} ${h.label}`.trim()} />;
+}
+
 /** Zustand „Kennzahlen eingeklappt“ je Person und Webpart (Browser-Speicher; ohne Speicher gilt: ausgeklappt). */
 export function useKpiFolded(instanceId: string): [boolean, (folded: boolean) => void] {
   const key = `coe-cockpit:kpi-folded:${instanceId}`;
@@ -117,15 +130,15 @@ export function useKpiFolded(instanceId: string): [boolean, (folded: boolean) =>
 
 /**
  * Abweichung: mit Ziel als Schaltfläche („… anzeigen“, öffnet die Tabelle gefiltert), sonst als ruhiger Text ohne Pfeil.
- * Der Text lässt Klicks durch – darunter liegt die Kennzahl, die die Tabelle ungefiltert öffnet.
+ * Der Text lässt Klicks durch – darunter liegt die Kennzahl, die die Tabelle ungefiltert öffnet; den Tooltip mit dem
+ * vollen Text liefert deshalb die Kennzahl selbst (staticTip).
  * textInName: der Text steht schon im Namen der Kennzahl-Schaltfläche (Leiste) – dann für Screenreader ausgeblendet.
  */
 const Highlight: React.FC<{ h: NonNullable<IKpiView['highlight']>; className: string; name: string; textInName?: boolean }> = ({ h, className, name, textInName }) => {
   const onClick = h.onClick;
   if (!onClick) {
-    const text = `${name}: ${h.value} ${h.label}`.trim();
     return (
-      <span className={`${className} ${styles.kpiXStatic}`} title={text} aria-hidden={textInName ? true : undefined}>
+      <span className={`${className} ${styles.kpiXStatic}`} aria-hidden={textInName ? true : undefined}>
         <StatusShape kind={shapeForTone(h.tone)} size={9} />
         <b className={toneClass(h.tone)}>{h.value}</b>
         <span className={styles.ellipsis}>{h.label}</span>
@@ -170,6 +183,7 @@ export const KpiStrip: React.FC<IKpiStripProps> = props => {
                   {v.loading
                     ? <span className={`${styles.skeleton} ${styles.kpiCellSkeleton}`} />
                     : <span className={styles.kpiCellValue}>{v.value}</span>}
+                  {staticTip(v)}
                 </button>
                 {v.highlight && <Highlight h={v.highlight} className={styles.kpiCellX} name={t.title} textInName={true} />}
                 {!v.highlight && v.quiet && !v.quietDefault && <span className={styles.kpiCellQuiet}>{v.quiet}</span>}
@@ -202,6 +216,7 @@ export const KpiStrip: React.FC<IKpiStripProps> = props => {
               {v.loading
                 ? <span className={`${styles.skeleton} ${styles.skeletonValue}`} />
                 : <span className={styles.kpiValue}>{v.value}</span>}
+              {staticTip(v)}
             </button>
             {v.highlight
               ? <Highlight h={v.highlight} className={`${styles.kpiFoot} ${styles.kpiFootButton}`} name={t.title} />

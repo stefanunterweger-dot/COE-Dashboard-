@@ -2564,24 +2564,31 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
     n.locked ? 'kein Zugriff (Adminrolle aktivieren)' : ''
   ].filter(x => !!x).join(', ');
 
-  const renderNavItem = (n: INavItem, side: boolean): JSX.Element => (
-    <button
-      key={n.key}
-      type="button"
-      role="tab"
-      aria-selected={n.active}
-      className={side ? `${styles.sideItem} ${n.active ? styles.sideItemActive : ''}` : `${styles.tab} ${n.active ? styles.tabActive : ''}`}
-      onClick={n.onClick}
-      title={n.locked ? `${n.title} – kein Zugriff (Adminrolle aktivieren)` : `${n.title}${n.count !== undefined && navRail ? ` · ${n.count}` : ''}`}
-      aria-label={navItemName(n)}
-    >
-      <Icon iconName={n.locked ? 'Lock' : n.icon} className={side ? styles.sideItemIcon : styles.tabIcon} />
-      <span className={side ? styles.sideItemText : undefined}>{n.title}</span>
-      {n.hint && <span className={styles.navHint} title={n.hint.label}><StatusShape kind={shapeForTone(n.hint.tone)} size={7} title={n.hint.label} /></span>}
-      {/* Handlungsbedarf (z. B. Betroffen ab 15.12.) als gelbe Marke – nie Rot neben der roten aktiven Markierung */}
-      {n.count !== undefined && <span className={n.danger ? styles.navAttention : styles.badge}>{n.count}</span>}
-    </button>
-  );
+  const renderNavItem = (n: INavItem, side: boolean): JSX.Element => {
+    /** Tooltip für die Maus (in der eingeklappten Leiste mit Zahl, weil dort nur das Symbol zu sehen ist) */
+    const tip = n.locked ? `${n.title} – kein Zugriff (Adminrolle aktivieren)` : `${n.title}${n.count !== undefined && navRail ? ` · ${n.count}` : ''}`;
+    return (
+      <button
+        key={n.key}
+        type="button"
+        role="tab"
+        aria-selected={n.active}
+        className={side ? `${styles.sideItem} ${n.active ? styles.sideItemActive : ''}` : `${styles.tab} ${n.active ? styles.tabActive : ''}`}
+        onClick={n.onClick}
+        title={navRail ? undefined : tip}
+        aria-label={navItemName(n)}
+      >
+        {/* Eingeklappte Leiste: Tooltip über eine für Screenreader verborgene Fläche – am Reiter selbst würde der title neben
+            dem Namen (aria-label) als zweite, fast gleiche Beschreibung vorgelesen */}
+        {navRail && <span className={styles.tipLayer} aria-hidden="true" title={tip} />}
+        <Icon iconName={n.locked ? 'Lock' : n.icon} className={side ? styles.sideItemIcon : styles.tabIcon} />
+        <span className={side ? styles.sideItemText : undefined}>{n.title}</span>
+        {n.hint && <span className={styles.navHint} title={n.hint.label}><StatusShape kind={shapeForTone(n.hint.tone)} size={7} title={n.hint.label} /></span>}
+        {/* Handlungsbedarf (z. B. Betroffen ab 15.12.) als gelbe Marke – nie Rot neben der roten aktiven Markierung */}
+        {n.count !== undefined && <span className={n.danger ? styles.navAttention : styles.badge}>{n.count}</span>}
+      </button>
+    );
+  };
 
   const lastLoaded = state && state.loadedAt;
   // Begrüßung (optional) mit Vorname
@@ -2595,7 +2602,8 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
   const editBar = isEditMode ? (
     <div className={styles.editBar}>
       <span className={styles.editTag}><Icon iconName="Edit" />Bearbeitungsmodus</span>
-      <span className={styles.editText}>Tabellen und Design gelten für alle Besucher dieser Seite.</span>
+      {/* innerer Text: wird ausgeblendet, wenn weniger als 120 px frei sind (_frame.scss, .editText) */}
+      <span className={styles.editText}><span>Tabellen und Design gelten für alle Besucher dieser Seite.</span></span>
       <span className={styles.grow} />
       <DefaultButton text="Tabellen verwalten" iconProps={{ iconName: 'Table' }} onClick={() => setEditorOpen(true)} className={styles.editButton} />
       <DefaultButton text="Webpart-Einstellungen" iconProps={{ iconName: 'Settings' }} onClick={openSettings} className={styles.editButton} />
@@ -2661,16 +2669,19 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
               )}
             </div>
           </div>
-          <span className={styles.headerMotif} aria-hidden="true" />
-          {service ? (
-            <GlobalSearch
-              tables={searchTables}
-              serviceFor={serviceFor}
-              themeVars={themeVars}
-              onOpenRecord={(t, record, meta) => openRecord(t, record, meta.primaryId, meta)}
-              onShowAll={(t, q) => navigateSearch(t.key, q)}
-            />
-          ) : <span />}
+          {/* Mitte: Motiv und Suche in einer Rasterzelle – die Marke bekommt ihren Platz vor dem Wachsen der Suche (_frame.scss) */}
+          <div className={styles.headerMid}>
+            <span className={styles.headerMotif} aria-hidden="true" />
+            {service && (
+              <GlobalSearch
+                tables={searchTables}
+                serviceFor={serviceFor}
+                themeVars={themeVars}
+                onOpenRecord={(t, record, meta) => openRecord(t, record, meta.primaryId, meta)}
+                onShowAll={(t, q) => navigateSearch(t.key, q)}
+              />
+            )}
+          </div>
           <div className={styles.headerActions}>
             <TooltipHost content={envValid ? `CoE-Dataverse: ${props.environmentUrl}${lastLoaded ? ` · Daten von ${formatTime(lastLoaded)}` : ''}` : 'Mit keiner CoE-Umgebung verbunden'}>
               <span className={styles.sourcePill} tabIndex={0} role="group" aria-label="Datenquelle">
@@ -2737,8 +2748,10 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
                 <div className={styles.layout}>
                   <nav className={styles.sideNav} role="tablist" aria-label="Tabellen" aria-orientation="vertical">
                     {navGroups.map(g => {
-                      // Eingeklappte Leiste: Gruppen immer offen (der Gruppenkopf ist dort nur eine Trennlinie, nicht bedienbar)
-                      const isCollapsed = !navRail && !!collapsedGroups[g.name] && !g.items.some(n => n.active);
+                      // Eingeklappte Leiste und schmales Webpart (waagrechte Reiterleiste): Gruppen immer offen – der Gruppenkopf ist
+                      // dort nur eine Trennlinie bzw. ausgeblendet und damit nicht bedienbar. Der gemerkte Zustand bleibt erhalten
+                      // und gilt wieder, sobald die Seitenleiste ausgeklappt bzw. das Webpart breit genug ist.
+                      const isCollapsed = !navRail && !narrow && !!collapsedGroups[g.name] && !g.items.some(n => n.active);
                       return (
                         <div key={g.name} className={styles.sideGroup}>
                           {navRail

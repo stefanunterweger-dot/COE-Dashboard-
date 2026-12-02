@@ -124,12 +124,13 @@
 
 // Zelle: Bezeichnung als eigene Zeile, darunter Zahl und Abweichung nebeneinander. Reicht die Breite für die Abweichung
 // nicht, rutscht sie in eine eigene Zeile unter die Zahl (Umbruch statt „821 gesp…“).
+// Zeilen oben angeordnet: die Zahl steht in jeder Zelle gleich hoch, auch wenn eine Nachbarzelle umbricht und die Reihe höher wird.
 .kpiCell {
   position: relative;
   display: flex;
   flex-wrap: wrap;
   align-items: flex-end;
-  align-content: space-between;
+  align-content: flex-start;
   column-gap: 12px;
   row-gap: 2px;
   min-width: 0;
@@ -282,6 +283,13 @@
   pointer-events: none;
 }
 
+// Tooltip-Fläche der Kennzahl dazu (KpiStrip, staticTip): über der Klickfläche (::after) der Schaltfläche, damit der
+// volle Text als Tooltip erscheint; die Abweichung selbst liegt (später im Baum, ebenfalls Ebene 1) weiter darüber.
+.kpiCellMain .tipLayer,
+.kpiMain .tipLayer {
+  z-index: 1;
+}
+
 .kpiCellQuiet {
   flex: 0 1 auto;
   max-width: 100%;
@@ -337,14 +345,11 @@
     display: none;
   }
 
-  // schmal: Abweichung nur als Form + Zahl (voller Text als Tooltip und Name der Schaltfläche)
-  .kpiCellX .ellipsis {
-    display: none;
-  }
-
   .pageTop .kpiBar {
     margin: 0;
   }
+
+  // Die Abweichung behält auch schmal ihren Text („718 verwaist“) – sie bricht bei Bedarf in eine eigene Zeile um.
 }
 
 // =====================================================================================================================

@@ -11,9 +11,14 @@
 }
 
 // ---------- Kopf ----------
+// Raster: Marke | Mitte (Motiv + Suche, .headerMid) | Aktionen.
+// - Die Marke bekommt zuerst ihre volle Breite; fehlt Platz, schrumpft sie (Titel mit „…“, eigenes Logo kleiner)
+//   statt die Aktionen aus dem Webpart zu schieben – das Rollen-Abzeichen wird nie abgeschnitten.
+// - Die Mitte ist die fr-Spalte: sie wächst erst, wenn die Marke vollständig steht, und behält mindestens 240 px
+//   (Suche 220 px + Abstand zum Motiv); darin bekommt die Suche bis 372 px, das Motiv den Rest.
 .header {
   display: grid;
-  grid-template-columns: max-content minmax(0, 1fr) minmax(220px, 372px) max-content;
+  grid-template-columns: minmax(0, max-content) minmax(240px, 1fr) max-content;
   align-items: center;
   gap: 20px;
   flex-wrap: nowrap;
@@ -120,10 +125,37 @@
   }
 }
 
-// Motiv in eigener Zelle zwischen Marke und Suche – nie hinter Bedienelementen
-.headerMotif {
-  align-self: stretch;
+// Eigenes Logo schrumpft bei Platzmangel mit (bleibt vollständig sichtbar, nur kleiner) – höchstens 240 px wie bisher
+// (Inhaltsbreite: die Platte kommt wie bisher dazu, unabhängig vom box-sizing der Seite)
+.header .brandLogo {
+  flex-shrink: 1;
+  box-sizing: content-box;
   min-width: 0;
+  max-width: 240px;
+
+  img {
+    min-width: 0;
+    max-width: 100%;
+    object-position: left center;
+  }
+}
+
+// Mitte des Kopfs: Motiv (füllt den Rest) und Suche (bis 372 px) in einer Rasterzelle
+.headerMid {
+  display: flex;
+  align-self: stretch;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 20px;
+  min-width: 0;
+}
+
+// Motiv in eigenem Bereich zwischen Marke und Suche – nie hinter Bedienelementen
+// (mindestens so breit wie die beiden negativen Ränder – der Abstand zur Suche bleibt so immer 20 px)
+.headerMotif {
+  flex: 1 1 0;
+  align-self: stretch;
+  min-width: 16px;
   margin: 0 -8px;
   background-image: var(--coe-header-motif, none);
   background-repeat: repeat-x;
@@ -136,8 +168,7 @@
 }
 
 .header .globalSearch {
-  flex: none;
-  width: 100%;
+  flex: 0 1 372px;
   max-width: none;
   min-width: 0;
 }
@@ -214,14 +245,18 @@
   display: none;
 }
 
-// Motiv ist ausgeblendet (fällt aus dem Raster) – daher nur drei Spalten: Marke | Suche | Aktionen
+// Mittlere Breite: Motiv ausgeblendet, die Suche füllt die Mitte (mindestens 180 px)
 .wM .header {
-  grid-template-columns: max-content minmax(180px, 1fr) max-content;
+  grid-template-columns: minmax(0, max-content) minmax(180px, 1fr) max-content;
   gap: 12px;
 }
 
 .wM .headerMotif {
   display: none;
+}
+
+.wM .header .globalSearch {
+  flex: 1 1 auto;
 }
 
 // Dunkler bzw. farbiger Kopf (Rahmen): Suche, Symbole, Rollen-Abzeichen
@@ -394,11 +429,31 @@
   }
 }
 
+// Hinweis nur, wenn mindestens 120 px dafür bleiben – sonst ganz weg statt eines Bruchstücks („Ta…“).
+// Einzeiliger Umbruch-Behälter: Passt der Text mit seiner Mindestbreite nicht neben das leere ::before, rutscht er in
+// die abgeschnittene zweite Zeile (unsichtbar, für Screenreader weiter lesbar). Gilt je nach tatsächlich freier Breite –
+// mit Seitenleiste, eingeklappter Leiste oder Reitern gleichermaßen.
 .editText {
+  display: flex;
+  flex-wrap: wrap;
   min-width: 0;
+  height: 16px;
   overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
+  line-height: 16px;
+
+  &::before {
+    content: '';
+    height: 16px;
+  }
+
+  > span {
+    flex: 0 1 auto;
+    min-width: 120px;
+    max-width: 100%;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
 }
 
 .editButton {
@@ -615,6 +670,16 @@
   }
 }
 
+// Fläche nur für den Maus-Tooltip (aria-hidden, Klicks gehen an die umgebende Schaltfläche): deckt den nächsten
+// positionierten Vorfahren ab. Genutzt in der eingeklappten Leiste und für Kennzahlen mit Abweichung ohne Ziel (KpiStrip).
+.tipLayer {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+}
+
 // Eingeklappt: nur Symbole
 .dNavRail {
   .sideNav {
@@ -741,6 +806,11 @@
   .sourcePill,
   .headerSep {
     display: none;
+  }
+
+  // Mitte löst sich auf: die Suche ist hier direkt Teil des umbrechenden Kopfs (eigene Zeile, siehe unten)
+  .headerMid {
+    display: contents;
   }
 
   .header .globalSearch {
