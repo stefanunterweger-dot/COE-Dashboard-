@@ -12,7 +12,8 @@ export const GROUP_USERS = 'Benutzer';
 export const GROUP_USAGE = 'Nutzung';
 export const GROUP_GOVERNANCE = 'Governance';
 
-const YES_NO_ORPHANED = { 'Ja': 'warning', 'Nein': 'success' } as const;
+/** Verwaist = ernst (Raute): Besitzer nicht mehr im Unternehmen. Bis 1.22 war es „warning“ (siehe tableUpgrades, Stufe 2). */
+const YES_NO_ORPHANED = { 'Ja': 'serious', 'Nein': 'success' } as const;
 const ROLE_MAP = { 'Besitzer': 'accent', 'Mitbesitzer': 'info', 'Benutzer': 'neutral', 'Benutzer (mit Komponentenimport)': 'neutral' } as const;
 
 // ---------- wiederverwendete Reiter der Detailansicht ----------
@@ -77,7 +78,7 @@ export function getDefaultTables(): ITableConfig[] {
       showInKpis: true,
       defaultSort: { field: 'admin_appmodifiedon', desc: true },
       // „App is Orphaned“ ist im CoE ein Textfeld mit „Yes“/„No“ (Vergleich in Dataverse ohne Groß-/Kleinschreibung)
-      kpi: { highlightLabel: 'verwaist', highlightFilter: "cr5d5_appisorphaned eq 'Yes'", tone: 'warning' },
+      kpi: { highlightLabel: 'verwaist', highlightFilter: "cr5d5_appisorphaned eq 'Yes'", tone: 'serious' },
       columns: [
         { field: 'admin_displayname', label: 'App', type: 'title' },
         { field: '_admin_appowner_value', label: 'Besitzer', type: 'person' },
@@ -93,7 +94,7 @@ export function getDefaultTables(): ITableConfig[] {
         { field: 'admin_appsharedwithtenant', label: 'Für alle freigegeben', type: 'boolean', hidden: true },
         { field: 'admin_appsharedguestuser', label: 'An Gäste freigegeben', type: 'boolean', hidden: true },
         { field: 'admin_dlppoliciesviolated', label: 'DLP-Verstöße', type: 'text', hidden: true },
-        { field: 'admin_appisquarantined', label: 'In Quarantäne', type: 'boolean', hidden: true },
+        { field: 'admin_appisquarantined', label: 'In Quarantäne', type: 'boolean', hidden: true, statusMap: { 'Ja': 'danger' } },
         { field: 'admin_issolutionapp', label: 'In Solution', type: 'boolean', hidden: true },
         { field: 'admin_quarantineapp', label: 'Quarantäne (CoE-Feld)', type: 'boolean', hidden: true },
         { field: 'admin_appenvironmentid', label: 'Environment-ID', type: 'text', hidden: true }

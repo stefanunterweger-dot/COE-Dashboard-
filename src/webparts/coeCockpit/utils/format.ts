@@ -97,6 +97,34 @@ export function relativeTime(d: Date): string {
   return years <= 1 ? 'vor 1 Jahr' : `vor ${years} Jahren`;
 }
 
+/** Ganze Kalendertage zwischen d und now (positiv = Vergangenheit, negativ = Zukunft), nach lokaler Zeit. */
+export function calendarDaysAgo(d: Date, now?: Date | number): number {
+  const ref = now === undefined ? new Date() : new Date(typeof now === 'number' ? now : now.getTime());
+  const a = Date.UTC(ref.getFullYear(), ref.getMonth(), ref.getDate());
+  const b = Date.UTC(d.getFullYear(), d.getMonth(), d.getDate());
+  return Math.round((a - b) / 86400000);
+}
+
+/**
+ * Kurze relative Angabe neben einem Datum in Tabellen: „heute“, „gestern“, „5 T.“, „3 Mon.“, „1 J.“;
+ * Zukunft: „morgen“, „in 4 T.“, „in 2 Mon.“, „in 1 J.“.
+ */
+export function relativeShort(d: Date, now?: Date | number): string {
+  const days = calendarDaysAgo(d, now);
+  if (days === 0) {
+    return 'heute';
+  }
+  if (days === 1) {
+    return 'gestern';
+  }
+  if (days === -1) {
+    return 'morgen';
+  }
+  const n = Math.abs(days);
+  const text = n < 30 ? `${n} T.` : n < 365 ? `${Math.floor(n / 30)} Mon.` : `${Math.floor(n / 365)} J.`;
+  return days < 0 ? `in ${text}` : text;
+}
+
 export function initials(name: string): string {
   const clean = name.replace(/[(<].*$/, '').trim();
   if (!clean) {

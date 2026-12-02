@@ -1,1 +1,973 @@
 // Teil von CoeCockpit.module.scss (per @import eingebunden) – Bereich: tables
+// Leitstand-Design: Kennzahlen (Leiste/Kacheln), Tabellenzeilen nach Zeilenhöhe, Zellen („Ausnahmen färben“), Fußzeile.
+// Alle Farben über die Design-Variablen – gilt in jeder Arbeitsfläche (theme / light / dark).
+
+// =====================================================================================================================
+// Kennzahlen
+// =====================================================================================================================
+
+// ---------- Kacheln (kpiLayout 'tiles'): Kachel = Container mit Hauptschaltfläche (ganze Fläche) + eigener Abweichung ----------
+.kpi {
+  cursor: default;
+
+  &:focus-within {
+    border-color: var(--coe-accent-border);
+  }
+}
+
+.kpiMain {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  background: none;
+  border: 0;
+  cursor: pointer;
+
+  // ganze Kachel klickbar (Schaltfläche spannt sich über die Kachel, die Abweichung liegt darüber)
+  &::after {
+    content: '';
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    border-radius: var(--coe-r-10, 10px);
+  }
+
+  &:focus-visible {
+    outline: none;
+  }
+
+  &:focus-visible::after {
+    outline: 2px solid var(--coe-accent);
+    outline-offset: 2px;
+  }
+}
+
+.kpiFootButton {
+  position: relative;
+  z-index: 1;
+  align-self: flex-start;
+  max-width: 100%;
+  height: 24px;
+  margin: -3px -6px;
+  padding: 0 4px 0 6px;
+  font: inherit;
+  font-size: 12px;
+  color: var(--coe-text-2);
+  white-space: nowrap;
+  background: none;
+  border: 0;
+  border-radius: var(--coe-r-6, 6px);
+  cursor: pointer;
+
+  b {
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    color: var(--tone-fg);
+  }
+
+  &:hover {
+    color: var(--coe-text);
+    background: var(--coe-hover);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--coe-accent);
+    outline-offset: 0;
+  }
+}
+
+.kpiChevron {
+  flex: none;
+  font-size: 10px;
+  color: var(--coe-text-3);
+}
+
+// ---------- Kennzahlenleiste (kpiLayout 'bar') ----------
+.kpiBar {
+  display: flex;
+  align-items: stretch;
+  min-width: 0;
+  margin: 4px 24px 16px;
+  overflow: hidden;
+  color: var(--coe-text);
+  background: var(--coe-card-bg, var(--coe-bg));
+  border: 1px solid var(--coe-card-border, var(--coe-border));
+  border-radius: var(--coe-r-10, 10px);
+  box-shadow: var(--coe-card-elev, none);
+}
+
+// über den Tabellen (Seitenkopf der Ansicht): Abstände kommen vom Container
+.pageTop {
+  .kpiBar {
+    margin: 0;
+  }
+
+  .kpis {
+    padding: 0;
+  }
+}
+
+.kpiBarCells {
+  display: grid;
+  flex: 1 1 auto;
+  grid-template-columns: repeat(auto-fit, minmax(176px, 1fr));
+  min-width: 0;
+}
+
+.kpiCell {
+  position: relative;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-rows: auto auto;
+  align-items: end;
+  column-gap: 12px;
+  row-gap: 2px;
+  min-width: 0;
+  min-height: 60px;
+  box-sizing: border-box;
+  padding: 8px 14px 8px 16px;
+  // Trennlinien nur zwischen den Zellen (auch beim Umbruch in eine zweite Zeile); außen schneidet die Leiste ab
+  box-shadow: -1px 0 0 var(--coe-border-soft), 0 -1px 0 var(--coe-border-soft);
+  transition: background 0.12s ease;
+
+  &:hover {
+    background: var(--coe-hover);
+  }
+}
+
+.kpiCellActive {
+  &::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    right: 0;
+    left: 0;
+    height: 2px;
+    background: var(--coe-signal-ws, var(--coe-accent));
+  }
+
+  .kpiCellLabel,
+  .kpiCellLabel i {
+    color: var(--coe-text);
+  }
+}
+
+.kpiCellMain {
+  grid-column: 1;
+  grid-row: 2;
+  display: flex;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  font: inherit;
+  color: var(--coe-text);
+  text-align: left;
+  background: none;
+  border: 0;
+  cursor: pointer;
+
+  &::after {
+    content: '';
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
+  }
+
+  &:focus-visible {
+    outline: none;
+  }
+
+  &:focus-visible::after {
+    outline: 2px solid var(--coe-accent);
+    outline-offset: -2px;
+  }
+}
+
+.kpiCellLabel {
+  grid-column: 1 / 3;
+  grid-row: 1;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 600;
+  white-space: nowrap;
+  color: var(--coe-text-2);
+
+  i {
+    flex: none;
+    font-size: 13px;
+    color: var(--coe-text-3);
+  }
+}
+
+.kpiCellValue {
+  font-size: 21px;
+  line-height: 26px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  font-variant-numeric: tabular-nums;
+  color: var(--coe-text);
+}
+
+.kpiCellSkeleton {
+  width: 72px;
+  height: 20px;
+  margin: 3px 0;
+}
+
+.kpiCellX {
+  position: relative;
+  z-index: 1;
+  grid-column: 2;
+  grid-row: 2;
+  justify-self: end;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  min-width: 0;
+  height: 24px;
+  margin: 0 -6px 1px 0;
+  padding: 0 6px 0 8px;
+  font: inherit;
+  font-size: 12px;
+  white-space: nowrap;
+  color: var(--coe-text-2);
+  background: none;
+  border: 0;
+  border-radius: var(--coe-r-6, 6px);
+  cursor: pointer;
+
+  svg,
+  b,
+  .kpiChevron {
+    flex: none;
+  }
+
+  b {
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    color: var(--tone-fg);
+  }
+
+  &:hover {
+    color: var(--coe-text);
+    background: var(--coe-bg);
+    box-shadow: inset 0 0 0 1px var(--coe-border);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--coe-accent);
+    outline-offset: -2px;
+  }
+}
+
+.kpiCellQuiet {
+  grid-column: 2;
+  grid-row: 2;
+  justify-self: end;
+  max-width: 100%;
+  margin: 0 0 5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 12px;
+  white-space: nowrap;
+  color: var(--coe-text-3);
+}
+
+.kpiFold {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+  padding: 0 14px 0 12px;
+  font: inherit;
+  font-size: 12px;
+  white-space: nowrap;
+  color: var(--coe-text-2);
+  background: none;
+  border: 0;
+  border-left: 1px solid var(--coe-border-soft);
+  cursor: pointer;
+
+  i {
+    font-size: 10px;
+  }
+
+  &:hover {
+    color: var(--coe-text);
+    background: var(--coe-hover);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--coe-accent);
+    outline-offset: -2px;
+  }
+}
+
+.narrow {
+  .kpiBar {
+    margin: 4px 12px 12px;
+  }
+
+  .kpiBarCells {
+    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  }
+
+  .kpiFold span {
+    display: none;
+  }
+
+  // schmal: Abweichung nur als Form + Zahl (voller Text als Tooltip und Name der Schaltfläche)
+  .kpiCellX .ellipsis {
+    display: none;
+  }
+
+  .pageTop .kpiBar {
+    margin: 0;
+  }
+}
+
+// =====================================================================================================================
+// Status-Chips und ruhige Werte („Ausnahmen färben“)
+// =====================================================================================================================
+.pill {
+  gap: 5px;
+  max-width: 100%;
+  height: 20px;
+  box-sizing: border-box;
+  padding: 0 8px 0 6px;
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 600;
+  vertical-align: middle;
+  border-radius: 10px;
+}
+
+.pillShape {
+  flex: none;
+}
+
+.toneSerious {
+  --tone-fg: var(--coe-serious, #a03f00);
+  --tone-bg: var(--coe-serious-bg, #fdebdd);
+}
+
+.toneNeutral {
+  --tone-bg: var(--coe-neutral-bg, var(--coe-hover));
+}
+
+.statusQuiet {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  font-size: 12px;
+  line-height: 16px;
+  white-space: nowrap;
+  vertical-align: middle;
+  color: var(--coe-text-2);
+}
+
+.quietDot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--coe-sig-ok, #0f9147);
+}
+
+.quietRing {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  box-sizing: border-box;
+  border: 1.3px solid var(--coe-text-2);
+  border-radius: 50%;
+}
+
+.quietText {
+  color: var(--coe-text-2);
+}
+
+// Kennzeichnung ohne Status (info = neutral, accent = hervorgehoben, z. B. „Produktion“)
+.typeTag {
+  display: inline-block;
+  max-width: 100%;
+  height: 20px;
+  box-sizing: border-box;
+  padding: 0 7px;
+  overflow: hidden;
+  font-size: 11.5px;
+  line-height: 18px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  vertical-align: middle;
+  color: var(--coe-text-2);
+  background: var(--coe-bg);
+  border: 1px solid var(--coe-border);
+  border-radius: var(--coe-r-4, 4px);
+}
+
+.typeTagAccent {
+  font-weight: 600;
+  color: var(--coe-accent-dark, var(--coe-accent));
+  background: var(--coe-accent-soft);
+  border-color: var(--coe-accent-border);
+}
+
+// Environment-Kürzel hinter Environment-Verweisen
+.envCell {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  max-width: 100%;
+  vertical-align: middle;
+}
+
+.envTag {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  height: 18px;
+  box-sizing: border-box;
+  margin-left: 6px;
+  padding: 0 5px;
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--coe-text-2);
+  border: 1px solid var(--coe-border);
+  border-radius: 3px;
+}
+
+.envTagProd {
+  font-weight: 600;
+  color: var(--coe-accent-dark, var(--coe-accent));
+  background: var(--coe-accent-soft);
+  border-color: var(--coe-accent-border);
+}
+
+// Text in Tabellenzellen: einzeilig mit Auslassungspunkten (voller Text im Tooltip)
+.cellText {
+  display: block;
+  max-width: 100%;
+  min-width: 0;
+}
+
+// ---------- Datum: kurze relative Angabe, veraltete Werte ----------
+.dateCell {
+  white-space: nowrap;
+}
+
+.relShort {
+  margin-left: 5px;
+  font-size: 11.5px;
+  color: var(--coe-text-3);
+}
+
+.dateStale {
+  color: var(--coe-warning);
+
+  .relShort {
+    color: var(--coe-warning);
+  }
+}
+
+.dateStaleIcon {
+  margin-right: 4px;
+  font-size: 12px;
+  vertical-align: -1px;
+}
+
+// ---------- Personen und Avatare (Farben aus --coe-av-N, siehe avatarTone.ts) ----------
+.personFormer {
+  color: var(--coe-text-3);
+
+  .avatar {
+    opacity: 0.65;
+  }
+}
+
+.titleAvatar {
+  font-weight: 700;
+}
+
+// ---------- Zahl als Balken (Spalten-Einstellung „Als Balken anzeigen“) ----------
+.numBar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  width: 100%;
+}
+
+.numBarTrack {
+  flex: none;
+  width: 64px;
+  height: 6px;
+  overflow: hidden;
+  border-radius: 3px;
+  background: var(--coe-bar-track, var(--coe-hover));
+}
+
+.numBarFill {
+  display: block;
+  height: 100%;
+  border-radius: 3px;
+  background: var(--coe-bar, var(--coe-text-3));
+}
+
+// =====================================================================================================================
+// Tabelle (DataTable): Zeilenhöhe 32 / 40 / 44 px, Kopf 32 / 36 / 40 px
+// =====================================================================================================================
+.dens32 {
+  --coe-row-h: 32px;
+  --coe-th-h: 32px;
+}
+
+.dens40 {
+  --coe-row-h: 40px;
+  --coe-th-h: 36px;
+}
+
+.dens44 {
+  --coe-row-h: 44px;
+  --coe-th-h: 40px;
+}
+
+.dtableWrap {
+  border-top: 0;
+}
+
+.dtable {
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+
+  .th {
+    height: auto;
+    font-size: 12px;
+    font-weight: 600;
+    vertical-align: middle;
+    color: var(--coe-text-2);
+    background: var(--coe-surface);
+    border-top: 1px solid var(--coe-border);
+    border-bottom: 1px solid var(--coe-border);
+  }
+
+  .thInner {
+    position: relative;
+    align-items: center;
+  }
+
+  .thButton {
+    height: calc(var(--coe-th-h, 40px) - 2px);
+    padding: 0 4px 0 10px;
+  }
+
+  // Zahlenspalten: Überschrift rechtsbündig, Platz für den Filter-Trichter frei
+  .thNumeric .thButton {
+    justify-content: flex-end;
+    padding-right: 34px;
+  }
+
+  .thButton:hover {
+    background: var(--coe-hover);
+  }
+
+  .thSorted {
+    color: var(--coe-text);
+  }
+
+  // Filter-Trichter liegt über dem Ende der Kopfzelle statt Breite zu belegen – so bestimmt nur die Überschrift die
+  // Mindestbreite der Spalte und auch Tabellen mit vielen Spalten passen in die Fläche
+  .thFilter {
+    position: absolute;
+    top: 50%;
+    right: 6px;
+    width: 24px;
+    height: 24px;
+    margin: -12px 0 0;
+    opacity: 0;
+    background: var(--coe-surface);
+    box-shadow: -6px 0 6px -2px var(--coe-surface);
+    transition: opacity 0.12s ease, color 0.12s ease, background 0.12s ease;
+  }
+
+  .th:hover .thFilter {
+    background: var(--coe-hover);
+    box-shadow: -6px 0 6px -2px var(--coe-hover);
+  }
+
+  .th .thFilter:hover,
+  .th .thFilterActive {
+    color: var(--coe-accent);
+    background: var(--coe-selected, var(--coe-accent-soft));
+    box-shadow: -6px 0 6px -2px var(--coe-surface);
+  }
+
+  .th .thFilterOpen,
+  .th .thFilterOpen:hover {
+    background: var(--coe-accent);
+  }
+
+  .th:hover .thFilter,
+  .th:focus-within .thFilter,
+  .thFilterActive,
+  .thFilterOpen {
+    opacity: 1;
+  }
+
+  .thFilterOpen {
+    color: var(--coe-on-accent, #fff) !important;
+  }
+
+  .thCheck {
+    width: 44px;
+    box-sizing: border-box;
+    padding: 0 0 0 12px;
+  }
+
+  .thChevron {
+    width: 28px;
+  }
+
+  .td {
+    box-sizing: border-box;
+    height: var(--coe-row-h, 44px);
+    padding: 0 8px 0 10px;
+    line-height: 18px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    vertical-align: middle;
+    border-bottom: 1px solid var(--coe-border-soft);
+  }
+
+  .td.numeric {
+    padding-right: 16px;
+  }
+
+  .tdCheck {
+    width: 44px;
+    padding: 0 0 0 12px;
+    cursor: pointer;
+  }
+
+  .tdChevron {
+    width: 28px;
+    padding: 0 12px 0 0;
+  }
+
+  .chip {
+    height: 20px;
+    box-sizing: border-box;
+    vertical-align: middle;
+  }
+
+  // Textspalten dürfen schmäler werden (Raster-Spur minmax(72px, max-content) → Mindestbreite 72 px statt Textbreite), damit
+  // die Tabelle in die Fläche passt statt waagrecht zu scrollen; der Text kürzt dann mit „…“. Obergrenzen verhindern übermäßig
+  // breite Spalten.
+  .cellText,
+  .titleCell,
+  .person,
+  .envCell,
+  .listCell {
+    justify-content: start;
+  }
+
+  .cellText {
+    display: grid;
+    grid-template-columns: minmax(72px, max-content);
+    max-width: 260px;
+  }
+
+  .titleCell,
+  .person {
+    display: grid;
+    grid-template-columns: auto minmax(72px, max-content);
+    align-items: center;
+  }
+
+  .titleCell {
+    grid-template-columns: auto minmax(96px, max-content);
+    max-width: 300px;
+  }
+
+  .person {
+    max-width: 220px;
+  }
+
+  .envCell,
+  .listCell {
+    display: grid;
+    grid-template-columns: minmax(72px, max-content) auto;
+    align-items: center;
+    max-width: 300px;
+  }
+
+  .chip {
+    max-width: 240px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}
+
+// Zeilen-Zustände: Zebra < Darüberfahren < Ausgewählt (gleiche Spezifität, Reihenfolge entscheidet)
+.dZebra .row:nth-child(even) .td {
+  background: var(--coe-zebra, var(--coe-surface));
+}
+
+.dtable .row:hover .td {
+  background: var(--coe-hover);
+}
+
+.dtable .row.rowSelected .td {
+  background: var(--coe-selected, var(--coe-accent-soft));
+}
+
+.dtable .row.rowSelected .td:first-child {
+  box-shadow: inset 3px 0 0 var(--coe-accent);
+}
+
+.dtable .row:focus-visible {
+  outline: 2px solid var(--coe-accent);
+  outline-offset: -2px;
+}
+
+// Avatare je Zeilenhöhe
+.dens40 {
+  .titleAvatar {
+    width: 24px;
+    height: 24px;
+    font-size: 11px;
+    border-radius: var(--coe-r-5, 5px);
+  }
+
+  .avatar {
+    width: 22px;
+    height: 22px;
+    font-size: 9.5px;
+  }
+}
+
+.dens32 {
+  .titleCell {
+    gap: 9px;
+  }
+
+  .titleAvatar {
+    width: 20px;
+    height: 20px;
+    font-size: 10.5px;
+    font-weight: 700;
+    border-radius: var(--coe-r-4, 4px);
+  }
+
+  .avatar {
+    width: 20px;
+    height: 20px;
+    font-size: 9px;
+  }
+
+  .rowActionButton {
+    width: 28px;
+    height: 28px;
+    font-size: 14px;
+  }
+
+  .listMore {
+    padding: 0 6px;
+  }
+}
+
+// ---------- Kontrollkästchen (Trefferfläche 24 × 24, Kästchen 16 × 16) ----------
+.checkHit {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  vertical-align: middle;
+}
+
+.checkInput {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 1;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+
+  &:disabled {
+    cursor: default;
+  }
+}
+
+.checkBox {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  box-sizing: border-box;
+  background: var(--coe-bg);
+  border: 1px solid var(--coe-check-border, #7b7f8b);
+  border-radius: 3px;
+  transition: background 0.1s ease, border-color 0.1s ease;
+
+  svg {
+    display: block;
+  }
+}
+
+.checkMark {
+  display: none;
+  fill: none;
+  stroke: var(--coe-on-accent, #fff);
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.checkDash {
+  display: none;
+  fill: var(--coe-on-accent, #fff);
+}
+
+.checkInput:hover:not(:disabled) + .checkBox {
+  border-color: var(--coe-text-2);
+}
+
+.checkInput:checked + .checkBox,
+.checkInput:indeterminate + .checkBox {
+  background: var(--coe-accent);
+  border-color: var(--coe-accent);
+}
+
+.checkInput:checked + .checkBox .checkMark {
+  display: inline;
+}
+
+.checkInput:indeterminate:not(:checked) + .checkBox .checkDash {
+  display: inline;
+}
+
+.checkInput:focus-visible + .checkBox {
+  outline: 2px solid var(--coe-accent);
+  outline-offset: 2px;
+}
+
+.checkInput:disabled + .checkBox {
+  opacity: 0.45;
+}
+
+// Touch-Geräte ohne Darüberfahren: Filter-Trichter immer sichtbar
+@media (hover: none) {
+  .dtable .thFilter {
+    opacity: 1;
+  }
+}
+
+// =====================================================================================================================
+// Fußzeile: „1–25 von 4 812 · Zeilen pro Seite [25]“ und Seitenwahl
+// =====================================================================================================================
+.footer {
+  gap: 10px;
+  min-height: 44px;
+  box-sizing: border-box;
+  padding: 6px 12px 6px 16px;
+  font-size: 12px;
+  color: var(--coe-text-2);
+  background: var(--coe-bg);
+  border-top: 1px solid var(--coe-border);
+}
+
+.footerInfo {
+  white-space: nowrap;
+
+  b {
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    color: var(--coe-text);
+  }
+}
+
+.footerSep {
+  color: var(--coe-text-3);
+}
+
+.footerSize {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+}
+
+.pager {
+  gap: 2px;
+}
+
+.pageButton {
+  min-width: 28px;
+  height: 28px;
+  padding: 0 6px;
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--coe-text-2);
+  background: none;
+  border: 0;
+  border-radius: var(--coe-r-6, 6px);
+
+  &:hover:not(:disabled) {
+    color: var(--coe-text);
+    background: var(--coe-hover);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--coe-accent);
+    outline-offset: -2px;
+  }
+}
+
+.pageButtonActive,
+.pageButtonActive:hover:not(:disabled) {
+  font-weight: 600;
+  color: var(--coe-on-accent, #fff) !important;
+  background: var(--coe-accent);
+}
+
+// helle Leitstand-Arbeitsfläche: aktive Seite in der Rahmenfarbe (Nacht bleibt in der Bedienfarbe – Navy auf Navy wäre unsichtbar)
+.dWsLight {
+  .pageButtonActive,
+  .pageButtonActive:hover:not(:disabled) {
+    color: var(--coe-chrome-fg, #fff) !important;
+    background: var(--coe-chrome);
+  }
+}
+
+.pageGap {
+  min-width: 18px;
+  text-align: center;
+  color: var(--coe-text-3);
+}
+
+.narrow .footer {
+  padding: 6px 12px;
+}

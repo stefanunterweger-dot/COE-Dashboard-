@@ -13,8 +13,11 @@ export type ColumnType =
   /** Mehrere Werte, durch „, “ getrennt (z. B. alle Maker eines Environments) */
   | 'list';
 
-/** Farbton für Status-Pillen und Kennzahlen. */
-export type Tone = 'success' | 'warning' | 'danger' | 'info' | 'neutral' | 'accent';
+/**
+ * Farbton für Status-Pillen und Kennzahlen. Stufen: success (ok, Kreis) · warning (Dreieck) · serious (ernst, Raute)
+ * · danger (kritisch, Achteck) · info (Kreis mit i) · neutral (Ring) · accent (Kennzeichnung ohne Status, z. B. „Prod“).
+ */
+export type Tone = 'success' | 'warning' | 'serious' | 'danger' | 'info' | 'neutral' | 'accent';
 
 export interface IColumnConfig {
   /** Feldname für $select, z. B. admin_displayname oder _admin_appowner_value (Lookup). */
@@ -24,8 +27,10 @@ export interface IColumnConfig {
   type: ColumnType;
   /** Standardmäßig ausgeblendet (über "Spalten" einblendbar). */
   hidden?: boolean;
-  /** Nur für type = status: Wert → Farbton, z. B. { "Started": "success" }. */
+  /** Für type = status (und boolean): Wert → Farbton, z. B. { "Started": "success" }. */
   statusMap?: { [value: string]: Tone };
+  /** Nur für type = number: zusätzlich als kleiner Balken (Maßstab = größter Wert der angezeigten Seite). */
+  display?: 'bar';
 }
 
 export interface ILinkConfig {
