@@ -473,22 +473,54 @@ export function themeSelectedAlpha(inverted: boolean): number {
  * Bedienfarbe als Schrift auf der Arbeitsfläche „Wie SharePoint“ (Links, aktive Einträge, Auswahl): mindestens 4,5 : 1 auf
  * Hintergrund, Flächen und der Auswahlfläche (Tönung mit der Bedienfarbe selbst); in dunklen Abschnitten zusätzlich hell genug
  * für dunkle Schrift auf der Hauptschaltfläche. Gilt für eigene Bedienfarben und für die Farbe des SharePoint-Themes.
+ * Kräftige SharePoint-Abschnitte („Strong“: Hintergrund = Themefarbe, Bedienfarbe Weiß, Flächen als hellere Tönungen) lassen nicht alle
+ * Bedingungen zugleich zu: dann zählen nur Hintergrund und Auswahlfläche, und es bleibt die beste Farbe – nie eine, die auf dem
+ * Hintergrund schlechter ist als die Eingabe (sonst würde aus Weiß ein unlesbares Grau). Ergebnis ist stabil (zweimal angewendet gleich).
  */
 export function themeAccentFor(accent: string, bg: string, surfaces: string[], inverted: boolean): string {
   if (!isHexColor(accent) || !isHexColor(bg)) {
     return accent;
   }
   const alpha = themeSelectedAlpha(inverted);
+  // Auswahlfläche (ausgewählte Zeile, Sammel-Leiste) = Bedienfarbe halbtransparent über dem Hintergrund – ändert sich mit der Farbe selbst
+  const sel = (c: string): string => mix(bg, c, alpha);
+  // dunkle Schrift auf der Hauptschaltfläche nur auf wirklich dunklem Hintergrund (nicht in kräftigen, ebenfalls invertierten Abschnitten)
+  const darkText = inverted && luminance(bg) < 0.05 ? [DARK_TEXT] : [];
+  const all = (c: string): string[] => [bg].concat(surfaces, [sel(c)], darkText);
+  const required = (c: string): string[] => [bg, sel(c)];
   let a = accent;
   for (let round = 0; round < 4; round++) {
-    // Auswahlfläche (ausgewählte Zeile, Sammel-Leiste) = Bedienfarbe halbtransparent über dem Hintergrund – ändert sich mit der Farbe selbst
-    const next = ensureAll(a, [bg].concat(surfaces, [mix(bg, a, alpha)], inverted ? [DARK_TEXT] : []), 4.5);
+    const next = ensureAll(a, all(a), 4.5);
     if (next === a) {
       break;
     }
     a = next;
   }
-  return a;
+  // Kandidaten: Ergebnis der Absicherung, Eingabe, Eingabe nur gegen die Pflichtflächen abgesichert, Weiß, Schwarz
+  const floor = Math.min(contrast(accent, bg), 4.5);
+  const candidates = [a, accent, ensureAll(accent, required(accent), 4.5), WHITE, BLACK].filter(c => contrast(c, bg) >= floor);
+  const meets = (c: string, list: string[]): boolean => worstContrast(c, list) >= 4.5;
+  return candidates.filter(c => meets(c, all(c)))[0]
+    || candidates.filter(c => meets(c, required(c)))[0]
+    || candidates.reduce((best, c) => (worstContrast(c, required(c)) > worstContrast(best, required(best)) ? c : best));
+}
+
+/**
+ * Farbe für den Verlauf des Übersichts-Banners: so weit abdunkeln, dass die Schrift auch auf den hellsten Stellen 4,5 : 1 erreicht –
+ * unabhängig davon, aus welcher (z. B. in dunklen Abschnitten aufgehellten) Farbe er stammt:
+ *  - Weiß auf Kennzahl-Chips mit Lichtschein (zusammen bis zu etwa 22 % Weiß über dem Verlauf),
+ *  - Zeile „Stand …“ (Weiß mit 85 % Deckkraft) auf ihrem Chip (16 % Weiß) – auf kräftigem Rot strenger als die erste Bedingung.
+ */
+export function heroTone(c: string): string {
+  const readable = (h: string): boolean => {
+    const stamp = mix(h, WHITE, 0.16);
+    return contrast(WHITE, mix(h, WHITE, 0.22)) >= 4.5 && contrast(mix(stamp, WHITE, 0.85), stamp) >= 4.5;
+  };
+  let h = c;
+  for (let i = 0; i < 40 && isHexColor(h) && !readable(h); i++) {
+    h = mix(h, BLACK, 0.05);
+  }
+  return h;
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -660,6 +692,11 @@ export interface IDesignContextInput {
   themeVars: { [k: string]: string };
   /** SharePoint-Abschnitt ist dunkel */
   inverted: boolean;
+  /**
+   * Arbeitsfläche „Wie SharePoint“: bereits abgesicherte Bedienfarbe, die auch im Fluent-Theme steht (buildDesignTheme) –
+   * wird unverändert übernommen, damit Fluent-Steuerelemente und CSS dieselbe Farbe zeigen. Fehlt sie, wird hier abgesichert.
+   */
+  resolvedAccent?: string;
 }
 
 /**
@@ -855,10 +892,10 @@ export function designVars(d: IDesignSettings, ctx: IDesignContextInput): IDesig
     // ---- Status, Diagramme, Avatare ----
     statusVars(vars, status);
     avatarVars(vars, night, w.bg, w.text);
-    // Übersichts-Banner (Vorlage mit Banner): Rahmenfarbe
-    vars['--coe-hero-start'] = mix(chrome, BLACK, 0.08);
-    vars['--coe-hero-mid'] = mix(chrome, userAccent, 0.18);
-    vars['--coe-hero-end'] = mix(chrome, userAccent, 0.42);
+    // Übersichts-Banner (Vorlage mit Banner): Rahmenfarbe – auf hellen Rahmenfarben so weit abgedunkelt, dass die weiße Schrift lesbar bleibt
+    vars['--coe-hero-start'] = heroTone(mix(chrome, BLACK, 0.08));
+    vars['--coe-hero-mid'] = heroTone(mix(chrome, userAccent, 0.18));
+    vars['--coe-hero-end'] = heroTone(mix(chrome, userAccent, 0.42));
     vars['--coe-hero-shadow'] = rgba(chrome, 0.25);
     return finish(d, ctx, vars, workspace, bg, night, userAccent, chrome, checks, { palette, semanticColors, isInverted: night });
   }
@@ -867,16 +904,24 @@ export function designVars(d: IDesignSettings, ctx: IDesignContextInput): IDesig
   const tBg = tv['--coe-bg'] || (ctx.inverted ? '#1f1f1f' : WHITE);
   const tSurface = tv['--coe-surface'] || tBg;
   const tHover = tv['--coe-hover'] || tSurface;
-  // Bedienfarbe (eigene oder die des Themes) gegen Hintergrund, Flächen und Auswahlfläche absichern – wie bei Hell/Nacht
+  // Bedienfarbe (eigene oder die des Themes) gegen Hintergrund, Flächen und Auswahlfläche absichern – wie bei Hell/Nacht.
+  // Schon im Fluent-Theme abgesichert: genau diese Farbe übernehmen (ein zweites Absichern könnte sie nochmals verschieben)
   const tAccentIn = tv['--coe-accent'] || userAccent;
-  const tAccent = themeAccentFor(tAccentIn, tBg, [tSurface, tHover], ctx.inverted);
+  const tAccent = isHexColor(ctx.resolvedAccent) ? ctx.resolvedAccent : themeAccentFor(tAccentIn, tBg, [tSurface, tHover], ctx.inverted);
   const selAlpha = themeSelectedAlpha(ctx.inverted);
   const selFlat = isHexColor(tAccent) && isHexColor(tBg) ? mix(tBg, tAccent, selAlpha) : tBg;
   const tSurfaces = [tBg, tSurface, tHover, selFlat];
   const onAccentT = isHexColor(tAccent) ? (contrast(WHITE, tAccent) >= 4.5 ? WHITE : readableOn(tAccent)) : readableOn(LEIT_BLUE);
   const tText = tv['--coe-text'];
-  const tText2 = isHexColor(tv['--coe-text-2']) ? ensureAll(tv['--coe-text-2'], tSurfaces, 4.5) : '';
-  const tText3 = ensureAll(isHexColor(tv['--coe-text-3']) ? tv['--coe-text-3'] : (ctx.inverted ? '#a0a0a0' : '#707070'), tSurfaces, 4.5);
+  // Zweit- und Drittschrift bleiben auf der Seite der Hauptschrift: landet die Absicherung auf der anderen Seite (kräftige Abschnitte:
+  // schwarz unter weißer Hauptschrift), rücken sie stattdessen höchstens bis zur Hauptschrift selbst
+  const lighterThanBg = (c: string): boolean => luminance(c) > luminance(tBg);
+  const secondary = (c: string): string => {
+    const e = ensureAll(c, tSurfaces, 4.5);
+    return isHexColor(tText) && lighterThanBg(e) !== lighterThanBg(tText) ? approachContrast(c, tText, tSurfaces, 4.5) : e;
+  };
+  const tText2 = isHexColor(tv['--coe-text-2']) ? secondary(tv['--coe-text-2']) : '';
+  const tText3 = secondary(isHexColor(tv['--coe-text-3']) ? tv['--coe-text-3'] : (ctx.inverted ? '#a0a0a0' : '#707070'));
   vars['--coe-page-bg'] = tBg;
   vars['--coe-zebra'] = tSurface;
   vars['--coe-accent'] = tAccent;
@@ -959,21 +1004,44 @@ function avatarVars(vars: { [k: string]: string }, night: boolean, bg: string, t
   });
 }
 
+/** Verlauf c1 → c2 alle 5 % (Verläufe zwischen Gegenfarben sind nicht an den Enden oder in der Mitte am hellsten bzw. dunkelsten) */
+function gradientSamples(c1: string, c2: string): string[] {
+  const out: string[] = [];
+  for (let i = 0; i <= 20; i++) {
+    out.push(mix(c1, c2, i / 20));
+  }
+  return out;
+}
+
 /**
- * Verlauf c1 → c2 (mit Abdunkelung „overlay“ 0…1): dunkle Schrift nur, wenn sie an jeder Stelle (links, Mitte, rechts) 4,5 : 1
- * erreicht – sonst weiße Schrift und so viel zusätzliche Abdunkelung, dass Weiß überall 4,5 : 1 erreicht (höchstens 90 %).
- * stops: die Flächen nach der Abdunkelung (für Kontrollwerte und Zweitschrift).
+ * Deckkraft des Musters im Kopf-Stil „Verlauf mit Muster“ (wie patternBackground): [dunkler Kopf – Motiv in Weiß, heller Kopf – Motiv in
+ * der Bedienfarbe]. Unter Linien, Punkten und Lichtflecken ist die Fläche um diesen Anteil heller bzw. getönt – die Schrift muss auch dort reichen.
  */
-function gradientText(c1: string, c2: string, overlay: number, forceWhite: boolean): { dark: boolean; overlay: number; stops: string[] } {
-  const at = (o: number): string[] => [c1, mix(c1, c2, 0.5), c2].map(c => mix(c, BLACK, o));
-  if (!forceWhite && worstContrast(DARK_TEXT, at(overlay)) >= 4.5) {
-    return { dark: false, overlay, stops: at(overlay) };
+const MOTIF_INK: { [k in PatternKey]: [number, number] } = {
+  none: [0, 0], dots: [0.16, 0.12], grid: [0.16, 0.12], waves: [0.14, 0.14], tracks: [0.22, 0.22], trackplan: [0.22, 0.18], network: [0.22, 0.18],
+  aurora: [0.55, 0.28]
+};
+
+/**
+ * Verlauf c1 → c2 (mit Abdunkelung „overlay“ 0…1): dunkle Schrift nur, wenn sie an jeder Stelle des Verlaufs 4,5 : 1 erreicht – sonst
+ * weiße Schrift und so viel zusätzliche Abdunkelung, dass Weiß überall 4,5 : 1 erreicht (höchstens 90 %).
+ * motif: Anteil des Musters [weißes Motiv, Motiv in „motifInk“] – die Abdunkelung liegt über dem Muster und dunkelt es mit ab.
+ * stops: die gemalten Flächen nach der Abdunkelung (für Kontrollwerte, Zweitschrift, Symbole und Fokusrahmen).
+ */
+function gradientText(
+  c1: string, c2: string, overlay: number, forceWhite: boolean, motif: [number, number] = [0, 0], motifInk: string = WHITE
+): { dark: boolean; overlay: number; stops: string[] } {
+  const base = gradientSamples(c1, c2);
+  const at = (o: number, lift: number, ink: string): string[] =>
+    (lift > 0 ? base.concat(base.map(c => mix(c, ink, lift))) : base).map(c => mix(c, BLACK, o));
+  if (!forceWhite && worstContrast(DARK_TEXT, at(overlay, motif[1], motifInk)) >= 4.5) {
+    return { dark: false, overlay, stops: at(overlay, motif[1], motifInk) };
   }
   let o = overlay;
-  while (o < 0.9 && worstContrast(WHITE, at(o)) < 4.5) {
+  while (o < 0.9 && worstContrast(WHITE, at(o, motif[0], WHITE)) < 4.5) {
     o = Math.min(0.9, Math.round((o + 0.05) * 100) / 100);
   }
-  return { dark: true, overlay: o, stops: at(o) };
+  return { dark: true, overlay: o, stops: at(o, motif[0], WHITE) };
 }
 
 /** Dunkle Seitenleiste so weit abdunkeln, dass die helle Schrift auch auf der aktiven Zeile (Weiß mit „activeAlpha“ darüber) 4,5 : 1 erreicht */
@@ -1014,7 +1082,12 @@ function finish(
       : `${patternBackground(d.pagePattern, accent, d.headerColor2, light, true)}, ${pageBase}`;
     pageDark = strong ? true : !light;
     if (strong) {
-      pageStops = [d.headerColor1, strongEnd];
+      // Verlauf und darüber die Lichtflecken (wie patternBackground 'aurora' auf dunklem Grund: Bedienfarbe bzw. zweite Rahmenfarbe
+      // aufgehellt zu 55 %, Weiß zu 18 %) – ein Kopf ohne eigene Fläche liegt auf jeder dieser Stellen (Hintergrund fest im Fenster)
+      const ground = gradientSamples(d.headerColor1, strongEnd);
+      const spotA = mix(accent, WHITE, 0.35);
+      const spotB = mix(d.headerColor2, WHITE, 0.25);
+      pageStops = ground.concat(ground.map(s => mix(s, spotA, 0.55)), ground.map(s => mix(s, spotB, 0.55)), ground.map(s => mix(s, WHITE, 0.18)));
       pageSurface = mix(d.headerColor1, strongEnd, 0.5);
     }
   } else if (d.pageBackground === 'image' && d.pageImage) {
@@ -1052,7 +1125,7 @@ function finish(
       // Schrift nach der ungünstigsten Stelle des Verlaufs wählen; weiße Schrift bekommt bei Bedarf eine Abdunkelung,
       // bis sie überall 4,5 : 1 erreicht (z. B. Petrol: Türkis rechts ist für Weiß zu hell)
       const user = d.headerStyle === 'pattern' ? d.headerOverlay / 100 : 0;
-      const g = gradientText(c1, c2, user, user >= 0.45);
+      const g = gradientText(c1, c2, user, user >= 0.45, d.headerStyle === 'pattern' ? MOTIF_INK[d.headerPattern] : [0, 0], accent);
       const o = g.overlay;
       if (o > user + 0.001) {
         scrimNote = `Kopf automatisch ${Math.round(o * 100)} % abgedunkelt`;
@@ -1155,6 +1228,15 @@ function finish(
     check('Schrift im Kopf', fgHex, stops, 4.5, scrimNote || undefined);
     check('Unterzeile im Kopf', fg2Hex, stops.concat(chipSurfaces), 4.5);
   }
+  // Fokusrahmen von Rollen-Abzeichen und Datenstand-Chip: liegt außen auf der Kopffläche – mindestens 3 : 1 auf allen gemalten Flächen.
+  // Bevorzugt Weiß (dunkler Kopf), die dunkle Kopfschrift (heller Kopf in dunklem Abschnitt) bzw. die Bedienfarbe; reicht diese nicht
+  // (z. B. Bedienfarbe auf Türkis- oder gleichfarbigem Kopf, Weiß auf hellem Kopf), die Kopfschrift oder Weiß bzw. Dunkel
+  const focusOn = stops.length ? stops : isHexColor(headerSurface) ? [headerSurface] : [];
+  const focusCandidates = [headerDark ? WHITE : headerLight ? fgHex : resolve('--coe-accent'), fgHex, WHITE, DARK_TEXT].filter(c => isHexColor(c));
+  vars['--coe-header-focus'] = focusOn.length
+    ? focusCandidates.filter(c => worstContrast(c, focusOn) >= 3)[0]
+      || focusCandidates.reduce((best, c) => (worstContrast(c, focusOn) > worstContrast(best, focusOn) ? c : best))
+    : focusCandidates[0];
   const fixedHeight = workspace !== 'theme' || d.headerStyle === 'chrome';
   vars['--coe-header-h'] = fixedHeight ? `${HEADER_H[d.headerSize]}px` : 'auto';
   vars['--coe-header-pad'] = fixedHeight ? '0 12px 0 20px' : d.headerSize === 'compact' ? '10px 16px' : d.headerSize === 'banner' ? '26px 24px' : '16px 20px';
@@ -1175,9 +1257,10 @@ function finish(
     const start = d.headerStyle === 'accent' ? mix(accent, BLACK, 0.25) : c1;
     const mid = d.headerStyle === 'accent' ? accent : mix(c1, c2, 0.5);
     const end = d.headerStyle === 'accent' ? mix(accent, BLACK, 0.45) : c2;
-    vars['--coe-hero-start'] = ensureContrast(start, WHITE, 4.5);
-    vars['--coe-hero-mid'] = ensureContrast(mid, WHITE, 4.5);
-    vars['--coe-hero-end'] = ensureContrast(end, WHITE, 4.5);
+    // (geprüft auf der hellsten Stelle: Verlauf mit Lichtschein und Chips)
+    vars['--coe-hero-start'] = heroTone(start);
+    vars['--coe-hero-mid'] = heroTone(mid);
+    vars['--coe-hero-end'] = heroTone(end);
   }
 
   // ---- Navigation ----
@@ -1287,31 +1370,73 @@ function finish(
   };
 }
 
-/** Akademische Grade und Anreden (ohne Punkt verglichen) – stehen in österreichischen Anzeigenamen oft vor oder nach dem Namen */
+/** Akademische Grade und Anreden, die nie Vornamen sind (ohne Punkt, Groß-/Kleinschreibung egal) – in österreichischen Anzeigenamen häufig */
 const NAME_TITLES = [
-  'dr', 'ddr', 'mag', 'mmag', 'ing', 'di', 'dipl', 'prof', 'univ', 'med', 'vet', 'rer', 'nat', 'phil', 'techn', 'jur', 'dkfm', 'bakk',
-  'msc', 'bsc', 'mba', 'phd', 'llm', 'llb', 'mas', 'meng', 'beng', 'hr', 'kr', 'ökr', 'oekr', 'herr', 'frau'
+  'dr', 'ddr', 'mag', 'mmag', 'dipl', 'prof', 'univ', 'dkfm', 'bakk', 'msc', 'bsc', 'mba', 'phd', 'llm', 'llb', 'meng', 'beng',
+  'hr', 'kr', 'ökr', 'oekr', 'herr', 'frau'
 ];
+/** Grade, die zugleich Vornamen sind („Di“, „Ing“, „Mas“): ohne Punkt nur in Großschreibung („DI“) oder an Titelstelle (siehe nameTokens) */
+const NAME_DEGREES = ['di', 'ddi', 'ing', 'mas'];
+/** Fakultäts-Zusätze, die zugleich Vornamen sind („Phil“, „Nat“, „Med“): ohne Punkt nur direkt nach einem anderen Titel („Dr phil“) */
+const NAME_FACULTIES = ['med', 'vet', 'rer', 'nat', 'phil', 'techn', 'jur'];
+
+/** Titel aus mehreren Teilen ohne Punkt („Dipl-Ing“): alle Teile Titel, mindestens einer eindeutig */
+function compoundTitle(lower: string): boolean {
+  const parts = lower.split('-');
+  return parts.length > 1 && parts.every(x => NAME_TITLES.indexOf(x) >= 0 || NAME_DEGREES.indexOf(x) >= 0 || NAME_FACULTIES.indexOf(x) >= 0)
+    && parts.some(x => NAME_TITLES.indexOf(x) >= 0);
+}
 
 /**
- * Wörter eines Namensteils ohne Titel und Zusätze: Abkürzungen mit Punkt („Dr.“, „Dipl.-Ing.“, „Mag.a“), Titel ohne Punkt („DI“, „MSc“)
- * und Klammern („(extern)“) fallen weg. Steht ein Initial („J.“) vor dem ersten Namen, ist der Vorname unsicher – dann leer.
+ * Wörter eines Namensteils ohne Titel und Zusätze: Abkürzungen mit Punkt („Dr.“, „Dipl.-Ing.“, „Mag.a“), eindeutige Titel ohne Punkt
+ * („MSc“, „Herr“) und Klammern („(extern)“) fallen weg. Kurzformen, die auch Vornamen sind, nur an Titelstelle (vor dem ersten Namen):
+ * Grade („Di“, „Ing“, „Mas“) in Großschreibung („DI“), nach einem anderen Titel oder vor mindestens zwei weiteren Namen
+ * („Ing Max Mustermann“); Fakultäts-Zusätze („Phil“, „Nat“, „Med“) nur nach einem anderen Titel („Dr phil Eva Berger“) – so bleiben
+ * „Phil Meyer“, „Di Wang“, „Nat Schwarz“ Vornamen. titled: vor dem ersten Namen stand ein Titel.
+ * Steht ein Initial („J.“) vor dem ersten Namen, ist der Vorname unsicher – dann leer.
  */
-function nameTokens(part: string): string[] {
+function nameTokens(part: string): { names: string[]; titled: boolean } {
   const words = part.replace(/\([^)]*\)|\[[^\]]*\]/g, ' ').split(/[\s,;]+/).filter(w => !!w);
-  const out: string[] = [];
+  const fixed = (w: string): boolean => w.indexOf('.') >= 0 || NAME_TITLES.indexOf(w.toLowerCase()) >= 0 || compoundTitle(w.toLowerCase());
+  const names: string[] = [];
   let initialFirst = false;
-  words.forEach(w => {
+  let titled = false;
+  let prevTitle = false;
+  words.forEach((w, i) => {
+    const lower = w.toLowerCase();
     const initial = /^[^.]\.$/.test(w);
-    if (initial && !out.length) {
+    if (initial && !names.length) {
       initialFirst = true;
     }
-    if (initial || w.indexOf('.') >= 0 || NAME_TITLES.indexOf(w.toLowerCase()) >= 0) {
+    const titlePos = !names.length;
+    const namesAfter = words.slice(i + 1).filter(x => !fixed(x)).length;
+    const degree = NAME_DEGREES.indexOf(lower) >= 0
+      && ((w.length > 1 && w === w.toUpperCase()) || (titlePos && (prevTitle || namesAfter >= 2)));
+    const faculty = NAME_FACULTIES.indexOf(lower) >= 0 && titlePos && prevTitle;
+    if (initial || fixed(w) || degree || faculty) {
+      titled = titled || titlePos;
+      prevTitle = true;
       return;
     }
-    out.push(w);
+    prevTitle = false;
+    names.push(w);
   });
-  return initialFirst ? [] : out;
+  return { names: initialFirst ? [] : names, titled };
+}
+
+/** Sieht wie ein Vorname aus: nur Buchstaben (jede Schrift mit Groß-/Kleinschreibung: é, Ș, Ж …), Bindestrich, Apostroph, Akzentzeichen */
+function plausibleName(t: string): boolean {
+  let letter = false;
+  for (let i = 0; i < t.length; i++) {
+    const ch = t.charAt(i);
+    const code = t.charCodeAt(i);
+    if (ch.toLowerCase() !== ch.toUpperCase()) {
+      letter = true;
+    } else if ("'’-".indexOf(ch) < 0 && !(code >= 0x300 && code <= 0x36f)) {
+      return false;
+    }
+  }
+  return letter;
 }
 
 /**
@@ -1321,28 +1446,38 @@ function nameTokens(part: string): string[] {
 function givenName(tokens: string[]): string {
   const caps = (t: string): boolean => t.length > 1 && t === t.toUpperCase() && t !== t.toLowerCase();
   const t = tokens.filter(x => !caps(x))[0];
-  return t && /^[A-Za-zÀ-ÖØ-öø-ſ'’-]+$/.test(t) ? t : '';
+  return t && plausibleName(t) ? t : '';
+}
+
+/** Nachgestellter Grad nach dem Komma („BA“, „MA“, „BEd“, „MEd“): kurz und ganz in Großbuchstaben oder mit Großbuchstaben im Wort */
+function postNominal(t: string): boolean {
+  return t.length > 1 && t !== t.toLowerCase() && ((t.length <= 4 && t === t.toUpperCase()) || (t.length <= 5 && t.substr(1) !== t.substr(1).toLowerCase()));
 }
 
 /**
  * Vorname aus dem Anzeigenamen („Vorname Nachname“, „Nachname, Vorname“, mit Titeln wie „Dr.“, „Mag.“, „DI“, „Ing.“, „Prof.“).
- * Ohne sicheren Vornamen '' – die Begrüßung lautet dann ohne Namen („Servus!“) statt „Servus, Dr.!“.
+ * Ohne sicheren Vornamen '' – die Begrüßung lautet dann ohne Namen („Servus!“) statt „Servus, Dr.!“ oder mit dem Nachnamen.
+ * „Nachname Vorname“ ohne Komma und ohne Großschreibung ist ohne weitere Abfrage nicht erkennbar – dann das erste Namenswort.
  */
 export function firstNameOf(displayName: string | undefined): string {
-  const n = (displayName || '').trim();
+  const raw = (displayName || '').trim();
+  // einheitlich zusammengesetzte Zeichen („é“ als ein Zeichen statt „e“ + Akzent)
+  const n = typeof raw.normalize === 'function' ? raw.normalize('NFC') : raw;
   if (!n) {
     return '';
   }
   const comma = n.indexOf(',');
   if (comma < 0) {
-    return givenName(nameTokens(n));
+    const t = nameTokens(n);
+    // nach einem Titel nur ein Wort („Dr. Müller“, „Herr Meyer“): das ist der Nachname – Begrüßung ohne Namen
+    return t.titled && t.names.length < 2 ? '' : givenName(t.names);
   }
-  // „Nachname, Vorname“ – oder „Vorname Nachname, Titel“ (nach dem Komma nur Titel wie „BSc“, davor mindestens zwei Namen)
-  const after = nameTokens(n.substr(comma + 1));
-  if (after.length) {
+  // „Nachname, Vorname“ – oder „Vorname Nachname, Grad“ (nach dem Komma nur Titel und Grade wie „BSc“, „BEd“, „MA“: nie der Vorname)
+  const after = nameTokens(n.substr(comma + 1)).names;
+  if (after.length && !after.every(postNominal)) {
     return givenName(after);
   }
-  const before = nameTokens(n.substr(0, comma));
+  const before = nameTokens(n.substr(0, comma)).names;
   return before.length >= 2 ? givenName(before) : '';
 }
 

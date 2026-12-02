@@ -182,10 +182,16 @@
     color: var(--coe-header-fg-2);
   }
 
+  // Fokusrahmen liegt auf der Kopffläche: vom Design gegen alle Kopfflächen geprüfte Farbe (mind. 3 : 1), nicht die der Navigation
   &:focus-visible {
-    outline: 2px solid var(--coe-nav-focus, var(--coe-accent));
+    outline: 2px solid var(--coe-header-focus, var(--coe-accent));
     outline-offset: 1px;
   }
+}
+
+// Rollen-Abzeichen im Kopf: Fokusrahmen in derselben geprüften Farbe (z. B. nicht die Bedienfarbe auf einem Türkis-Kopf)
+.header .roleBadge:focus-visible {
+  outline-color: var(--coe-header-focus, var(--coe-accent));
 }
 
 .sourceHost {
@@ -289,10 +295,11 @@
     box-shadow: none;
   }
 
-  // Fokusrahmen in Weiß – die Akzentfarbe hat auf dem dunklen bzw. farbigen Kopf zu wenig Kontrast (WCAG 1.4.11)
+  // Fokusrahmen in Weiß – die Akzentfarbe hat auf dem dunklen bzw. farbigen Kopf zu wenig Kontrast (WCAG 1.4.11);
+  // die vom Design geprüfte Kopf-Fokusfarbe ist hier Weiß
   .roleBadge:focus-visible,
   .sourcePill:focus-visible {
-    outline-color: #ffffff;
+    outline-color: var(--coe-header-focus, #ffffff);
   }
 
   .roleBadgeActive {
@@ -351,10 +358,10 @@
     }
   }
 
-  // Fokusrahmen in fester dunkler Farbe (heller Kopf, unabhängig von Akzent und Abschnitt)
+  // Fokusrahmen in der dunklen Kopfschrift (heller Kopf, unabhängig von Akzent und Abschnitt; vom Design geprüft)
   .roleBadge:focus-visible,
   .sourcePill:focus-visible {
-    outline-color: #161b2c;
+    outline-color: var(--coe-header-focus, #161b2c);
   }
 }
 

@@ -3,7 +3,8 @@ import { IReadonlyTheme } from '@microsoft/sp-component-base';
 import { createTheme } from '@fluentui/react';
 import { withAlpha } from '../utils/format';
 import {
-  accentPalette, accentPaletteDark, contrast, designVars, IDesignResult, IDesignSettings, normalizeDesign, readableOn, themeAccentFor
+  accentPalette, accentPaletteDark, contrast, designVars, heroTone, IDesignResult, IDesignSettings, luminance, normalizeDesign, readableOn,
+  themeAccentFor
 } from '../models/design';
 
 type Dict = { [key: string]: string | undefined };
@@ -22,6 +23,17 @@ function darken(color: string, amount: number): string {
   return `#${ch(16)}${ch(8)}${ch(0)}`;
 }
 
+/** Buntheit einer Hex-Farbe (0 = Grau/Weiß/Schwarz … 255) */
+function chroma(color: string | undefined): number {
+  const m = /^#?([0-9a-f]{6})$/i.exec((color || '').trim());
+  if (!m) {
+    return 0;
+  }
+  const n = parseInt(m[1], 16);
+  const c = [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+  return Math.max(c[0], c[1], c[2]) - Math.min(c[0], c[1], c[2]);
+}
+
 /** Leitet die CSS-Variablen des Webparts aus dem SharePoint-Theme ab. */
 export function buildThemeVars(theme: IReadonlyTheme | undefined): React.CSSProperties {
   const p = ((theme && theme.palette) || {}) as Dict;
@@ -29,6 +41,9 @@ export function buildThemeVars(theme: IReadonlyTheme | undefined): React.CSSProp
   const dark = !!(theme && theme.isInverted);
 
   const accent = p.themePrimary || '#0f6cbd';
+  // Grundfarbe des Übersichts-Banners: die Bedienfarbe – in kräftigen Abschnitten („Strong“: Hintergrund = Themefarbe, Bedienfarbe
+  // Weiß) der Hintergrund, sonst würde der Verlauf aus Weiß abgeleitet grau
+  const heroBase = dark && chroma(accent) < 24 && chroma(s.bodyBackground) >= 24 ? (s.bodyBackground as string) : accent;
   const success = dark ? '#54b054' : '#0e700e';
   const warning = dark ? '#f2c661' : '#8a5300';
   const danger = dark ? '#f1707b' : '#b10e1c';
@@ -74,11 +89,12 @@ export function buildThemeVars(theme: IReadonlyTheme | undefined): React.CSSProp
     '--coe-axis': dark ? '#474747' : '#c2c2c2',
     '--coe-delta-up': dark ? '#53c556' : '#006c10',
     '--coe-card-shadow': dark ? 'rgba(0, 0, 0, 0.45)' : 'rgba(15, 23, 42, 0.08)',
-    '--coe-hero-shadow': withAlpha(accent, dark ? 0.25 : 0.28),
-    // Kopfbereich der Übersicht: immer dunkel genug für weiße Schrift (auch in dunklen Abschnitten)
-    '--coe-hero-start': darken(accent, dark ? 0.62 : 0.35),
-    '--coe-hero-mid': darken(accent, dark ? 0.38 : 0),
-    '--coe-hero-end': dark ? '#2c2170' : '#5b4bd6'
+    '--coe-hero-shadow': withAlpha(heroBase, dark ? 0.25 : 0.28),
+    // Kopfbereich der Übersicht: immer dunkel genug für weiße Schrift (auch in dunklen Abschnitten, deren Bedienfarbe aufgehellt ist) –
+    // geprüft auf der hellsten Stelle (Verlauf mit Lichtschein und Chips)
+    '--coe-hero-start': heroTone(darken(heroBase, dark ? 0.62 : 0.35)),
+    '--coe-hero-mid': heroTone(darken(heroBase, dark ? 0.38 : 0)),
+    '--coe-hero-end': heroTone(dark ? '#2c2170' : '#5b4bd6')
   };
   return vars as unknown as React.CSSProperties;
 }
@@ -111,7 +127,9 @@ export function buildDesignTheme(theme: IReadonlyTheme | undefined, raw: Partial
     ? themeAccentFor(rawAccent, bgColor, [siteVars['--coe-surface'] || bgColor, siteVars['--coe-hover'] || bgColor], inverted)
     : rawAccent;
   if (design.workspace === 'theme' && (design.accent || textAccent !== siteAccent)) {
-    const palette = inverted ? accentPaletteDark(textAccent, bgColor) : accentPalette(textAccent);
+    // Abstufungen zur Seite des Hintergrunds: helle Bedienfarbe auf dunklerem Hintergrund (dunkle und kräftige Abschnitte) wie Nacht,
+    // sonst wie Hell – so bleibt die abgesicherte Farbe unverändert die Hauptfarbe (keine Aufhellung einer dunklen Farbe auf hellem Grund)
+    const palette = luminance(textAccent) > luminance(bgColor) ? accentPaletteDark(textAccent, bgColor) : accentPalette(textAccent);
     // Weiß auf der Hauptschaltfläche, wenn es reicht (helle Abschnitte); sonst die lesbarere Schrift
     const onPrimary = contrast('#ffffff', palette.themePrimary) >= 4.5 ? '#ffffff' : readableOn(palette.themePrimary);
     eff = createTheme({
@@ -122,7 +140,10 @@ export function buildDesignTheme(theme: IReadonlyTheme | undefined, raw: Partial
     }) as unknown as IReadonlyTheme;
   }
   const themeVarsBase = buildThemeVars(eff) as unknown as { [k: string]: string };
-  const look = designVars(design, { themeAccent: siteAccent, themeVars: themeVarsBase, inverted });
+  // „Wie SharePoint“: die Hauptfarbe des Fluent-Themes ist die abgesicherte Bedienfarbe – CSS übernimmt genau diese (kein zweites Absichern)
+  const look = designVars(design, {
+    themeAccent: siteAccent, themeVars: themeVarsBase, inverted, resolvedAccent: design.workspace === 'theme' ? themeVarsBase['--coe-accent'] : undefined
+  });
   if (look.fluent) {
     eff = createTheme({
       palette: look.fluent.palette,
