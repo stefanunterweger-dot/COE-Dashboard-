@@ -1,6 +1,7 @@
 import * as React from 'react';
-import { Dialog, DialogFooter, DialogType } from '@fluentui/react/lib/Dialog';
-import { DefaultButton, PrimaryButton } from '@fluentui/react/lib/Button';
+import { Dialog, DialogFooter, DialogType, IDialogContentStyles, IDialogStyles } from '@fluentui/react/lib/Dialog';
+import { DefaultButton, IButtonStyles, PrimaryButton } from '@fluentui/react/lib/Button';
+import { IRawStyle } from '@fluentui/react/lib/Styling';
 import { TextField } from '@fluentui/react/lib/TextField';
 import { ChoiceGroup } from '@fluentui/react/lib/ChoiceGroup';
 import { Dropdown, IDropdownOption } from '@fluentui/react/lib/Dropdown';
@@ -20,6 +21,58 @@ import { runLoggedAction } from '../services/actionRunner';
 import { PIM_URL, PPAPI_RESOURCE } from '../services/PowerPlatformApiService';
 import { checkAdminRole, RoleState } from '../services/RoleCheckService';
 import { displayValue, isMailAddress, odataLikeLiteral } from '../utils/format';
+import { BLACK, isHexColor, mix, readableOn, WHITE } from '../models/color';
+
+/**
+ * Gemeinsames Aussehen der Aktions-Dialoge (Einzel-, Sammel-Aktion, E-Mail): die Design-Variablen hängen am Dialog selbst
+ * (auch Fußzeile und Schaltflächen), Titel 16/22, Ecken und Schaltflächen wie im übrigen Cockpit.
+ */
+export function dialogLook(themeVars: React.CSSProperties, main?: IRawStyle): { styles: Partial<IDialogStyles>; content: Partial<IDialogContentStyles> } {
+  return {
+    styles: {
+      main: {
+        ...(themeVars as unknown as IRawStyle),
+        borderRadius: 'var(--coe-r-6, 6px)',
+        selectors: {
+          '.ms-Dialog-action .ms-Button': { borderRadius: 'var(--coe-r-6, 4px)' },
+          '.ms-MessageBar .ms-Button': { borderRadius: 'var(--coe-r-6, 4px)' },
+          '.ms-Dialog-action .ms-Button--default': { borderColor: 'var(--coe-input-border, #8a8886)' }
+        },
+        ...(main || {})
+      }
+    },
+    content: {
+      title: { fontSize: 16, lineHeight: 22, fontWeight: 600, padding: '20px 46px 4px 24px', color: 'var(--coe-text)' },
+      subText: { margin: '0 0 16px', fontSize: 13, lineHeight: 18, fontWeight: 400, color: 'var(--coe-text-2)' },
+      inner: { padding: '0 24px 20px' }
+    }
+  };
+}
+
+/**
+ * Zerstörende Hauptschaltfläche (Löschen): Fläche in der Gefahrfarbe, Schrift automatisch lesbar (Nacht: dunkle Schrift).
+ * Sonst ist Rot nie eine Schaltflächenfläche.
+ */
+export function dangerButtonStyles(themeVars: React.CSSProperties): IButtonStyles {
+  const tv = themeVars as unknown as { [k: string]: string | undefined };
+  const raw = tv['--coe-danger'];
+  const danger = isHexColor(raw) ? raw : '#b3261e';
+  const fg = readableOn(danger);
+  const toward = fg === WHITE ? BLACK : WHITE;
+  const hover = mix(danger, toward, 0.12);
+  const pressed = mix(danger, toward, 0.24);
+  return {
+    root: { backgroundColor: danger, borderColor: danger, color: fg },
+    rootHovered: { backgroundColor: hover, borderColor: hover, color: fg },
+    rootPressed: { backgroundColor: pressed, borderColor: pressed, color: fg },
+    icon: { color: fg },
+    iconHovered: { color: fg },
+    iconPressed: { color: fg }
+  };
+}
+
+/** Löschen ist zerstörend (Hauptschaltfläche rot); Quarantäne, Ausschalten usw. sind umkehrbar und bleiben in der Bedienfarbe. */
+export const DESTRUCTIVE: ActionCode[] = ['delete', 'envdelete', 'soldelete'];
 
 /**
  * Dialog für eine Cockpit-Aktion: Zusammenfassung, Pflicht-Begründung, bei Besitzer/Freigaben die
@@ -286,6 +339,7 @@ export const ActionDialog: React.FC<IActionDialogProps> = props => {
   } as { [s: string]: string })[item.status] : '';
 
   const shareOptions: IDropdownOption[] = (shares || []).map(s => ({ key: s.id, text: `${s.name} – ${s.sub}` }));
+  const look = dialogLook(props.themeVars);
 
   return (
     <Dialog
@@ -293,7 +347,8 @@ export const ActionDialog: React.FC<IActionDialogProps> = props => {
       onDismiss={props.onDismiss}
       minWidth={560}
       maxWidth={640}
-      dialogContentProps={{ type: DialogType.normal, title: `${ACTION_LABEL[code]}`, subText: `${res.type === 'app' ? 'App' : res.type === 'flow' ? 'Flow' : res.type === 'solution' ? 'Solution' : 'Environment'} „${res.name}“` }}
+      styles={look.styles}
+      dialogContentProps={{ type: DialogType.normal, title: `${ACTION_LABEL[code]}`, subText: `${res.type === 'app' ? 'App' : res.type === 'flow' ? 'Flow' : res.type === 'solution' ? 'Solution' : 'Environment'} „${res.name}“`, styles: look.content }}
       modalProps={{ isBlocking: phase === 'sending' || phase === 'waiting' }}
     >
       <div className={styles.notify} style={props.themeVars}>
@@ -423,6 +478,7 @@ export const ActionDialog: React.FC<IActionDialogProps> = props => {
       <DialogFooter>
         {phase === 'edit' && (
           <PrimaryButton text={direct ? 'Ausführen' : 'Auftrag senden'} iconProps={{ iconName: direct ? 'LightningBolt' : 'Send' }} disabled={!canSend || (direct && !props.direct)} onClick={send}
+            styles={DESTRUCTIVE.indexOf(code) >= 0 ? dangerButtonStyles(props.themeVars) : undefined}
             title={!reasonOk ? 'Bitte eine Begründung angeben (mind. 5 Zeichen).' : !targetOk ? 'Bitte Person bzw. Freigabe wählen.'
               : !confirmOk ? 'Bitte zur Bestätigung den Namen des Environments eintippen.' : !paramOk ? 'Bitte die Angaben vervollständigen.' : undefined} />
         )}

@@ -18,6 +18,7 @@ import { DirectActionService } from '../services/DirectActionService';
 import { refreshActionTokens, runLoggedAction, runPool } from '../services/actionRunner';
 import { AadTokenProviderFactory, MSGraphClientFactory } from '@microsoft/sp-http';
 import { ActionParamFields, defaultParams, hasParams, ParamValues, paramsSummary, paramsValid } from './ActionParamFields';
+import { dangerButtonStyles, dialogLook } from './ActionDialog';
 import { formatNumber } from '../utils/format';
 
 /**
@@ -193,6 +194,7 @@ export const BulkActionDialog: React.FC<IBulkActionDialogProps> = props => {
   // übersprungene stehen von Anfang an in den Ergebnissen
   const processed = results.length;
   const total = (plans || []).length;
+  const look = dialogLook(props.themeVars);
 
   return (
     <Dialog
@@ -200,8 +202,10 @@ export const BulkActionDialog: React.FC<IBulkActionDialogProps> = props => {
       onDismiss={() => phase !== 'running' && props.onClose(okCount > 0 || failed.length > 0, phase === 'done' ? doneRef.current : [])}
       minWidth={600}
       maxWidth={720}
+      styles={look.styles}
       dialogContentProps={{
         type: DialogType.normal,
+        styles: look.content,
         title: `${ACTION_LABEL[code]} – Sammel-Aktion`,
         subText: plans ? `${formatNumber(props.records.length)} ausgewählt – ${formatNumber(todo.length)} werden bearbeitet${skipped.length ? `, ${formatNumber(skipped.length)} übersprungen` : ''}` : 'Auswahl wird geprüft …'
       }}
@@ -219,17 +223,26 @@ export const BulkActionDialog: React.FC<IBulkActionDialogProps> = props => {
         {!plans && <ProgressIndicator label="Auswahl wird geprüft …" />}
         {phase === 'edit' && plans && (
           <>
-            {skipped.length > 0 && (
-              <div className={styles.bulkList} data-bulk-skipped="1">
-                <div className={styles.muted}><b>Werden übersprungen ({formatNumber(skipped.length)}):</b></div>
-                {skipped.slice(0, 10).map((p, i) => <div key={i} className={styles.muted}>{p.name}: {p.skip}</div>)}
-                {skipped.length > 10 && <div className={styles.muted}>… und {formatNumber(skipped.length - 10)} weitere</div>}
+            {todo.length > 0 && (
+              <div className={`${styles.bulkList} ${styles.dialogList}`} data-bulk-todo="1">
+                <div className={styles.dialogListHead}><b>Werden bearbeitet ({formatNumber(todo.length)}):</b></div>
+                <ul className={styles.dialogListItems}>
+                  {todo.slice(0, 12).map((p, i) => <li key={i} className={styles.dialogListItem}><span className={styles.dialogListName}>{p.name}</span></li>)}
+                </ul>
+                {todo.length > 12 && <div className={styles.dialogListMore}>… und {formatNumber(todo.length - 12)} weitere</div>}
               </div>
             )}
-            {todo.length > 0 && (
-              <div className={styles.bulkList} data-bulk-todo="1">
-                <div className={styles.muted}><b>Werden bearbeitet ({formatNumber(todo.length)}):</b></div>
-                <div className={styles.muted}>{todo.slice(0, 12).map(p => p.name).join(' · ')}{todo.length > 12 ? ` … und ${formatNumber(todo.length - 12)} weitere` : ''}</div>
+            {skipped.length > 0 && (
+              <div className={`${styles.bulkList} ${styles.dialogList}`} data-bulk-skipped="1">
+                <div className={styles.dialogListHead}><b>Werden übersprungen ({formatNumber(skipped.length)}):</b></div>
+                <ul className={styles.dialogListItems}>
+                  {skipped.slice(0, 10).map((p, i) => (
+                    <li key={i} className={`${styles.dialogListItem} ${styles.dialogListWrap}`}>
+                      <span className={styles.dialogListName}>{p.name}:</span> <span className={styles.dialogListNote}>{p.skip}</span>
+                    </li>
+                  ))}
+                </ul>
+                {skipped.length > 10 && <div className={styles.dialogListMore}>… und {formatNumber(skipped.length - 10)} weitere</div>}
               </div>
             )}
             {hasParams(code) && <ActionParamFields code={code} value={params} onChange={setParams} graphFactory={props.graphFactory} />}
@@ -249,9 +262,11 @@ export const BulkActionDialog: React.FC<IBulkActionDialogProps> = props => {
           />
         )}
         {phase === 'done' && (failed.length > 0 || skippedAll.length > 0 || logOpen.length > 0) && (
-          <div className={styles.bulkList}>
+          <div className={`${styles.bulkList} ${styles.dialogList}`}>
             {failed.concat(logOpen, skippedAll).slice(0, 25).map((r, i) => (
-              <div key={i} className={styles.muted}><Icon iconName={r.skipped || r.ok ? 'Info' : 'ErrorBadge'} /> <b>{r.name}:</b> {r.text}</div>
+              <div key={i} className={`${styles.muted} ${styles.dialogListItem} ${styles.dialogListWrap} ${!(r.skipped || r.ok) ? styles.dialogListError : ''}`}>
+                <Icon iconName={r.skipped || r.ok ? 'Info' : 'ErrorBadge'} /> <b>{r.name}:</b> {r.text}
+              </div>
             ))}
           </div>
         )}
@@ -259,6 +274,7 @@ export const BulkActionDialog: React.FC<IBulkActionDialogProps> = props => {
       <DialogFooter>
         {phase === 'edit' && (
           <PrimaryButton text={`Für ${formatNumber(todo.length)} ausführen`} iconProps={{ iconName: 'LightningBolt' }} disabled={!canRun}
+            styles={needsConfirm ? dangerButtonStyles(props.themeVars) : undefined}
             onClick={() => { run().catch(() => setPhase('done')); }}
             title={!plans ? 'Auswahl wird geprüft …' : !todo.length ? 'Nichts zu tun – alle ausgewählten Einträge werden übersprungen.'
               : needsPerson && !person ? 'Bitte eine Person wählen.' : !paramOk ? 'Bitte die Angaben vervollständigen.' : reason.trim().length < 5 ? 'Bitte eine Begründung angeben (mind. 5 Zeichen).'

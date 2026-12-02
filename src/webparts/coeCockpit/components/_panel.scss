@@ -1,1 +1,943 @@
 // Teil von CoeCockpit.module.scss (per @import eingebunden) – Bereich: panel
+// Detailansicht (RecordPanel) und Aktions-Dialoge im Leitstand-Design.
+// Das Panel liegt in einer eigenen Ebene (außerhalb von .root): alle Farben kommen aus den CSS-Variablen,
+// die RecordPanel am Panel selbst setzt – dadurch auch in der Nacht-Arbeitsfläche keine weißen Flächen.
+
+// =====================================================================
+// Detailansicht: Kopf
+// =====================================================================
+.panelBody {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  font-size: 13px;
+  color: var(--coe-text);
+}
+
+.panelTop {
+  padding: 10px 20px 14px;
+  background: var(--coe-bg);
+}
+
+// Pfad „Tabelle › Titel“ + Link kopieren (Schließen sitzt rechts daneben, 32 px)
+.panelCrumbRow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding-right: 28px;
+}
+
+.panelCrumb {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--coe-text-3);
+
+  i {
+    flex: none;
+    font-size: 12px;
+  }
+}
+
+// Trenner zwischen „Zurück zu …“ und dem Pfad
+.panelBack + .panelCrumb {
+  padding-left: 10px;
+  border-left: 1px solid var(--coe-border);
+}
+
+.panelCrumbTable {
+  flex: none;
+  white-space: nowrap;
+}
+
+.panelCrumbSep {
+  font-size: 10px !important;
+}
+
+.panelCrumbTitle {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.panelBody .panelBack {
+  flex: none;
+  height: 28px;
+  margin: 0 4px 0 -6px;
+  padding: 0 8px 0 6px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--coe-accent);
+  border-radius: var(--coe-r-6, 4px);
+
+  &:hover {
+    background: var(--coe-hover);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--coe-accent);
+    outline-offset: -2px;
+  }
+}
+
+.panelIconButton {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  color: var(--coe-text-2);
+  border-radius: var(--coe-r-6, 4px);
+
+  &:hover {
+    color: var(--coe-text);
+    background: var(--coe-hover);
+  }
+}
+
+.panelBody .panelHead {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  margin-top: 6px;
+}
+
+// 40 px, Farbpaar aus der Avatar-Palette (--coe-av-N-fg/-bg, in allen Arbeitsflächen kontrastgeprüft)
+.panelBody .panelAvatar {
+  width: 40px;
+  height: 40px;
+  flex: none;
+  border-radius: var(--coe-r-6, 6px);
+  font-size: 17px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.panelHeadText {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.panelBody .panelTitle {
+  margin: 0;
+  font-size: 20px;
+  line-height: 24px;
+  font-weight: 600;
+  letter-spacing: -0.005em;
+  color: var(--coe-text);
+  overflow-wrap: anywhere;
+}
+
+.panelBody .panelBadges {
+  margin-top: 8px;
+}
+
+// Zeile unter dem Titel: ruhige Werte, Ausnahmen als Chip
+.panelMeta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  margin-top: 6px;
+  font-size: 12.5px;
+  line-height: 18px;
+  color: var(--coe-text-2);
+}
+
+.panelChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 20px;
+  padding: 0 8px 0 6px;
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 600;
+  white-space: nowrap;
+  color: var(--tone-fg);
+  background: var(--tone-bg);
+  border-radius: 10px;
+}
+
+.panelToneCrit {
+  --tone-fg: var(--coe-danger);
+  --tone-bg: var(--coe-danger-bg);
+}
+
+.panelToneSerious {
+  --tone-fg: var(--coe-serious, var(--coe-warning));
+  --tone-bg: var(--coe-serious-bg, var(--coe-warning-bg));
+}
+
+.panelToneWarn {
+  --tone-fg: var(--coe-warning);
+  --tone-bg: var(--coe-warning-bg);
+}
+
+.panelToneInfo {
+  --tone-fg: var(--coe-info);
+  --tone-bg: var(--coe-info-bg);
+}
+
+.panelToneAccent {
+  --tone-fg: var(--coe-accent);
+  --tone-bg: var(--coe-accent-soft);
+}
+
+.panelToneOk {
+  --tone-fg: var(--coe-success);
+  --tone-bg: var(--coe-success-bg);
+}
+
+.panelToneNeutral {
+  --tone-fg: var(--coe-text-2);
+  --tone-bg: var(--coe-neutral-bg, var(--coe-hover));
+}
+
+// eckig = Art/Typ (kein Zustand)
+.panelTag {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 6px;
+  font-size: 11.5px;
+  line-height: 18px;
+  white-space: nowrap;
+  color: var(--coe-text-2);
+  border: 1px solid var(--coe-border);
+  border-radius: 3px;
+}
+
+.panelTagAccent {
+  font-weight: 600;
+  color: var(--coe-accent);
+  background: var(--coe-accent-soft);
+  border-color: var(--coe-accent-border);
+}
+
+.panelQuiet,
+.panelMetaText {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  white-space: nowrap;
+  color: var(--coe-text-2);
+}
+
+.panelMetaText {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+
+  i {
+    flex: none;
+    font-size: 12px;
+    color: var(--coe-text-3);
+  }
+}
+
+// „Öffnen in ▾“ rechts im Kopf
+.panelBody .panelOpenIn {
+  flex: none;
+  margin-top: 2px;
+}
+
+// Kennzahlband: bis zu 4 Werte aus dem Datensatz
+.panelFacts {
+  display: grid;
+  grid-template-columns: repeat(var(--n, 4), minmax(0, 1fr));
+  gap: 8px;
+  margin: 14px 0 0;
+  padding: 0;
+}
+
+.panelFact {
+  min-width: 0;
+  margin: 0;
+  padding: 8px 12px;
+  background: var(--coe-bg);
+  border: 1px solid var(--coe-border);
+  border-radius: var(--coe-r-6, 6px);
+}
+
+.panelFactLabel {
+  font-size: 11.5px;
+  line-height: 16px;
+  color: var(--coe-text-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.panelFactValue {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 2px 0 0;
+  font-size: 15px;
+  line-height: 20px;
+  font-weight: 600;
+  color: var(--coe-text);
+  font-variant-numeric: tabular-nums;
+
+  span {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+}
+
+.panelFactSub {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 16px;
+  color: var(--coe-text-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+// Ursachen-Box im kritischen Zustand (Quarantäne, Flow gesperrt, Environment deaktiviert)
+.panelAlert {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin-top: 12px;
+  padding: 10px 12px 10px 14px;
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--coe-text);
+  background: var(--coe-danger-bg);
+  box-shadow: inset 3px 0 0 var(--coe-sig-crit, var(--coe-danger));
+  border-radius: var(--coe-r-6, 6px);
+
+  > svg {
+    margin-top: 2px;
+  }
+
+  b {
+    font-weight: 600;
+    color: var(--coe-danger);
+  }
+}
+
+.panelAlertCause {
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--coe-text-2);
+}
+
+.panelAlertAction {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin: 6px 0 0 -4px;
+  padding: 2px 4px;
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--coe-accent);
+  background: none;
+  border: 0;
+  border-radius: var(--coe-r-4, 3px);
+  cursor: pointer;
+
+  i {
+    font-size: 11px;
+  }
+
+  &:hover {
+    text-decoration: underline;
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--coe-accent);
+    outline-offset: 0;
+  }
+}
+
+// Reiter: 2 px Unterstrich in der Signalfarbe (Stil im Pivot selbst, hier nur die Leiste)
+.panelTabs {
+  padding: 0 10px;
+  background: var(--coe-bg);
+  border-bottom: 1px solid var(--coe-border);
+
+  :global(.ms-Pivot-link):focus-visible {
+    outline: 2px solid var(--coe-accent);
+    outline-offset: -2px;
+  }
+}
+
+// =====================================================================
+// Detailansicht: Körper auf der Seitenfarbe, Abschnitte als Karten
+// =====================================================================
+.panelMain {
+  flex: 1 1 auto;
+  padding: 12px 20px 24px;
+}
+
+.panelBody .section {
+  margin: 0 0 12px;
+  background: var(--coe-bg);
+  border: 1px solid var(--coe-border);
+  border-radius: var(--coe-r-8, 8px);
+  box-shadow: var(--coe-card-elev, none);
+  overflow: hidden;
+}
+
+.panelBody .sectionTitle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  margin: 0;
+  padding: 0 16px;
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--coe-text-2);
+  border-bottom: 1px solid var(--coe-border-soft);
+}
+
+.sectionBody {
+  padding: 12px 16px 14px;
+}
+
+.panelBody .sectionHead {
+  margin: 0;
+  padding: 9px 16px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--coe-text-2);
+  border-bottom: 1px solid var(--coe-border-soft);
+}
+
+// Eigenschaften: 150 px | Rest, Zeilen ≥ 30 px
+.panelBody .fieldGrid {
+  grid-template-columns: 172px minmax(0, 1fr);
+  border: 0;
+  border-radius: 0;
+}
+
+// „Alle Felder“: Spaltenname + technischer Name brauchen mehr Platz
+.panelBody .panelToolbar + .fieldGrid {
+  grid-template-columns: minmax(200px, 38%) minmax(0, 1fr);
+}
+
+.panelBody .fieldLabel,
+.panelBody .fieldValue {
+  padding: 6px 16px;
+  line-height: 18px;
+  border-bottom: 1px solid var(--coe-border-soft);
+}
+
+.panelBody .fieldLabel {
+  padding-right: 8px;
+  font-size: 12.5px;
+  color: var(--coe-text-2);
+  background: transparent;
+}
+
+.panelBody .fieldValue {
+  font-size: 13px;
+  color: var(--coe-text);
+}
+
+.panelBody .lastRow {
+  border-bottom: 0;
+}
+
+.panelBody .fieldKey {
+  margin-top: 1px;
+  font-size: 11px;
+  line-height: 14px;
+  color: var(--coe-text-3);
+  overflow-wrap: anywhere;
+}
+
+.panelBody .mono {
+  font-family: 'Cascadia Mono', Consolas, 'Courier New', monospace;
+  font-size: 12px;
+}
+
+// „Alle Felder“: Suche und Schalter als Kartenkopf
+.panelBody .panelToolbar {
+  gap: 12px;
+  margin: 0;
+  padding: 8px 12px 8px 16px;
+  border-bottom: 1px solid var(--coe-border-soft);
+}
+
+// „Öffnen in“: dichte Liste statt großer Kacheln
+.panelBody .linkList {
+  gap: 0;
+}
+
+.panelBody .linkCard {
+  gap: 12px;
+  min-height: 44px;
+  padding: 6px 16px;
+  background: transparent;
+  border: 0;
+  border-bottom: 1px solid var(--coe-border-soft);
+  border-radius: 0;
+
+  &:last-child {
+    border-bottom: 0;
+  }
+
+  &:hover {
+    background: var(--coe-hover);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--coe-accent);
+    outline-offset: -2px;
+  }
+
+  > i {
+    font-size: 12px;
+    color: var(--coe-text-3);
+  }
+}
+
+.panelBody .linkIcon {
+  width: 28px;
+  height: 28px;
+  border-radius: var(--coe-r-6, 6px);
+}
+
+.panelBody .linkText {
+  font-size: 13px;
+}
+
+.panelBody .linkSub {
+  font-size: 11.5px;
+}
+
+// Hinweise im Bereich „Aktionen“
+.panelBody .infoCard {
+  gap: 10px;
+  margin-top: 10px;
+  padding: 10px 12px;
+  font-size: 12.5px;
+  line-height: 18px;
+  background: var(--coe-surface);
+  border: 1px solid var(--coe-border-soft);
+  border-radius: var(--coe-r-6, 6px);
+}
+
+.panelBody .sectionBody > .infoCard:first-child {
+  margin-top: 0;
+}
+
+.panelBody .infoCardIcon {
+  font-size: 14px;
+  margin-top: 2px;
+}
+
+// Aktionen: Themen als 2×2-Raster
+.panelBody .actionGroups {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin: 0;
+}
+
+.panelBody .actionGroup {
+  min-width: 0;
+  padding: 10px 12px 12px;
+  background: var(--coe-surface);
+  border: 1px solid var(--coe-border-soft);
+  border-radius: var(--coe-r-6, 6px);
+}
+
+.panelBody .actionGroupTitle {
+  flex-wrap: wrap;
+  margin: 0 0 8px;
+  font-size: 11px;
+  letter-spacing: 0.06em;
+
+  i {
+    font-size: 12px;
+    color: var(--coe-text-3);
+  }
+}
+
+.panelBody .actionGroupDanger {
+  border-color: var(--coe-border-soft);
+
+  .actionGroupTitle i {
+    color: var(--coe-danger);
+  }
+}
+
+.actionGroupRecommended {
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--coe-accent);
+}
+
+.panelBody .panelAction {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+}
+
+.panelBody .actionReasons {
+  margin: 8px 0 0;
+  padding-left: 16px;
+  font-size: 12px;
+  line-height: 17px;
+  color: var(--coe-text-2);
+}
+
+// Letzte Aufträge (aus CoeCockpit über headerExtra)
+.panelBody .actionHistory {
+  margin-top: 10px;
+  padding: 2px 0;
+  font-size: 12px;
+  background: var(--coe-surface);
+  border: 1px solid var(--coe-border-soft);
+  border-radius: var(--coe-r-6, 6px);
+}
+
+.panelBody .actionHistoryRow {
+  min-height: 28px;
+  padding: 3px 10px;
+
+  i {
+    color: var(--coe-text-3);
+  }
+}
+
+// Schaltflächen im Panel: 32 px, Rahmen in der Eingabefarbe, nie rote Fläche
+.panelBody :global(.ms-Button--default) {
+  height: 32px;
+  min-width: 0;
+  padding: 0 12px 0 10px;
+  font-size: 13px;
+  color: var(--coe-text);
+  background: var(--coe-bg);
+  border: 1px solid var(--coe-input-border, var(--coe-border));
+  border-radius: var(--coe-r-6, 4px);
+}
+
+.panelBody :global(.ms-Button--default:hover) {
+  color: var(--coe-text);
+  background: var(--coe-hover);
+}
+
+.panelBody :global(.ms-Button--default:active) {
+  background: var(--coe-selected, var(--coe-hover));
+}
+
+.panelBody :global(.ms-Button--default .ms-Button-icon) {
+  margin: 0 6px 0 0;
+  font-size: 14px;
+  color: var(--coe-text-2);
+}
+
+.panelBody :global(.ms-Button--default .ms-Button-label) {
+  margin: 0;
+  font-weight: 600;
+}
+
+.panelBody :global(.ms-Button--default .ms-Button-menuIcon) {
+  font-size: 11px;
+  color: var(--coe-text-2);
+}
+
+.panelBody :global(.ms-Button--default.is-disabled) {
+  color: var(--coe-text-3);
+  background: var(--coe-surface);
+  border-color: var(--coe-border);
+
+  :global(.ms-Button-icon) {
+    color: var(--coe-text-3);
+  }
+}
+
+// Empfohlene Aktion (z. B. „Aus Quarantäne holen“ bei einer App in Quarantäne)
+.panelBody :global(.ms-Button--default).actionRecommended {
+  color: var(--coe-text);
+  background: var(--coe-selected);
+  border-color: var(--coe-accent);
+  box-shadow: inset 0 0 0 1px var(--coe-accent-border);
+
+  :global(.ms-Button-icon) {
+    color: var(--coe-accent);
+  }
+}
+
+// Löschen: rote Schrift, nie rote Fläche
+.panelBody :global(.ms-Button--default).actionDanger {
+  color: var(--coe-danger);
+
+  :global(.ms-Button-icon) {
+    color: var(--coe-danger);
+  }
+
+  &:hover {
+    background: var(--coe-danger-bg);
+  }
+}
+
+.panelBody :global(.ms-Button--default.is-disabled).actionDanger {
+  color: var(--coe-text-3);
+  background: var(--coe-surface);
+
+  :global(.ms-Button-icon) {
+    color: var(--coe-text-3);
+  }
+}
+
+.panelBody :global(.ms-Button):focus-visible,
+.panelBody :global(.ms-Button.is-focusVisible) {
+  outline: 2px solid var(--coe-accent);
+  outline-offset: 1px;
+}
+
+// Verknüpfte Datensätze (Reiter): dichte Tabelle in der Karte
+.panelBody .tableWrap {
+  max-height: 560px;
+  border-top: 0;
+}
+
+.panelBody .table {
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+
+  td {
+    height: 32px;
+    max-width: 320px;
+    padding: 0 10px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    border-bottom: 1px solid var(--coe-border-soft);
+  }
+
+  tbody tr:last-child td {
+    border-bottom: 0;
+  }
+}
+
+.panelBody .relatedTh {
+  display: flex;
+  align-items: center;
+  height: 32px;
+  padding: 0 10px;
+}
+
+// erste Spalte bündig mit dem Kartenkopf
+.panelBody .table th:first-child .relatedTh,
+.panelBody .table td:first-child {
+  padding-left: 16px;
+}
+
+.panelBody .state {
+  padding-top: 32px;
+  padding-bottom: 32px;
+}
+
+// Fußzeile „Letzte Aktion“ (nur wenn CoeCockpit sie liefert)
+.panelFoot {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 48px;
+  padding: 0 20px;
+  font-size: 12px;
+  color: var(--coe-text-2);
+  background: var(--coe-bg);
+  border-top: 1px solid var(--coe-border);
+
+  i {
+    flex: none;
+    color: var(--coe-text-3);
+  }
+
+  b {
+    font-weight: 600;
+    color: var(--coe-text);
+  }
+}
+
+.panelFootText {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+// Nacht: keine Schatten, Karten über Rahmen getrennt
+.panelNight .section {
+  box-shadow: none;
+}
+
+// Schmale Panels (Handy): Kennzahlen zweispaltig, Aktionen einspaltig
+@media (max-width: 640px) {
+  .panelFacts {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .panelBody .actionGroups {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .panelBody .fieldGrid {
+    grid-template-columns: 120px minmax(0, 1fr);
+  }
+
+  .panelTop,
+  .panelMain {
+    padding-left: 14px;
+    padding-right: 14px;
+  }
+}
+
+// =====================================================================
+// Aktions-Dialoge (Einzel-Aktion, Sammel-Aktion, E-Mail an Maker)
+// Titel, Ecken und Hauptschaltfläche kommen aus dialogLook()/dangerButtonStyles() in ActionDialog.tsx.
+// =====================================================================
+
+// Betroffene Einträge als dichte Liste (28 px je Zeile)
+.dialogList {
+  padding: 0;
+  max-height: 260px;
+  background: var(--coe-bg);
+  border-color: var(--coe-border);
+  border-radius: var(--coe-r-6, 6px);
+}
+
+.dialogListHead {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  height: 32px;
+  padding: 0 12px;
+  font-size: 12px;
+  color: var(--coe-text-2);
+  background: var(--coe-surface);
+  border-bottom: 1px solid var(--coe-border);
+
+  b {
+    font-weight: 600;
+  }
+}
+
+.dialogListItems {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.dialogListItem {
+  display: block;
+  min-height: 28px;
+  padding: 5px 12px;
+  font-size: 12.5px;
+  line-height: 18px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  border-bottom: 1px solid var(--coe-border-soft);
+
+  &:last-child {
+    border-bottom: 0;
+  }
+
+  i {
+    margin-right: 2px;
+    font-size: 12px;
+    vertical-align: -1px;
+    color: var(--coe-text-3);
+  }
+}
+
+// Übersprungene und Ergebnisse: Grund vollständig zeigen (mehrzeilig)
+.dialogListWrap {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.dialogListName {
+  font-weight: 600;
+  color: var(--coe-text);
+}
+
+.dialogListNote {
+  color: var(--coe-text-2);
+}
+
+.dialogListError i {
+  color: var(--coe-danger);
+}
+
+.dialogListMore {
+  padding: 6px 12px;
+  font-size: 12px;
+  color: var(--coe-text-2);
+  border-top: 1px solid var(--coe-border-soft);
+}
+
+// Empfänger: eckige Marken (kein Filter, nicht klickbar)
+.notifyChip {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 8px;
+  font-size: 12.5px;
+  color: var(--coe-text);
+  background: var(--coe-surface);
+  border: 1px solid var(--coe-border);
+  border-radius: var(--coe-r-4, 3px);
+}
+
+.notifyLabel {
+  padding-top: 2px;
+  font-size: 12.5px;
+}
+
+// Schrittnummern: Schrift auf der Bedienfarbe immer lesbar (Nacht: dunkle Schrift auf hellem Blau)
+.notifySteps b:first-child {
+  color: var(--coe-on-accent, #ffffff);
+}
+
+.notifySteps {
+  font-size: 12.5px;
+}
+
+.notifyPreview {
+  border-radius: var(--coe-r-6, 6px);
+}
+
+// Hinweis „So wird ausgeführt“
+.actionHow {
+  padding: 8px 10px;
+  background: var(--coe-surface);
+  border-radius: var(--coe-r-6, 6px);
+}
+
+// Vorschläge (Person/Gruppe) unter dem Eingabefeld
+.actionSuggest {
+  border-color: var(--coe-input-border, var(--coe-border));
+  border-radius: var(--coe-r-6, 6px);
+  box-shadow: 0 8px 24px rgba(17, 27, 66, 0.12);
+}

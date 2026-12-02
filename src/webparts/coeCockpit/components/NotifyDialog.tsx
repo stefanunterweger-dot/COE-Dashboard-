@@ -10,6 +10,7 @@ import { buildDevEnvMail, emlDraft, IMailDraft, INotifySettings, MAILTO_LIMIT, m
 import { displayValue } from '../utils/format';
 import { MailError, MailService, NOT_APPROVED_HINT } from '../services/MailService';
 import { describeEntry, INotifyEntry, NotifyMethod } from '../services/NotifyLogService';
+import { dialogLook } from './ActionDialog';
 
 /**
  * Vorschau der E-Mail an die Maker eines Environments.
@@ -208,16 +209,20 @@ export const NotifyDialog: React.FC<INotifyDialogProps> = props => {
     }, () => setDone('copyFailed'));
   };
 
+  const look = dialogLook(props.themeVars);
+
   return (
     <Dialog
       hidden={false}
       onDismiss={props.onDismiss}
       minWidth={720}
       maxWidth={820}
+      styles={look.styles}
       dialogContentProps={{
         type: DialogType.normal,
         title: props.title || 'Maker per E-Mail verständigen',
-        subText: props.subText || `Environment „${env}“ – die E-Mail wird in deinem Outlook geöffnet und erst dort von dir gesendet.`
+        subText: props.subText || `Environment „${env}“ – die E-Mail wird in deinem Outlook geöffnet und erst dort von dir gesendet.`,
+        styles: look.content
       }}
       modalProps={{ isBlocking: false, styles: { main: { maxWidth: 'calc(100vw - 32px) !important' } } }}
     >
