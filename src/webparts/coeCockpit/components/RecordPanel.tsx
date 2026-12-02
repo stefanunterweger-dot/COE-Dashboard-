@@ -709,7 +709,8 @@ export const RecordPanel: React.FC<IRecordPanelProps> = props => {
 
   // Variablen auch am Panel selbst (Fußzeile, Schließen-Schaltfläche, Hintergrund); Körper auf der Seitenfarbe
   const tv = themeVars as unknown as { [k: string]: string | undefined };
-  const pageBg = tv['--coe-page-bg'];
+  // Farbe der Arbeitsfläche (nicht ein Seitenhintergrund mit Farbe, Muster oder Bild)
+  const pageBg = tv['--coe-ws-bg'] || tv['--coe-page-bg'];
   const mainStyle: IRawStyle = {
     ...(themeVars as unknown as IRawStyle),
     // Seitenhintergrund mit Bild oder Verlauf (ältere Vorlagen) nicht ins Panel übernehmen

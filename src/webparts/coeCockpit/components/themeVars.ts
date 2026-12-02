@@ -2,7 +2,9 @@ import * as React from 'react';
 import { IReadonlyTheme } from '@microsoft/sp-component-base';
 import { createTheme } from '@fluentui/react';
 import { withAlpha } from '../utils/format';
-import { accentPalette, accentPaletteDark, designVars, IDesignResult, IDesignSettings, normalizeDesign, readableOn } from '../models/design';
+import {
+  accentPalette, accentPaletteDark, contrast, designVars, IDesignResult, IDesignSettings, normalizeDesign, readableOn, themeAccentFor
+} from '../models/design';
 
 type Dict = { [key: string]: string | undefined };
 
@@ -93,6 +95,8 @@ export interface IDesignTheme {
  * Wendet die Design-Einstellungen an.
  * Arbeitsfläche Hell/Nacht: Fluent-Theme komplett aus den abgeleiteten Farben (Panels, Dropdowns, Dialoge passen dazu).
  * Arbeitsfläche „Wie SharePoint“: Theme der Website; eine eigene Bedienfarbe wird eingesetzt (auch in dunklen Abschnitten lesbar).
+ * Die Bedienfarbe – eigene oder die des Themes – wird dabei als Schriftfarbe abgesichert (4,5 : 1 auf Hintergrund, Flächen und
+ * Auswahl), damit Links, aktive Einträge und Fluent-Schaltflächen dieselbe lesbare Farbe verwenden.
  */
 export function buildDesignTheme(theme: IReadonlyTheme | undefined, raw: Partial<IDesignSettings> | undefined): IDesignTheme {
   const design = normalizeDesign(raw);
@@ -100,10 +104,16 @@ export function buildDesignTheme(theme: IReadonlyTheme | undefined, raw: Partial
   const inverted = !!base.isInverted;
   const siteAccent = (base.palette && base.palette.themePrimary) || '#0f6cbd';
   let eff = theme;
-  if (design.workspace === 'theme' && design.accent) {
-    const bgColor = (base.semanticColors && base.semanticColors.bodyBackground) || (base.palette && base.palette.white) || (inverted ? '#1f1f1f' : '#ffffff');
-    const palette = inverted ? accentPaletteDark(design.accent, bgColor) : accentPalette(design.accent);
-    const onPrimary = readableOn(palette.themePrimary);
+  const siteVars = buildThemeVars(theme) as unknown as Dict;
+  const rawAccent = design.accent || siteAccent;
+  const bgColor = siteVars['--coe-bg'] || (inverted ? '#1f1f1f' : '#ffffff');
+  const textAccent = design.workspace === 'theme'
+    ? themeAccentFor(rawAccent, bgColor, [siteVars['--coe-surface'] || bgColor, siteVars['--coe-hover'] || bgColor], inverted)
+    : rawAccent;
+  if (design.workspace === 'theme' && (design.accent || textAccent !== siteAccent)) {
+    const palette = inverted ? accentPaletteDark(textAccent, bgColor) : accentPalette(textAccent);
+    // Weiß auf der Hauptschaltfläche, wenn es reicht (helle Abschnitte); sonst die lesbarere Schrift
+    const onPrimary = contrast('#ffffff', palette.themePrimary) >= 4.5 ? '#ffffff' : readableOn(palette.themePrimary);
     eff = createTheme({
       palette: { ...(base.palette || {}), ...palette },
       semanticColors: { primaryButtonText: onPrimary, primaryButtonTextHovered: onPrimary, primaryButtonTextPressed: onPrimary },

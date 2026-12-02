@@ -12,7 +12,7 @@ import { getId } from '@fluentui/react/lib/Utilities';
 import { IReadonlyTheme } from '@microsoft/sp-component-base';
 import styles from './CoeCockpit.module.scss';
 import {
-  applyPreset, COLOR_SWATCHES, contrast, Corners, Density, DESIGN_PRESETS, FONTS, greetingFor, IContrastCheck, IDesignPreset, IDesignSettings,
+  applyPreset, COLOR_SWATCHES, Corners, Density, DESIGN_PRESETS, FONTS, greetingFor, IContrastCheck, IDesignPreset, IDesignSettings,
   isHexColor, luminance, motifImage, normalizeDesign, PatternKey, PATTERNS, presetDensity, radius, safeImageUrl
 } from '../models/design';
 import { buildDesignTheme, IDesignTheme } from './themeVars';
@@ -354,7 +354,8 @@ const ColorRow: React.FC<{
           value={hex}
           placeholder={p.themeOption ? p.themeOption.color : '#rrggbb'}
           ariaLabel={`${p.label} als Hex-Wert`}
-          aria-invalid={!!hexError}
+          invalid={!!hexError}
+          aria-describedby={hexError ? `${id}-err` : undefined}
           spellCheck={false}
           maxLength={7}
           styles={hexError ? { fieldGroup: { borderColor: 'var(--coe-danger)' } } : undefined}
@@ -396,7 +397,7 @@ const ColorRow: React.FC<{
           <Icon iconName="Add" />
         </button>
       </div>
-      {hexError && <div className={styles.dsError} role="alert">{hexError}</div>}
+      {hexError && <div id={`${id}-err`} className={styles.dsError} role="alert">{hexError}</div>}
       {open && (
         <Callout
           target={bigRef.current}
@@ -522,7 +523,19 @@ const ImagePicker: React.FC<{
               selectedKey={options.some(o => o.key === p.value) ? p.value : null}
               onClick={p.onLoadImages}
               onFocus={p.onLoadImages}
-              onChange={(_e, o) => { if (o && o.key) { p.onChange(String(o.key)); } }}
+              onChange={(_e, o) => {
+                if (!o || !o.key) {
+                  return;
+                }
+                // nur geprüfte Adressen übernehmen – eine unbrauchbare darf das aktuelle Bild nicht stillschweigend leeren
+                const u = safeImageUrl(String(o.key));
+                if (u) {
+                  setError('');
+                  p.onChange(u);
+                } else {
+                  setError('Dieses Bild kann nicht verwendet werden (Sonderzeichen im Dateinamen) – bitte über „Hochladen“ neu ablegen.');
+                }
+              }}
               className={styles.dsImageDrop}
             />
             <IconButton
@@ -651,34 +664,23 @@ const HeaderPreview: React.FC<{ theme: IDesignTheme; title: string; subtitle: st
 // ---------------------------------------------------------------------------------------------------------------
 // Kontrastprüfung (tatsächlich berechnete Werte)
 // ---------------------------------------------------------------------------------------------------------------
-const CONTRAST_ORDER = ['Schrift im Kopf', 'Gruppentitel Navigation', 'Links und Auswahl', 'Signal auf Rahmen (Grafik)', 'Schwächster Text', 'Hauptschaltfläche'];
+const CONTRAST_ORDER = [
+  'Schrift im Kopf', 'Unterzeile im Kopf', 'Gruppentitel Navigation', 'Fokus in Navigation (Grafik)', 'Text', 'Links und Auswahl',
+  'Signal auf Rahmen (Grafik)', 'Schwächster Text', 'Hauptschaltfläche'
+];
 
+/**
+ * Zeilen der Kontrastprüfung: alle Werte kommen aus designVars (tatsächlich gemalte Farben, gegen die schwächste Fläche);
+ * hier nur die Auswahl, was in diesem Design sichtbar ist – Zeilen zur Seitenleiste nur bei Seitenleiste in Rahmenfarbe.
+ */
 function contrastRows(t: IDesignTheme): IContrastCheck[] {
   const d = t.design;
-  const look = t.look;
-  const v = t.vars as unknown as { [k: string]: string };
-  const chromeHead = d.headerStyle === 'chrome';
-  const chromeNav = d.navStyle === 'chrome' || chromeHead;
-  const relevant = (c: IContrastCheck): boolean => (c.label === 'Schrift im Kopf' ? chromeHead
-    : c.label === 'Gruppentitel Navigation' || c.label === 'Signal auf Rahmen (Grafik)' ? chromeNav : true);
-  const fromLook = look.contrast.filter(relevant);
-  if (look.workspace !== 'theme') {
-    return CONTRAST_ORDER.map(l => fromLook.filter(c => c.label === l)[0]).filter((c): c is IContrastCheck => !!c)
-      .concat(fromLook.filter(c => CONTRAST_ORDER.indexOf(c.label) < 0));
-  }
-  // Arbeitsfläche „Wie SharePoint“: Werte aus dem Theme der Website
-  const rows = fromLook.slice();
-  const add = (label: string, fg: string, bg: string, min: number): void => {
-    if (isHexColor(fg) && isHexColor(bg)) {
-      const ratio = Math.round(contrast(fg, bg) * 10) / 10;
-      rows.push({ label, ratio, min, ok: ratio >= min });
-    }
-  };
-  add('Text', v['--coe-text'], v['--coe-bg'], 4.5);
-  add('Links und Auswahl', v['--coe-accent'], v['--coe-bg'], 4.5);
-  add('Schwächster Text', v['--coe-text-3'], v['--coe-bg'], 4.5);
-  add('Hauptschaltfläche', v['--coe-on-accent'], v['--coe-accent'], 4.5);
-  return rows;
+  const chromeNav = d.navStyle === 'chrome';
+  const relevant = (c: IContrastCheck): boolean => (c.label === 'Gruppentitel Navigation' || c.label === 'Fokus in Navigation (Grafik)' ? chromeNav
+    : c.label === 'Signal auf Rahmen (Grafik)' ? chromeNav || d.headerStyle === 'chrome' : true);
+  const rows = t.look.contrast.filter(relevant);
+  return CONTRAST_ORDER.map(l => rows.filter(c => c.label === l)[0]).filter((c): c is IContrastCheck => !!c)
+    .concat(rows.filter(c => CONTRAST_ORDER.indexOf(c.label) < 0));
 }
 
 const ContrastBox: React.FC<{ theme: IDesignTheme }> = ({ theme }) => {
@@ -716,7 +718,8 @@ const ContrastBox: React.FC<{ theme: IDesignTheme }> = ({ theme }) => {
 const Section: React.FC<{ id: string; title: string; icon: string; aside?: React.ReactNode }> = p => (
   <section className={`${styles.setCard} ${styles.dsCard}`} id={p.id} aria-labelledby={`${p.id}-t`}>
     <div className={styles.dsCardHead}>
-      <h3 className={styles.dsCardTitle} id={`${p.id}-t`}><Icon iconName={p.icon} aria-hidden="true" />{p.title}</h3>
+      {/* tabIndex -1: Ziel der Sprungleiste (Fokus landet auf der Überschrift, nicht nur die Ansicht springt) */}
+      <h3 className={styles.dsCardTitle} id={`${p.id}-t`} tabIndex={-1}><Icon iconName={p.icon} aria-hidden="true" />{p.title}</h3>
       {p.aside}
     </div>
     {p.children}
@@ -874,11 +877,16 @@ export const DesignSettings: React.FC<IDesignSettingsProps> = props => {
     if (id === 'erweitert' && !advOpen) {
       setAdvOpen(true);
     }
-    // nach dem Aufklappen scrollen (sonst stimmt die Position nicht)
+    // nach dem Aufklappen scrollen (sonst stimmt die Position nicht) und den Fokus mitnehmen: Überschrift des Abschnitts
+    // (bei „Erweitert“ dessen Schaltfläche) – sonst ginge es mit Tab in der Sprungleiste weiter und die Ansicht spränge zurück
     window.setTimeout(() => {
       const el = document.getElementById(sid(id));
       if (el) {
         el.scrollIntoView({ block: 'start', behavior: 'smooth' });
+        const target = (document.getElementById(`${sid(id)}-t`) || el.querySelector('button')) as HTMLElement | null;
+        if (target) {
+          target.focus({ preventScroll: true });
+        }
       }
     }, 0);
   };

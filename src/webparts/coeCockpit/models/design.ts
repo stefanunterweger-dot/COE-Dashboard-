@@ -10,9 +10,11 @@
  * Arbeitsfläche „Hell“/„Nacht“: alle Neutral-, Rahmen- und Statusfarben werden aus Marke, Bedienfarbe und Rahmenfarbe
  * abgeleitet und gegen WCAG 2.1 AA abgesichert. Arbeitsfläche „Wie SharePoint“: Farben aus dem Theme der Website.
  */
-import { BLACK, contrast, ensureAll, ensureContrast, isDarkColor, isHexColor, luminance, mix, readableOn, rgba, WHITE } from './color';
+import {
+  approachContrast, BLACK, contrast, ensureAll, ensureContrast, isDarkColor, isHexColor, luminance, mix, readableOn, rgba, WHITE, worstContrast
+} from './color';
 
-export { isHexColor, mix, rgba, luminance, isDarkColor, contrast, ensureContrast, readableOn } from './color';
+export { isHexColor, mix, rgba, luminance, isDarkColor, contrast, ensureContrast, readableOn, worstContrast } from './color';
 
 export type HeaderStyle = 'chrome' | 'plain' | 'accent' | 'gradient' | 'pattern' | 'image' | 'transparent';
 export type HeaderSize = 'compact' | 'normal' | 'banner';
@@ -86,6 +88,8 @@ export interface IDesignSettings {
 export const OEBB_RED = '#e2002a';
 export const OEBB_NAVY = '#111b42';
 export const LEIT_BLUE = '#1f57c9';
+/** dunkle Schrift auf hellen Flächen (Kopf, Rahmen) */
+const DARK_TEXT = '#161b2c';
 
 /** Neutrales Aussehen ohne Marke (Grundlage für alle Vorlagen) */
 const BASE_DESIGN: IDesignSettings = {
@@ -306,16 +310,18 @@ function color(value: unknown, fallback: string): string {
 }
 
 /**
- * Nur https-Adressen und Pfade der Website (/sites/…) sind als Bild erlaubt – keine Steuerzeichen, Anführungszeichen,
- * Klammern oder Backslashes (die Adresse landet in CSS url("…")). In der Vorschau zusätzlich blob:-Adressen.
+ * Nur https-Adressen und Pfade der Website (/sites/…) sind als Bild erlaubt – keine Steuerzeichen, doppelten Anführungszeichen,
+ * spitzen Klammern oder Backslashes (die Adresse landet in CSS url("…")). Leerzeichen, runde Klammern und Apostrophe
+ * (z. B. „Logo (1).png“) werden kodiert statt abgelehnt. In der Vorschau zusätzlich blob:-Adressen.
  */
 export function safeImageUrl(value: unknown): string {
-  const s = typeof value === 'string' ? value.trim() : '';
-  if (!s || s.length > 2000 || /["'<>\\()\s]/.test(s.replace(/ /g, '%20')) || /[\u0000-\u001f\u007f]/.test(s)) {
+  const s = (typeof value === 'string' ? value.trim() : '')
+    .replace(/ /g, '%20').replace(/\(/g, '%28').replace(/\)/g, '%29').replace(/'/g, '%27');
+  if (!s || s.length > 2000 || /["<>\\\s]/.test(s) || /[\u0000-\u001f\u007f]/.test(s)) {
     return '';
   }
   if (/^https:\/\/[^/]/i.test(s) || /^\/[^/\\]/.test(s) || /^blob:/i.test(s)) {
-    return s.replace(/ /g, '%20');
+    return s;
   }
   return '';
 }
@@ -348,11 +354,16 @@ function presetByKey(key: unknown): IDesignPreset | undefined {
  */
 export function normalizeDesign(raw: Partial<IDesignSettings> | undefined): IDesignSettings {
   const r = (raw || {}) as { [k: string]: unknown };
+  // Zwischenstand von 1.23 (nur lokal gebaut): speicherte accentLine/showMark als Wahrheitswert, kannte „workspace“ noch nicht und
+  // setzte bei jeder Änderung preset 'custom'. Grundlage sind dann die damaligen Standardwerte (BASE_DESIGN: Theme-Arbeitsfläche,
+  // Symbol, alle Statusfarben, Kacheln, Banner) – nicht „ÖBB Leitstand“, sonst sähe die Seite nach dem Update völlig anders aus.
+  const interim = r.workspace === undefined && (typeof r.accentLine === 'boolean' || typeof r.showMark === 'boolean');
   const preset = presetByKey(r.preset) || (r.preset === 'custom' ? undefined : presetByKey(DEFAULT_PRESET));
-  const d: IDesignSettings = { ...BASE_DESIGN, ...(preset ? preset.values : presetByKey(DEFAULT_PRESET)!.values) };
+  const baseValues: Partial<IDesignSettings> = preset ? preset.values : interim ? {} : presetByKey(DEFAULT_PRESET)!.values;
+  const d: IDesignSettings = { ...BASE_DESIGN, ...baseValues };
   const accentLine: unknown = r.accentLine === true ? 'full' : r.accentLine === false ? 'none' : r.accentLine;
   const logo: unknown = r.logo !== undefined ? r.logo
-    : r.logoUrl ? 'custom' : r.showMark === false ? 'none' : undefined;
+    : r.logoUrl ? 'custom' : r.showMark === false ? 'none' : r.showMark === true ? 'symbol' : undefined;
   return {
     preset: typeof r.preset === 'string' && r.preset ? r.preset : (preset ? preset.key : DEFAULT_PRESET),
     brand: color(r.brand, d.brand),
@@ -393,14 +404,15 @@ export function normalizeDesign(raw: Partial<IDesignSettings> | undefined): IDes
 /** Standard-Design (für „Auf Standard zurücksetzen“) */
 export const DEFAULT_DESIGN: IDesignSettings = normalizeDesign({ preset: DEFAULT_PRESET });
 
-/** Vorlage anwenden: eigenes Logo, eigene Bilder und Begrüßung bleiben, alles andere kommt aus der Vorlage. */
+/** Vorlage anwenden: eigenes Logo (mit Größe und Fläche dahinter), eigene Bilder und Begrüßung bleiben, alles andere kommt aus der Vorlage. */
 export function applyPreset(current: IDesignSettings, key: string): IDesignSettings {
   const p = presetByKey(key);
   if (!p) {
     return current;
   }
+  // logoPlate gehört zum Logo (keine Vorlage setzt es) – sonst bekäme ein weißes Logo nach dem Wechsel wieder eine weiße Fläche
   const keep: Partial<IDesignSettings> = {
-    logoUrl: current.logoUrl, logoSize: current.logoSize, headerImage: current.headerImage, pageImage: current.pageImage
+    logoUrl: current.logoUrl, logoSize: current.logoSize, logoPlate: current.logoPlate, headerImage: current.headerImage, pageImage: current.pageImage
   };
   // Begrüßung nur behalten, wenn sie selbst gesetzt wurde (nicht die der bisherigen Vorlage)
   const prev = presetByKey(current.preset);
@@ -450,6 +462,33 @@ export function accentPaletteDark(accent: string, bg: string): { [slot: string]:
     themeDark: mix(a, WHITE, 0.24),
     themeDarker: mix(a, WHITE, 0.44)
   };
+}
+
+/** Deckkraft der Auswahlfarbe (ausgewählte Zeile, Sammel-Leiste) auf der Arbeitsfläche „Wie SharePoint“ */
+export function themeSelectedAlpha(inverted: boolean): number {
+  return inverted ? 0.22 : 0.12;
+}
+
+/**
+ * Bedienfarbe als Schrift auf der Arbeitsfläche „Wie SharePoint“ (Links, aktive Einträge, Auswahl): mindestens 4,5 : 1 auf
+ * Hintergrund, Flächen und der Auswahlfläche (Tönung mit der Bedienfarbe selbst); in dunklen Abschnitten zusätzlich hell genug
+ * für dunkle Schrift auf der Hauptschaltfläche. Gilt für eigene Bedienfarben und für die Farbe des SharePoint-Themes.
+ */
+export function themeAccentFor(accent: string, bg: string, surfaces: string[], inverted: boolean): string {
+  if (!isHexColor(accent) || !isHexColor(bg)) {
+    return accent;
+  }
+  const alpha = themeSelectedAlpha(inverted);
+  let a = accent;
+  for (let round = 0; round < 4; round++) {
+    // Auswahlfläche (ausgewählte Zeile, Sammel-Leiste) = Bedienfarbe halbtransparent über dem Hintergrund – ändert sich mit der Farbe selbst
+    const next = ensureAll(a, [bg].concat(surfaces, [mix(bg, a, alpha)], inverted ? [DARK_TEXT] : []), 4.5);
+    if (next === a) {
+      break;
+    }
+    a = next;
+  }
+  return a;
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -623,14 +662,6 @@ export interface IDesignContextInput {
   inverted: boolean;
 }
 
-/** Variablen für den Kopf (Stil „Rahmen“ oder dunkle Flächen) */
-function chromeHeaderVars(vars: { [k: string]: string }): void {
-  vars['--coe-header-fg'] = '#ffffff';
-  vars['--coe-header-fg-2'] = 'rgba(255,255,255,0.74)';
-  vars['--coe-header-chip-bg'] = 'var(--coe-chrome-field)';
-  vars['--coe-header-chip-border'] = 'rgba(255,255,255,0.18)';
-}
-
 /**
  * Leitet aus den Design-Einstellungen alle CSS-Variablen ab.
  * Arbeitsfläche Hell/Nacht: eigene Neutral-, Rahmen- und Statusfarben (gegen WCAG AA abgesichert);
@@ -643,11 +674,8 @@ export function designVars(d: IDesignSettings, ctx: IDesignContextInput): IDesig
   const night = workspace === 'dark' || (workspace === 'theme' && ctx.inverted);
   const status = night ? STATUS_NIGHT : STATUS_LIGHT;
   const checks: IContrastCheck[] = [];
-  const check = (label: string, fg: string, bg: string, min: number, note?: string): void => {
-    if (isHexColor(fg) && isHexColor(bg)) {
-      const ratio = Math.round(contrast(fg, bg) * 10) / 10;
-      checks.push({ label, ratio, min, ok: ratio >= min, note });
-    }
+  const check = (label: string, fg: string, bg: string | string[], min: number, note?: string): void => {
+    pushCheck(checks, label, fg, typeof bg === 'string' ? [bg] : bg, min, note);
   };
 
   // ---- Form, Schrift, Maße ----
@@ -665,22 +693,39 @@ export function designVars(d: IDesignSettings, ctx: IDesignContextInput): IDesig
   const userAccent = isHexColor(d.accent) ? d.accent : (isHexColor(ctx.themeAccent) ? ctx.themeAccent : LEIT_BLUE);
   const chromeDark = isDarkColor(ink);
   const chrome = ink;
-  const chromeNav = night ? mix(ink, WHITE, 0.035) : chromeDark ? mix(ink, BLACK, 0.2) : mix(ink, WHITE, 0.4);
+  // Schrift im Rahmen: Weiß auf dunklen, Dunkel auf hellen Rahmenfarben; Zweit- und Drittfarbe als feste, geprüfte Farben
+  // (keine Transparenz – sonst hinge der Kontrast von der Fläche darunter ab und wäre auf mittleren Farben zu schwach)
+  const cfg = chromeDark ? WHITE : DARK_TEXT;
+  const hoverOf = (n: string): string => mix(n, chromeDark ? WHITE : BLACK, chromeDark ? 0.07 : 0.05);
+  const activeOf = (n: string): string => mix(n, chromeDark ? WHITE : BLACK, chromeDark ? 0.11 : 0.08);
+  let chromeNav = night ? mix(ink, WHITE, 0.035) : chromeDark ? mix(ink, BLACK, 0.2) : mix(ink, WHITE, 0.4);
+  // mittlere Rahmenfarben: Seitenleiste so weit abdunkeln (bzw. aufhellen), dass die Schrift auch auf der aktiven Zeile 4,5 : 1 erreicht
+  for (let i = 0; i < 20 && contrast(cfg, activeOf(chromeNav)) < 4.5; i++) {
+    chromeNav = mix(chromeNav, chromeDark ? BLACK : WHITE, 0.05);
+  }
+  const navSurfaces = [chromeNav, hoverOf(chromeNav)];
+  let chromeField = mix(ink, WHITE, night ? 0.08 : 0.06);
+  // Suchfeld im dunklen Rahmen: die weiße Eingabe muss lesbar bleiben
+  for (let i = 0; i < 20 && chromeDark && contrast(WHITE, chromeField) < 4.5; i++) {
+    chromeField = mix(chromeField, BLACK, 0.05);
+  }
   vars['--coe-chrome'] = chrome;
   vars['--coe-chrome-nav'] = chromeNav;
-  vars['--coe-chrome-fg'] = chromeDark ? '#ffffff' : '#161b2c';
-  vars['--coe-chrome-fg-2'] = chromeDark ? 'rgba(255,255,255,0.74)' : 'rgba(22,27,44,0.74)';
-  vars['--coe-chrome-fg-3'] = chromeDark ? 'rgba(255,255,255,0.62)' : 'rgba(22,27,44,0.62)';
+  vars['--coe-chrome-fg'] = cfg;
+  vars['--coe-chrome-fg-2'] = approachContrast(mix(cfg, chromeNav, 0.26), cfg, navSurfaces, 4.5);
+  vars['--coe-chrome-fg-3'] = approachContrast(mix(cfg, chromeNav, 0.38), cfg, navSurfaces, 4.5);
   vars['--coe-chrome-line'] = chromeDark ? 'rgba(255,255,255,0.10)' : 'rgba(0,0,0,0.10)';
   vars['--coe-chrome-hover'] = chromeDark ? 'rgba(255,255,255,0.07)' : 'rgba(0,0,0,0.05)';
   vars['--coe-chrome-active'] = chromeDark ? 'rgba(255,255,255,0.11)' : 'rgba(0,0,0,0.08)';
-  vars['--coe-chrome-field'] = mix(ink, WHITE, night ? 0.08 : 0.06);
+  vars['--coe-chrome-field'] = chromeField;
   vars['--coe-chrome-field-border'] = chromeDark ? 'rgba(255,255,255,0.18)' : 'rgba(0,0,0,0.18)';
   vars['--coe-brand'] = d.brand;
   const signal = ensureContrast(night ? mix(d.brand, WHITE, 0.3) : d.brand, chromeNav, 3);
   vars['--coe-signal'] = signal;
   check('Signal auf Rahmen (Grafik)', signal, chromeNav, 3, signal !== d.brand && !night ? `Markenfarbe angepasst auf ${signal}` : undefined);
-  check('Schrift im Kopf', chromeDark ? WHITE : '#161b2c', chrome, 4.5);
+  // Seitenleiste im Rahmen: geprüft werden die tatsächlich gemalten Farben (Gruppentitel und Zähler = Drittfarbe, Fokusrahmen = Schriftfarbe)
+  check('Gruppentitel Navigation', vars['--coe-chrome-fg-3'], navSurfaces, 4.5);
+  check('Fokus in Navigation (Grafik)', cfg, navSurfaces, 3);
 
   // ---- Arbeitsfläche ----
   let bg = tv['--coe-bg'] || WHITE;
@@ -767,9 +812,9 @@ export function designVars(d: IDesignSettings, ctx: IDesignContextInput): IDesig
       '--coe-tooltip-fg': night ? w.text : WHITE,
       '--coe-card-shadow': night ? 'rgba(0, 0, 0, 0.45)' : 'rgba(17, 27, 66, 0.08)'
     });
-    check('Gruppentitel Navigation', WHITE, chromeNav, 4.5);
-    check('Links und Auswahl', w.accent, w.selected, 4.5, accentIn !== w.accent ? `Bedienfarbe automatisch angepasst auf ${w.accent}` : undefined);
-    check('Schwächster Text', w.text3, w.selected, 4.5);
+    check('Text', w.text, surfaces, 4.5);
+    check('Links und Auswahl', w.accent, surfaces, 4.5, accentIn !== w.accent ? `Bedienfarbe automatisch angepasst auf ${w.accent}` : undefined);
+    check('Schwächster Text', w.text3, surfaces, 4.5);
     check('Hauptschaltfläche', onAccent, w.accent, 4.5);
     // Fluent: Steuerelemente (Panel, Dropdown, Dialog …) in denselben Neutralfarben
     const palette = {
@@ -819,21 +864,45 @@ export function designVars(d: IDesignSettings, ctx: IDesignContextInput): IDesig
   }
 
   // ---- Arbeitsfläche „Wie SharePoint“: Grundwerte bleiben, Ergänzungen ----
-  const tAccent = tv['--coe-accent'] || userAccent;
   const tBg = tv['--coe-bg'] || (ctx.inverted ? '#1f1f1f' : WHITE);
   const tSurface = tv['--coe-surface'] || tBg;
   const tHover = tv['--coe-hover'] || tSurface;
+  // Bedienfarbe (eigene oder die des Themes) gegen Hintergrund, Flächen und Auswahlfläche absichern – wie bei Hell/Nacht
+  const tAccentIn = tv['--coe-accent'] || userAccent;
+  const tAccent = themeAccentFor(tAccentIn, tBg, [tSurface, tHover], ctx.inverted);
+  const selAlpha = themeSelectedAlpha(ctx.inverted);
+  const selFlat = isHexColor(tAccent) && isHexColor(tBg) ? mix(tBg, tAccent, selAlpha) : tBg;
+  const tSurfaces = [tBg, tSurface, tHover, selFlat];
+  const onAccentT = isHexColor(tAccent) ? (contrast(WHITE, tAccent) >= 4.5 ? WHITE : readableOn(tAccent)) : readableOn(LEIT_BLUE);
+  const tText = tv['--coe-text'];
+  const tText2 = isHexColor(tv['--coe-text-2']) ? ensureAll(tv['--coe-text-2'], tSurfaces, 4.5) : '';
+  const tText3 = ensureAll(isHexColor(tv['--coe-text-3']) ? tv['--coe-text-3'] : (ctx.inverted ? '#a0a0a0' : '#707070'), tSurfaces, 4.5);
   vars['--coe-page-bg'] = tBg;
   vars['--coe-zebra'] = tSurface;
-  vars['--coe-selected'] = rgba(tAccent, ctx.inverted ? 0.22 : 0.12);
+  vars['--coe-accent'] = tAccent;
+  vars['--coe-selected'] = rgba(tAccent, selAlpha);
   vars['--coe-root-border'] = tv['--coe-border'] || '#e1dfdd';
   vars['--coe-input-border'] = ctx.inverted ? '#8a8a8a' : '#8a8886';
   vars['--coe-check-border'] = ctx.inverted ? '#a0a0a0' : '#605e5c';
   vars['--coe-neutral-bg'] = tHover;
-  vars['--coe-on-accent'] = readableOn(isHexColor(tAccent) ? tAccent : LEIT_BLUE);
-  vars['--coe-text-3'] = ensureAll(isHexColor(tv['--coe-text-3']) ? tv['--coe-text-3'] : (ctx.inverted ? '#a0a0a0' : '#707070'), [tBg, tSurface, tHover], 4.5);
+  vars['--coe-on-accent'] = onAccentT;
+  if (tText2) {
+    vars['--coe-text-2'] = tText2;
+  }
+  vars['--coe-text-3'] = tText3;
   vars['--coe-signal-ws'] = isHexColor(tAccent) ? tAccent : LEIT_BLUE;
-  vars['--coe-signal'] = vars['--coe-signal-ws'];
+  // Signal (Linie, Marke der aktiven Seite) ist hier die Bedienfarbe – auf einem Rahmen gegen diesen geprüft, Kontrollwert ersetzen
+  const chromeUsed = d.navStyle === 'chrome' || d.headerStyle === 'chrome';
+  vars['--coe-signal'] = chromeUsed ? ensureContrast(vars['--coe-signal-ws'], chromeNav, 3) : vars['--coe-signal-ws'];
+  for (let i = checks.length - 1; i >= 0; i--) {
+    if (checks[i].label === 'Signal auf Rahmen (Grafik)') {
+      checks.splice(i, 1);
+    }
+  }
+  if (chromeUsed) {
+    check('Signal auf Rahmen (Grafik)', vars['--coe-signal'], chromeNav, 3,
+      vars['--coe-signal'] !== vars['--coe-signal-ws'] ? `Bedienfarbe auf dem Rahmen angepasst auf ${vars['--coe-signal']}` : undefined);
+  }
   vars['--coe-spark'] = ctx.inverted ? '#8a8a8a' : '#8a8886';
   vars['--coe-bar'] = ctx.inverted ? '#8a8a8a' : '#8a8886';
   vars['--coe-bar-track'] = tHover;
@@ -841,8 +910,24 @@ export function designVars(d: IDesignSettings, ctx: IDesignContextInput): IDesig
   vars['--coe-tooltip-fg'] = WHITE;
   vars['--coe-focus'] = '0 0 0 2px var(--coe-bg), 0 0 0 4px var(--coe-accent)';
   statusVars(vars, status);
-  avatarVars(vars, !!ctx.inverted, tBg, tv['--coe-text'] || (ctx.inverted ? '#f5f5f5' : '#242424'));
+  avatarVars(vars, !!ctx.inverted, tBg, tText || (ctx.inverted ? '#f5f5f5' : '#242424'));
+  const ownAccent = isHexColor(d.accent) ? d.accent : ctx.themeAccent;
+  check('Text', tText, tSurfaces, 4.5);
+  check('Links und Auswahl', tAccent, tSurfaces, 4.5,
+    isHexColor(ownAccent) && isHexColor(tAccent) && ownAccent.toLowerCase() !== tAccent.toLowerCase() ? `Bedienfarbe automatisch angepasst auf ${tAccent}` : undefined);
+  check('Schwächster Text', tText3, tSurfaces, 4.5);
+  check('Hauptschaltfläche', onAccentT, tAccent, 4.5);
   return finish(d, ctx, vars, workspace, tBg, night, userAccent, chrome, checks, undefined);
+}
+
+/** Kontrollwert gegen die schwächste von mehreren Flächen: ungerundet verglichen, abgerundet angezeigt (4,48 : 1 ist nicht 4,5 : 1) */
+function pushCheck(checks: IContrastCheck[], label: string, fg: string, bgs: string[], min: number, note?: string): void {
+  const valid = bgs.filter(b => isHexColor(b));
+  if (!isHexColor(fg) || !valid.length) {
+    return;
+  }
+  const raw = worstContrast(fg, valid);
+  checks.push({ label, ratio: Math.floor(raw * 10) / 10, min, ok: raw >= min, note });
 }
 
 function nightBase(nInk: string, inkN: string): string {
@@ -874,30 +959,71 @@ function avatarVars(vars: { [k: string]: string }, night: boolean, bg: string, t
   });
 }
 
+/**
+ * Verlauf c1 → c2 (mit Abdunkelung „overlay“ 0…1): dunkle Schrift nur, wenn sie an jeder Stelle (links, Mitte, rechts) 4,5 : 1
+ * erreicht – sonst weiße Schrift und so viel zusätzliche Abdunkelung, dass Weiß überall 4,5 : 1 erreicht (höchstens 90 %).
+ * stops: die Flächen nach der Abdunkelung (für Kontrollwerte und Zweitschrift).
+ */
+function gradientText(c1: string, c2: string, overlay: number, forceWhite: boolean): { dark: boolean; overlay: number; stops: string[] } {
+  const at = (o: number): string[] => [c1, mix(c1, c2, 0.5), c2].map(c => mix(c, BLACK, o));
+  if (!forceWhite && worstContrast(DARK_TEXT, at(overlay)) >= 4.5) {
+    return { dark: false, overlay, stops: at(overlay) };
+  }
+  let o = overlay;
+  while (o < 0.9 && worstContrast(WHITE, at(o)) < 4.5) {
+    o = Math.min(0.9, Math.round((o + 0.05) * 100) / 100);
+  }
+  return { dark: true, overlay: o, stops: at(o) };
+}
+
+/** Dunkle Seitenleiste so weit abdunkeln, dass die helle Schrift auch auf der aktiven Zeile (Weiß mit „activeAlpha“ darüber) 4,5 : 1 erreicht */
+function darkNavBg(navBg: string, fg: string, activeAlpha: number): string {
+  let n = navBg;
+  for (let i = 0; i < 20 && isHexColor(n) && contrast(fg, mix(n, WHITE, activeAlpha)) < 4.5; i++) {
+    n = mix(n, BLACK, 0.05);
+  }
+  return n;
+}
+
 /** Kopf, Navigation, Hintergrund und Karten – für alle Arbeitsflächen */
 function finish(
   d: IDesignSettings, ctx: IDesignContextInput, vars: { [k: string]: string }, workspace: 'theme' | 'light' | 'dark', bg: string, night: boolean,
   accent: string, chrome: string, checks: IContrastCheck[], fluent: IDesignResult['fluent']
 ): IDesignResult {
+  const check = (label: string, fg: string, bgs: string[], min: number, note?: string): void => pushCheck(checks, label, fg, bgs, min, note);
   const textVar = 'var(--coe-text)';
+  // Farbe der Arbeitsfläche (Seitenbereich hinter Karten und Tabellen) – bleibt, auch wenn ein Seitenhintergrund (Farbe, Muster, Bild)
+  // --coe-page-bg übernimmt: der Hintergrund liegt nur um die Inhaltskarte, nicht in ihr (sonst dunkle Schrift auf dunklem Bild)
+  vars['--coe-ws-bg'] = vars['--coe-page-bg'] || bg;
   // ---- Seitenhintergrund ----
   const backdrop = d.pageBackground !== 'none';
   const pageBase = d.pageBackground === 'color' || d.pageBackground === 'pattern' ? d.pageColor : bg;
   let pageDark = night;
+  // Flächen des Seitenhintergrunds unter einem Kopf ohne eigene Fläche (Hex; leer bei Bild) und eine stellvertretende Farbe
+  let pageStops: string[] = [pageBase];
+  let pageSurface = pageBase;
   if (d.pageBackground === 'color') {
     vars['--coe-page-bg'] = d.pageColor;
     pageDark = isDarkColor(d.pageColor);
   } else if (d.pageBackground === 'pattern') {
     const light = !isDarkColor(pageBase);
     const strong = d.pagePattern === 'aurora' && d.headerStyle === 'transparent';
+    const strongEnd = mix(d.headerColor1, d.headerColor2, 0.55);
     vars['--coe-page-bg'] = strong
-      ? `${patternBackground('aurora', accent, d.headerColor2, false, true)}, linear-gradient(135deg, ${d.headerColor1} 0%, ${mix(d.headerColor1, d.headerColor2, 0.55)} 100%) fixed`
+      ? `${patternBackground('aurora', accent, d.headerColor2, false, true)}, linear-gradient(135deg, ${d.headerColor1} 0%, ${strongEnd} 100%) fixed`
       : `${patternBackground(d.pagePattern, accent, d.headerColor2, light, true)}, ${pageBase}`;
     pageDark = strong ? true : !light;
+    if (strong) {
+      pageStops = [d.headerColor1, strongEnd];
+      pageSurface = mix(d.headerColor1, strongEnd, 0.5);
+    }
   } else if (d.pageBackground === 'image' && d.pageImage) {
     const o = d.pageOverlay / 100;
     vars['--coe-page-bg'] = `linear-gradient(rgba(0,0,0,${o}), rgba(0,0,0,${o})), ${cssUrl(d.pageImage)} center / cover no-repeat fixed, #1f2937`;
     pageDark = true;
+    // Bild: Farben unbekannt – Ersatzfarbe des Hintergrunds als Fläche, keine Kontrollwerte
+    pageStops = [];
+    pageSurface = '#1f2937';
   }
 
   // ---- Kopfbereich ----
@@ -905,29 +1031,38 @@ function finish(
   const c2 = d.headerColor2;
   let headerSurface = bg;
   let headerDark = false;
-  const darkMix = (a: string, b: string): boolean => isDarkColor(mix(a, b, 0.5));
+  // tatsächlich gemalte Flächen hinter Titel, Unterzeile und Datenstand (Hex) – leer, wenn unbekannt (Bild) oder Arbeitsfläche
+  let stops: string[] = [];
+  let scrimNote = '';
   switch (d.headerStyle) {
     case 'chrome':
       vars['--coe-header-bg'] = 'var(--coe-chrome)';
       headerSurface = chrome;
       headerDark = isDarkColor(chrome);
+      stops = [chrome];
       break;
     case 'accent':
       vars['--coe-header-bg'] = accent;
       headerSurface = accent;
       headerDark = isDarkColor(accent);
+      stops = [accent];
       break;
     case 'gradient':
-      vars['--coe-header-bg'] = `linear-gradient(120deg, ${c1} 0%, ${c2} 100%)`;
-      headerSurface = mix(c1, c2, 0.5);
-      headerDark = darkMix(c1, c2) && isDarkColor(c1) && isDarkColor(c2);
-      break;
     case 'pattern': {
-      const o = d.headerOverlay / 100;
-      const darkBase = darkMix(c1, c2);
-      vars['--coe-header-bg'] = `${o > 0 ? `linear-gradient(rgba(0,0,0,${o}), rgba(0,0,0,${o})), ` : ''}${patternBackground(d.headerPattern, darkBase ? WHITE : accent, c2, !darkBase)}, linear-gradient(120deg, ${c1} 0%, ${c2} 100%)`;
-      headerSurface = mix(c1, c2, 0.5);
-      headerDark = darkBase && isDarkColor(c1) && isDarkColor(c2) || o >= 0.45;
+      // Schrift nach der ungünstigsten Stelle des Verlaufs wählen; weiße Schrift bekommt bei Bedarf eine Abdunkelung,
+      // bis sie überall 4,5 : 1 erreicht (z. B. Petrol: Türkis rechts ist für Weiß zu hell)
+      const user = d.headerStyle === 'pattern' ? d.headerOverlay / 100 : 0;
+      const g = gradientText(c1, c2, user, user >= 0.45);
+      const o = g.overlay;
+      if (o > user + 0.001) {
+        scrimNote = `Kopf automatisch ${Math.round(o * 100)} % abgedunkelt`;
+      }
+      const scrim = o > 0 ? `linear-gradient(rgba(0,0,0,${o}), rgba(0,0,0,${o})), ` : '';
+      const motif = d.headerStyle === 'pattern' ? `${patternBackground(d.headerPattern, g.dark ? WHITE : accent, c2, !g.dark)}, ` : '';
+      vars['--coe-header-bg'] = `${scrim}${motif}linear-gradient(120deg, ${c1} 0%, ${c2} 100%)`;
+      headerSurface = mix(mix(c1, c2, 0.5), BLACK, o);
+      headerDark = g.dark;
+      stops = g.stops;
       break;
     }
     case 'image':
@@ -937,41 +1072,88 @@ function finish(
         headerSurface = '#1f2937';
         headerDark = true;
       } else {
-        vars['--coe-header-bg'] = `linear-gradient(120deg, ${c1} 0%, ${c2} 100%)`;
-        headerSurface = mix(c1, c2, 0.5);
-        headerDark = darkMix(c1, c2);
+        // ohne Bild: Verlauf wie Stil „Farbverlauf“
+        const g = gradientText(c1, c2, 0, false);
+        const o = g.overlay;
+        vars['--coe-header-bg'] = `${o > 0 ? `linear-gradient(rgba(0,0,0,${o}), rgba(0,0,0,${o})), ` : ''}linear-gradient(120deg, ${c1} 0%, ${c2} 100%)`;
+        headerSurface = mix(mix(c1, c2, 0.5), BLACK, o);
+        headerDark = g.dark;
+        stops = g.stops;
       }
       break;
     case 'transparent':
-      vars['--coe-header-bg'] = 'transparent';
-      headerSurface = backdrop ? (isHexColor(pageBase) ? pageBase : '#1f2937') : bg;
-      headerDark = backdrop ? pageDark : false;
-      break;
     case 'plain':
     default:
-      vars['--coe-header-bg'] = backdrop ? 'transparent' : 'var(--coe-bg)';
-      headerSurface = backdrop && isHexColor(pageBase) ? pageBase : bg;
+      // ohne eigene Fläche: über einem Seitenhintergrund dessen Farben (Bild: Ersatzfarbe), sonst die Arbeitsfläche
+      vars['--coe-header-bg'] = d.headerStyle === 'transparent' || backdrop ? 'transparent' : 'var(--coe-bg)';
+      headerSurface = backdrop && isHexColor(pageSurface) ? pageSurface : bg;
       headerDark = backdrop ? pageDark : false;
+      stops = backdrop ? pageStops.filter(x => isHexColor(x)) : [];
   }
   // heller Kopf mit eigener Fläche in einem dunklen Abschnitt: dunkle Schrift erzwingen
   const ownSurface = d.headerStyle !== 'plain' && d.headerStyle !== 'transparent';
   const headerLight = !headerDark && night && (ownSurface || backdrop);
+  // Schrift im Kopf als feste Farben, gegen alle gemalten Flächen geprüft (Kopf, Datenstand-Chip, Suchfeld)
+  const resolve = (name: string): string => {
+    const v = vars[name] || ctx.themeVars[name];
+    return isHexColor(v) ? v : '';
+  };
+  let fgHex = '';
+  let fg2Hex = '';
+  let chipSurfaces: string[] = [];
   if (headerDark) {
-    chromeHeaderVars(vars);
+    // Datenstand-Chip und Suchfeld: Rahmen-Feld; auf farbigen Köpfen abgedunkelt (heller Chip ließe selbst Weiß unter 4,5 : 1 fallen)
+    const field = d.headerStyle === 'chrome' ? resolve('--coe-chrome-field') : mix(headerSurface, BLACK, 0.16);
     if (d.headerStyle !== 'chrome') {
-      vars['--coe-header-chip-bg'] = 'rgba(255,255,255,0.14)';
-      vars['--coe-header-chip-border'] = 'rgba(255,255,255,0.28)';
+      vars['--coe-chrome-field'] = field;
     }
+    // (das Rollen-Abzeichen „wird geprüft“ verwendet dieselbe Fläche)
+    chipSurfaces = (d.headerStyle === 'chrome' ? [] : stops.map(x => mix(x, BLACK, 0.16))).concat(field ? [field] : []);
+    fgHex = WHITE;
+    fg2Hex = approachContrast(mix(WHITE, headerSurface, 0.26), WHITE, stops.concat(chipSurfaces), 4.5);
+    vars['--coe-header-fg'] = WHITE;
+    vars['--coe-header-fg-2'] = fg2Hex;
+    vars['--coe-header-chip-bg'] = d.headerStyle === 'chrome' ? 'var(--coe-chrome-field)' : 'rgba(0,0,0,0.16)';
+    vars['--coe-header-chip-border'] = d.headerStyle === 'chrome' ? 'rgba(255,255,255,0.18)' : 'rgba(255,255,255,0.28)';
   } else if (headerLight) {
-    vars['--coe-header-fg'] = '#161b2c';
-    vars['--coe-header-fg-2'] = '#4f5466';
+    chipSurfaces = stops.map(x => mix(x, WHITE, 0.75));
+    fgHex = approachContrast(DARK_TEXT, BLACK, stops, 4.5);
+    fg2Hex = approachContrast('#4f5466', fgHex, stops.concat(chipSurfaces), 4.5);
+    vars['--coe-header-fg'] = fgHex;
+    vars['--coe-header-fg-2'] = fg2Hex;
     vars['--coe-header-chip-bg'] = 'rgba(255,255,255,0.75)';
     vars['--coe-header-chip-border'] = 'rgba(0,0,0,0.14)';
+    // Symbole: Leitblau, wo es reicht (3 : 1), sonst in der Kopfschrift
+    const blueOk = worstContrast(LEIT_BLUE, stops.length ? stops : [isHexColor(headerSurface) ? headerSurface : WHITE]) >= 3;
+    vars['--coe-header-icon'] = blueOk ? LEIT_BLUE : fgHex;
+    vars['--coe-header-icon-hover'] = blueOk ? '#163f91' : fgHex;
   } else {
     vars['--coe-header-fg'] = textVar;
     vars['--coe-header-fg-2'] = 'var(--coe-text-2)';
     vars['--coe-header-chip-bg'] = 'var(--coe-surface)';
     vars['--coe-header-chip-border'] = 'var(--coe-input-border, var(--coe-border))';
+    const t1 = resolve('--coe-text');
+    const t2 = resolve('--coe-text-2');
+    const chip = resolve('--coe-surface');
+    if (stops.length && t1 && t2) {
+      // eigene helle Kopffläche (z. B. heller Rahmen, heller Verlauf): Arbeitsflächen-Schrift, bei Bedarf kräftiger
+      chipSurfaces = chip ? [chip] : [];
+      fgHex = approachContrast(t1, BLACK, stops, 4.5);
+      fg2Hex = approachContrast(t2, fgHex, stops.concat(chipSurfaces), 4.5);
+      if (fgHex !== t1) {
+        vars['--coe-header-fg'] = fgHex;
+      }
+      if (fg2Hex !== t2) {
+        vars['--coe-header-fg-2'] = fg2Hex;
+      }
+      // Symbole: Bedienfarbe, wo sie auf der Kopffläche reicht (3 : 1), sonst in der Kopfschrift (z. B. Türkis-Kopf)
+      const acc = resolve('--coe-accent');
+      vars['--coe-header-icon'] = acc && worstContrast(acc, stops) >= 3 ? 'var(--coe-accent)' : fgHex;
+    }
+  }
+  if (stops.length && fgHex) {
+    check('Schrift im Kopf', fgHex, stops, 4.5, scrimNote || undefined);
+    check('Unterzeile im Kopf', fg2Hex, stops.concat(chipSurfaces), 4.5);
   }
   const fixedHeight = workspace !== 'theme' || d.headerStyle === 'chrome';
   vars['--coe-header-h'] = fixedHeight ? `${HEADER_H[d.headerSize]}px` : 'auto';
@@ -1005,7 +1187,7 @@ function finish(
       nav = {
         bg: 'var(--coe-chrome-nav)', fg: 'var(--coe-chrome-fg-2)', fg2: 'var(--coe-chrome-fg-3)', hover: 'var(--coe-chrome-hover)',
         activeBg: 'var(--coe-chrome-active)', activeFg: 'var(--coe-chrome-fg)', border: night ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.2)',
-        mark: 'var(--coe-signal)', focus: '#ffffff'
+        mark: 'var(--coe-signal)', focus: 'var(--coe-chrome-fg)'
       };
       break;
     case 'white':
@@ -1016,18 +1198,20 @@ function finish(
       break;
     case 'dark': {
       const base = d.headerStyle === 'gradient' || d.headerStyle === 'pattern' ? mix(c1, BLACK, 0.15) : '#1b1f24';
-      const navBg = isDarkColor(base) ? base : '#1b1f24';
+      const navBg = darkNavBg(isDarkColor(base) ? base : '#1b1f24', '#f3f4f6', 0.13);
       nav = {
-        bg: navBg, fg: '#f3f4f6', fg2: 'rgba(243,244,246,0.72)', hover: 'rgba(255,255,255,0.08)', activeBg: 'rgba(255,255,255,0.13)',
-        activeFg: '#ffffff', border: 'rgba(255,255,255,0.08)', mark: ensureContrast(night ? mix(d.brand, WHITE, 0.3) : d.brand, navBg, 3), focus: '#ffffff'
+        bg: navBg, fg: '#f3f4f6', fg2: approachContrast(mix('#f3f4f6', navBg, 0.28), '#f3f4f6', [navBg, mix(navBg, WHITE, 0.08)], 4.5),
+        hover: 'rgba(255,255,255,0.08)', activeBg: 'rgba(255,255,255,0.13)', activeFg: '#ffffff', border: 'rgba(255,255,255,0.08)',
+        mark: ensureContrast(night ? mix(d.brand, WHITE, 0.3) : d.brand, navBg, 3), focus: '#ffffff'
       };
       break;
     }
     case 'accent': {
-      const navBg = ensureContrast(mix(accent, BLACK, 0.3), WHITE, 4.5);
+      const navBg = darkNavBg(ensureContrast(mix(accent, BLACK, 0.3), WHITE, 4.5), WHITE, 0.18);
       nav = {
-        bg: navBg, fg: '#ffffff', fg2: 'rgba(255,255,255,0.78)', hover: 'rgba(255,255,255,0.1)', activeBg: 'rgba(255,255,255,0.18)',
-        activeFg: '#ffffff', border: 'rgba(255,255,255,0.1)', mark: '#ffffff', focus: '#ffffff'
+        bg: navBg, fg: '#ffffff', fg2: approachContrast(mix(WHITE, navBg, 0.22), WHITE, [navBg, mix(navBg, WHITE, 0.1)], 4.5),
+        hover: 'rgba(255,255,255,0.1)', activeBg: 'rgba(255,255,255,0.18)', activeFg: '#ffffff', border: 'rgba(255,255,255,0.1)',
+        mark: '#ffffff', focus: '#ffffff'
       };
       break;
     }
@@ -1103,13 +1287,63 @@ function finish(
   };
 }
 
-/** Erster Vorname aus dem Anzeigenamen („Nachname, Vorname“ oder „Vorname Nachname“) */
+/** Akademische Grade und Anreden (ohne Punkt verglichen) – stehen in österreichischen Anzeigenamen oft vor oder nach dem Namen */
+const NAME_TITLES = [
+  'dr', 'ddr', 'mag', 'mmag', 'ing', 'di', 'dipl', 'prof', 'univ', 'med', 'vet', 'rer', 'nat', 'phil', 'techn', 'jur', 'dkfm', 'bakk',
+  'msc', 'bsc', 'mba', 'phd', 'llm', 'llb', 'mas', 'meng', 'beng', 'hr', 'kr', 'ökr', 'oekr', 'herr', 'frau'
+];
+
+/**
+ * Wörter eines Namensteils ohne Titel und Zusätze: Abkürzungen mit Punkt („Dr.“, „Dipl.-Ing.“, „Mag.a“), Titel ohne Punkt („DI“, „MSc“)
+ * und Klammern („(extern)“) fallen weg. Steht ein Initial („J.“) vor dem ersten Namen, ist der Vorname unsicher – dann leer.
+ */
+function nameTokens(part: string): string[] {
+  const words = part.replace(/\([^)]*\)|\[[^\]]*\]/g, ' ').split(/[\s,;]+/).filter(w => !!w);
+  const out: string[] = [];
+  let initialFirst = false;
+  words.forEach(w => {
+    const initial = /^[^.]\.$/.test(w);
+    if (initial && !out.length) {
+      initialFirst = true;
+    }
+    if (initial || w.indexOf('.') >= 0 || NAME_TITLES.indexOf(w.toLowerCase()) >= 0) {
+      return;
+    }
+    out.push(w);
+  });
+  return initialFirst ? [] : out;
+}
+
+/**
+ * Erster Name in normaler Schreibweise, der wie ein Vorname aussieht (Buchstaben inkl. Umlaute und Akzente, Bindestrich, Apostroph);
+ * Wörter in Großbuchstaben gelten als Nachname („HUBER Anna“ → „Anna“). Sonst ''.
+ */
+function givenName(tokens: string[]): string {
+  const caps = (t: string): boolean => t.length > 1 && t === t.toUpperCase() && t !== t.toLowerCase();
+  const t = tokens.filter(x => !caps(x))[0];
+  return t && /^[A-Za-zÀ-ÖØ-öø-ſ'’-]+$/.test(t) ? t : '';
+}
+
+/**
+ * Vorname aus dem Anzeigenamen („Vorname Nachname“, „Nachname, Vorname“, mit Titeln wie „Dr.“, „Mag.“, „DI“, „Ing.“, „Prof.“).
+ * Ohne sicheren Vornamen '' – die Begrüßung lautet dann ohne Namen („Servus!“) statt „Servus, Dr.!“.
+ */
 export function firstNameOf(displayName: string | undefined): string {
   const n = (displayName || '').trim();
   if (!n) {
     return '';
   }
-  return (n.indexOf(',') > 0 ? n.split(',')[1] : n).trim().split(/\s+/)[0] || '';
+  const comma = n.indexOf(',');
+  if (comma < 0) {
+    return givenName(nameTokens(n));
+  }
+  // „Nachname, Vorname“ – oder „Vorname Nachname, Titel“ (nach dem Komma nur Titel wie „BSc“, davor mindestens zwei Namen)
+  const after = nameTokens(n.substr(comma + 1));
+  if (after.length) {
+    return givenName(after);
+  }
+  const before = nameTokens(n.substr(0, comma));
+  return before.length >= 2 ? givenName(before) : '';
 }
 
 /** Begrüßung mit Vorname; ohne Vorname wird der Platzhalter samt Komma entfernt („Servus!“) */

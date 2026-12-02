@@ -73,19 +73,47 @@ export function isDarkColor(c: string): boolean {
 }
 
 /**
- * Dunkelt (bzw. hellt) eine Farbe schrittweise ab, bis sie auf dem Hintergrund das Mindestverhältnis erreicht –
+ * Dunkelt bzw. hellt eine Farbe schrittweise, bis sie auf dem Hintergrund das Mindestverhältnis erreicht –
  * z. B. eine helle Wunschfarbe als Linkfarbe auf Weiß.
+ * Richtung: auf der Seite des Hintergrunds bleiben, auf der die Farbe schon liegt (hellere Farbe wird heller, dunklere dunkler);
+ * reicht dort selbst Weiß bzw. Schwarz nicht (mittlere Hintergründe), geht es zur anderen Seite, wenn diese mehr Kontrast erlaubt.
  */
 export function ensureContrast(fg: string, bg: string, min: number = 4.5): string {
-  if (!isHexColor(fg) || !isHexColor(bg)) {
+  if (!isHexColor(fg) || !isHexColor(bg) || contrast(fg, bg) >= min) {
+    return fg;
+  }
+  const lighter = luminance(fg) >= luminance(bg);
+  const same = lighter ? WHITE : BLACK;
+  const other = lighter ? BLACK : WHITE;
+  const towards = contrast(same, bg) >= min || contrast(same, bg) >= contrast(other, bg) ? same : other;
+  let c = fg;
+  for (let i = 0; i < 40 && contrast(c, bg) < min; i++) {
+    c = mix(c, towards, 0.08);
+  }
+  // nicht erreicht: das Äußerste in dieser Richtung (reines Weiß bzw. Schwarz)
+  return contrast(c, bg) >= min ? c : towards;
+}
+
+/** Kleinstes Kontrastverhältnis einer Farbe auf mehreren Flächen (ungültige Flächen zählen nicht) */
+export function worstContrast(fg: string, backgrounds: string[]): number {
+  const bgs = backgrounds.filter(b => isHexColor(b));
+  return isHexColor(fg) ? bgs.reduce((m, b) => Math.min(m, contrast(fg, b)), 21) : 21;
+}
+
+/**
+ * Gedämpfte Schrift (z. B. Unterzeile, Gruppentitel): startet bei „fg“ und rückt schrittweise zur Hauptschrift „target“,
+ * bis sie auf allen Flächen das Mindestverhältnis erreicht – höchstens bis zur Hauptschrift selbst.
+ * Bleibt so immer auf derselben Seite wie die Hauptschrift (nie dunkle Unterzeile unter weißem Titel).
+ */
+export function approachContrast(fg: string, target: string, backgrounds: string[], min: number = 4.5): string {
+  if (!isHexColor(fg) || !isHexColor(target)) {
     return fg;
   }
   let c = fg;
-  const towards = luminance(bg) > 0.4 ? BLACK : WHITE;
-  for (let i = 0; i < 30 && contrast(c, bg) < min; i++) {
-    c = mix(c, towards, 0.08);
+  for (let i = 0; i < 40 && worstContrast(c, backgrounds) < min; i++) {
+    c = mix(c, target, 0.1);
   }
-  return c;
+  return worstContrast(c, backgrounds) >= min ? c : target;
 }
 
 /** Eine Farbe gegen mehrere Hintergründe absichern (nacheinander) */

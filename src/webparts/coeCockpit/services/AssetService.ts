@@ -41,12 +41,17 @@ async function errorText(res: SPHttpClientResponse): Promise<string> {
 export function imageExtension(fileName: string): string {
   const m = /\.([a-z0-9]+)$/i.exec(fileName || '');
   const ext = m ? m[1].toLowerCase() : '';
-  return IMAGE_TYPES[ext] ? ext : '';
+  // nur eigene Einträge – sonst gälte z. B. „bild.constructor“ als Bild (geerbt von Object.prototype)
+  return Object.prototype.hasOwnProperty.call(IMAGE_TYPES, ext) ? ext : '';
 }
 
-/** Server-relativen Pfad je Segment kodieren (Dateinamen mit #, % oder Leerzeichen bleiben als Bildadresse gültig) */
+/**
+ * Server-relativen Pfad je Segment kodieren (Dateinamen mit #, %, Leerzeichen, Klammern oder Apostroph bleiben als Bildadresse
+ * gültig). encodeURIComponent lässt ! ' ( ) * stehen – die werden zusätzlich kodiert, z. B. „Logo (1).png“ → „Logo%20%281%29.png“.
+ */
 export function encodePath(path: string): string {
-  return path.split('/').map(seg => encodeURIComponent(decodeSafe(seg))).join('/');
+  return path.split('/').map(seg => encodeURIComponent(decodeSafe(seg))
+    .replace(/[!'()*]/g, c => `%${c.charCodeAt(0).toString(16).toUpperCase()}`)).join('/');
 }
 
 function decodeSafe(seg: string): string {

@@ -524,7 +524,7 @@
 
   gap: 12px;
   padding: 16px 20px 24px;
-  background: var(--coe-page-bg, var(--coe-surface));
+  background: var(--coe-ws-bg, var(--coe-page-bg, var(--coe-surface)));
 
   .ovRow {
     grid-template-columns: minmax(0, 1.75fr) minmax(320px, 1fr);

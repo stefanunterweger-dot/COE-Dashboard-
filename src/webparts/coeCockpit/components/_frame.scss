@@ -231,13 +231,13 @@
     color: #ffffff;
 
     &::placeholder {
-      color: rgba(255, 255, 255, 0.74);
+      color: var(--coe-header-fg-2, rgba(255, 255, 255, 0.74));
     }
   }
 
   .globalSearch :global(.ms-SearchBox-iconContainer),
   .globalSearch :global(.ms-SearchBox-icon) {
-    color: rgba(255, 255, 255, 0.74);
+    color: var(--coe-header-fg-2, rgba(255, 255, 255, 0.74));
   }
 
   .globalSearch :global(.ms-SearchBox-clearButton .ms-Button-icon) {
@@ -297,11 +297,12 @@
     border-color: rgba(245, 196, 81, 0.45);
   }
 
+  // wie der Datenstand-Chip (Fläche und Zweitschrift vom Design gegen den Kopf geprüft)
   .roleBadgeUnknown,
   .roleBadgeChecking {
     color: var(--coe-header-fg-2);
-    background-color: rgba(255, 255, 255, 0.08);
-    border-color: rgba(255, 255, 255, 0.2);
+    background-color: var(--coe-header-chip-bg, rgba(255, 255, 255, 0.08));
+    border-color: var(--coe-header-chip-border, rgba(255, 255, 255, 0.2));
   }
 
   .envDot {
@@ -313,18 +314,29 @@
   background: #3fd17a;
 }
 
+// Kopf mit eigener heller Fläche (z. B. Türkis): Symbole in der vom Design geprüften Farbe, sonst in der Bedienfarbe
+.header :global(.ms-Button--icon) {
+  color: var(--coe-header-icon, var(--coe-accent));
+
+  &:hover,
+  &:active {
+    color: var(--coe-header-icon, var(--coe-accent));
+  }
+}
+
 // Heller Kopf mit eigener Fläche in dunklem Abschnitt: feste dunkle Schrift
 .dHeaderLight .header {
   .metaText {
     color: var(--coe-header-fg-2);
   }
 
+  // Symbole in Leitblau, auf mittleren Kopffarben (z. B. Türkis) in der Kopfschrift – vom Design geprüft (mind. 3 : 1)
   :global(.ms-Button--icon) {
-    color: #1f57c9;
+    color: var(--coe-header-icon, #1f57c9);
 
     &:hover,
     &:active {
-      color: #163f91;
+      color: var(--coe-header-icon-hover, #163f91);
       background: rgba(0, 0, 0, 0.06);
     }
   }
@@ -382,8 +394,9 @@
     border-top: 0;
   }
 
+  // Arbeitsfläche, nicht der Seitenhintergrund (Farbe/Muster/Bild liegt nur um die Inhaltskarte)
   .layoutMain {
-    background: var(--coe-page-bg);
+    background: var(--coe-ws-bg, var(--coe-page-bg));
   }
 }
 
