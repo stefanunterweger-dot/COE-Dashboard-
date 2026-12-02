@@ -1,0 +1,848 @@
+// Teil von CoeCockpit.module.scss (per @import eingebunden) – Rahmen: Kopf, Signallinie, Bearbeitungsleiste, Navigation, Layout
+// Leitstand-Design: L-förmiger Rahmen (Kopf + Seitenleiste) in der Rahmenfarbe, ruhige Arbeitsfläche, Rot nur als Signal.
+
+// ---------- Wurzel ----------
+.dWsLight,
+.dWsDark {
+  background: var(--coe-page-bg);
+  border: 1px solid var(--coe-root-border);
+  border-radius: var(--coe-r-10, 10px);
+  box-shadow: none;
+}
+
+// ---------- Kopf ----------
+.header {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr) minmax(220px, 372px) max-content;
+  align-items: center;
+  gap: 20px;
+  flex-wrap: nowrap;
+  height: var(--coe-header-h, auto);
+  min-height: 44px;
+  padding: var(--coe-header-pad, 16px 20px);
+  box-sizing: border-box;
+  box-shadow: inset 0 -1px 0 var(--coe-chrome-line, var(--coe-border));
+}
+
+.dChrome .header,
+.dHeaderDark .header {
+  box-shadow: none;
+}
+
+.signal {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 2;
+  height: 2px;
+  background: var(--coe-signal);
+  pointer-events: none;
+}
+
+.signalNav {
+  right: auto;
+  width: var(--coe-nav-w, 236px);
+  transition: width 0.15s ease;
+}
+
+.dNavRail .signalNav {
+  width: 56px;
+}
+
+.brand {
+  gap: 14px;
+}
+
+.brandWordmark {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+
+  svg {
+    display: block;
+  }
+}
+
+.brandWordmark.brandLogoPlate {
+  padding: 5px 8px;
+}
+
+.brandDivider {
+  align-self: center;
+  width: 1px;
+  height: 28px;
+  margin: 0;
+  background: var(--coe-header-chip-border, var(--coe-border));
+}
+
+.brandText {
+  min-width: 0;
+  line-height: 1.15;
+}
+
+.title {
+  max-width: 280px;
+  overflow: hidden;
+  font-size: var(--coe-title-size, 15px);
+  line-height: var(--coe-title-line, 18px);
+  font-weight: 600;
+  letter-spacing: 0.005em;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.subtitle {
+  display: block;
+  max-width: 340px;
+  margin-top: 2px;
+  overflow: hidden;
+  font-size: 11.5px;
+  line-height: 14px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.greet {
+  font-weight: 600;
+  color: var(--coe-header-fg);
+}
+
+.dHdCompact .header {
+  --coe-title-size: 14px;
+  --coe-title-line: 18px;
+}
+
+.dBanner .header {
+  .subtitle {
+    font-size: 13px;
+    line-height: 18px;
+  }
+}
+
+// Motiv in eigener Zelle zwischen Marke und Suche – nie hinter Bedienelementen
+.headerMotif {
+  align-self: stretch;
+  min-width: 0;
+  margin: 0 -8px;
+  background-image: var(--coe-header-motif, none);
+  background-repeat: repeat-x;
+  background-position: left center;
+  background-size: var(--coe-motif-size, auto 100%);
+  opacity: var(--coe-motif-opacity, 0);
+  pointer-events: none;
+  -webkit-mask-image: linear-gradient(90deg, transparent 0, #000 64px, #000 calc(100% - 48px), transparent 100%);
+  mask-image: linear-gradient(90deg, transparent 0, #000 64px, #000 calc(100% - 48px), transparent 100%);
+}
+
+.header .globalSearch {
+  flex: none;
+  width: 100%;
+  max-width: none;
+  min-width: 0;
+}
+
+.headerActions {
+  justify-self: end;
+  gap: 2px;
+}
+
+.headerSep {
+  width: 1px;
+  height: 24px;
+  margin: 0 10px 0 8px;
+  background: var(--coe-header-chip-border, var(--coe-border));
+}
+
+.sourcePill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 28px;
+  margin-right: 6px;
+  padding: 0 10px;
+  box-sizing: border-box;
+  font-size: 12px;
+  color: var(--coe-header-fg-2);
+  white-space: nowrap;
+  background: var(--coe-header-chip-bg);
+  border: 1px solid var(--coe-header-chip-border);
+  border-radius: 14px;
+  cursor: default;
+
+  b {
+    font-weight: 600;
+    color: var(--coe-header-fg);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .metaText {
+    margin: 0;
+    font-size: 12px;
+    color: var(--coe-header-fg-2);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--coe-nav-focus, var(--coe-accent));
+    outline-offset: 1px;
+  }
+}
+
+.sourceHost {
+  font-family: 'Cascadia Mono', Consolas, monospace;
+  font-size: 11px;
+}
+
+.sourceSep {
+  width: 1px;
+  height: 14px;
+  background: var(--coe-header-chip-border);
+}
+
+.wL .subtitle,
+.wL .sourceHost,
+.wL .sourceSep {
+  display: none;
+}
+
+.wM .header {
+  grid-template-columns: max-content 0 minmax(180px, 1fr) max-content;
+  gap: 12px;
+}
+
+.wM .headerMotif {
+  display: none;
+}
+
+// Dunkler bzw. farbiger Kopf (Rahmen): Suche, Symbole, Rollen-Abzeichen
+.dHeaderDark .header {
+  .globalSearch :global(.ms-SearchBox) {
+    color: #ffffff;
+    background: var(--coe-chrome-field, rgba(255, 255, 255, 0.12));
+    border-color: rgba(255, 255, 255, 0.18);
+    box-shadow: none;
+
+    &::after {
+      border-color: #ffffff;
+    }
+  }
+
+  .globalSearch :global(.ms-SearchBox-field) {
+    color: #ffffff;
+
+    &::placeholder {
+      color: rgba(255, 255, 255, 0.74);
+    }
+  }
+
+  .globalSearch :global(.ms-SearchBox-iconContainer),
+  .globalSearch :global(.ms-SearchBox-icon) {
+    color: rgba(255, 255, 255, 0.74);
+  }
+
+  .globalSearch :global(.ms-SearchBox-clearButton .ms-Button-icon) {
+    color: #ffffff;
+  }
+
+  .globalSearch :global(.ms-SearchBox):focus-within {
+    color: #161b2c;
+    background: #ffffff;
+    outline: 2px solid #ffffff;
+    outline-offset: 1px;
+
+    :global(.ms-SearchBox-field) {
+      color: #161b2c;
+
+      &::placeholder {
+        color: #5b6070;
+      }
+    }
+
+    :global(.ms-SearchBox-icon) {
+      color: #5b6070;
+    }
+  }
+
+  :global(.ms-Button--icon) {
+    width: 32px;
+    height: 32px;
+    color: #ffffff;
+
+    &:hover,
+    &:active {
+      color: #ffffff;
+      background: var(--coe-chrome-hover, rgba(255, 255, 255, 0.14));
+    }
+
+    &:focus-visible,
+    &:global(.is-focusVisible) {
+      outline: 2px solid #ffffff;
+      outline-offset: -2px;
+    }
+  }
+
+  .roleBadge {
+    box-shadow: none;
+  }
+
+  .roleBadgeActive {
+    color: #bff2cf;
+    background-color: #14342f;
+    border-color: rgba(63, 209, 122, 0.42);
+  }
+
+  .roleBadgeInactive {
+    color: #f5c451;
+    background-color: rgba(245, 196, 81, 0.12);
+    border-color: rgba(245, 196, 81, 0.45);
+  }
+
+  .roleBadgeUnknown,
+  .roleBadgeChecking {
+    color: var(--coe-header-fg-2);
+    background-color: rgba(255, 255, 255, 0.08);
+    border-color: rgba(255, 255, 255, 0.2);
+  }
+
+  .envDot {
+    box-shadow: 0 0 0 3px rgba(63, 209, 122, 0.22);
+  }
+}
+
+.dHeaderDark .envDot {
+  background: #3fd17a;
+}
+
+// Heller Kopf mit eigener Fläche in dunklem Abschnitt: feste dunkle Schrift
+.dHeaderLight .header {
+  .metaText {
+    color: var(--coe-header-fg-2);
+  }
+
+  :global(.ms-Button--icon) {
+    color: #1f57c9;
+
+    &:hover,
+    &:active {
+      color: #163f91;
+      background: rgba(0, 0, 0, 0.06);
+    }
+  }
+}
+
+// ---------- Bearbeitungsleiste ----------
+.editBar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 36px;
+  padding: 0 20px;
+  font-size: 12px;
+  color: var(--coe-text-2);
+  background: var(--coe-bg);
+  border-bottom: 1px solid var(--coe-border);
+}
+
+.editTag {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 22px;
+  padding: 0 8px;
+  font-weight: 600;
+  color: var(--coe-text);
+  background: var(--coe-neutral-bg, var(--coe-hover));
+  border-radius: var(--coe-r-6, 6px);
+
+  i {
+    font-size: 12px;
+  }
+}
+
+.editText {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.editButton {
+  height: 28px;
+  padding: 0 10px;
+  border-radius: var(--coe-r-6, 6px);
+  font-size: 12.5px;
+}
+
+// ---------- Layout ----------
+.dWsLight,
+.dWsDark,
+.dNavChrome {
+  .layout {
+    grid-template-columns: var(--coe-nav-w, 236px) minmax(0, 1fr);
+    border-top: 0;
+  }
+
+  .layoutMain {
+    background: var(--coe-page-bg);
+  }
+}
+
+.dNavRail .layout {
+  grid-template-columns: 56px minmax(0, 1fr);
+}
+
+.pageTop {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px 20px 0;
+
+  .kpis {
+    padding: 0;
+  }
+}
+
+// ---------- Seitenleiste ----------
+.dNavChrome,
+.dWsLight,
+.dWsDark {
+  .sideNav {
+    display: flex;
+    flex-direction: column;
+    padding: 10px 8px 12px;
+    border-right: 1px solid var(--coe-nav-border);
+  }
+
+  .sideGroup {
+    margin-bottom: 8px;
+  }
+
+  .sideGroupHead {
+    height: 28px;
+    padding: 0 10px;
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--coe-nav-fg-2);
+
+    i {
+      font-size: 10px;
+      color: var(--coe-nav-fg-2);
+    }
+
+    &:hover {
+      color: var(--coe-nav-active-fg);
+      background: var(--coe-nav-hover);
+    }
+
+    &:focus-visible {
+      outline: 2px solid var(--coe-nav-focus, var(--coe-accent));
+      outline-offset: -2px;
+    }
+  }
+
+  .sideItem {
+    height: var(--coe-nav-item-h, 32px);
+    padding: 0 10px;
+    gap: 10px;
+    font-size: 13px;
+    line-height: 18px;
+    color: var(--coe-nav-fg);
+    border-radius: var(--coe-r-6, 6px);
+
+    &:hover {
+      color: var(--coe-nav-active-fg);
+      background: var(--coe-nav-hover);
+    }
+
+    &:focus-visible {
+      outline: 2px solid var(--coe-nav-focus, var(--coe-accent));
+      outline-offset: -2px;
+    }
+  }
+
+  .sideItemIcon {
+    font-size: 16px;
+    color: inherit;
+  }
+
+  .sideItemActive {
+    font-weight: 600;
+    color: var(--coe-nav-active-fg);
+    background: var(--coe-nav-active-bg);
+    box-shadow: none;
+
+    &::before {
+      top: 5px;
+      bottom: 5px;
+      left: -8px;
+      width: 3px;
+      border-radius: 0 2px 2px 0;
+      background: var(--coe-nav-mark);
+    }
+
+    &:hover {
+      background: var(--coe-nav-active-bg);
+    }
+  }
+
+  .sideItemActive .sideItemIcon {
+    color: var(--coe-nav-active-fg);
+  }
+
+  .sideNav .badge {
+    min-width: 0;
+    height: auto;
+    padding: 0;
+    font-size: 11.5px;
+    font-weight: 400;
+    color: var(--coe-nav-fg-2);
+    background: none;
+    border: 0;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .sideItemActive .badge {
+    color: var(--coe-nav-active-fg);
+    opacity: 0.86;
+  }
+}
+
+// Helle Navigation im Leitstand: aktive Zeile als Karte
+.dWsLight .sideNav,
+.dWsDark .sideNav {
+  min-height: 100%;
+}
+
+// Handlungsbedarf in der Navigation: gelbe Marke (nie Rot neben der roten Markierung)
+.navAttention {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  height: 18px;
+  margin-left: auto;
+  padding: 0 6px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 18px;
+  color: #2a1d00;
+  background: #f5c451;
+  border-radius: 9px;
+  font-variant-numeric: tabular-nums;
+}
+
+.navHint {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  margin-left: auto;
+
+  & + .badge {
+    margin-left: 6px;
+  }
+}
+
+.navFoot {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  margin-top: auto;
+  padding: 10px 10px 0;
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  color: var(--coe-nav-fg-2);
+  background: none;
+  border: 0;
+  border-top: 1px solid var(--coe-chrome-line, var(--coe-border));
+  cursor: pointer;
+
+  i {
+    font-size: 12px;
+  }
+
+  &:hover {
+    color: var(--coe-nav-active-fg);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--coe-nav-focus, var(--coe-accent));
+    outline-offset: 2px;
+  }
+}
+
+// Eingeklappt: nur Symbole
+.dNavRail {
+  .sideNav {
+    padding: 10px 6px 12px;
+  }
+
+  .sideGroupHead {
+    height: 1px;
+    margin: 6px 8px;
+    padding: 0;
+    overflow: hidden;
+    font-size: 0;
+    background: var(--coe-chrome-line, var(--coe-border));
+    pointer-events: none;
+
+    i {
+      display: none;
+    }
+  }
+
+  .sideItem {
+    justify-content: center;
+    padding: 0;
+  }
+
+  .sideItemText,
+  .sideNav .badge {
+    display: none;
+  }
+
+  .navAttention {
+    position: absolute;
+    top: 6px;
+    right: 12px;
+    width: 6px;
+    height: 6px;
+    min-width: 0;
+    padding: 0;
+    overflow: hidden;
+    font-size: 0;
+    border-radius: 50%;
+  }
+
+  .navHint {
+    position: absolute;
+    top: 5px;
+    right: 10px;
+  }
+
+  .sideItemActive::before {
+    left: -6px;
+  }
+
+  .navFoot {
+    justify-content: center;
+    padding: 10px 0 0;
+  }
+}
+
+// Reiter (ohne Seitenleiste) im Rahmen
+.dNavChrome .tabs {
+  height: 40px;
+  padding: 0 12px;
+  background: var(--coe-chrome-nav);
+  border-bottom: 0;
+
+  .tab {
+    height: 40px;
+    padding: 0 12px;
+    color: var(--coe-chrome-fg-2);
+    border-radius: 0;
+
+    &:hover {
+      color: var(--coe-chrome-fg);
+      background: var(--coe-chrome-hover);
+    }
+  }
+
+  .tabActive {
+    font-weight: 600;
+    color: var(--coe-chrome-fg);
+    box-shadow: inset 0 -2px 0 var(--coe-signal);
+  }
+
+  .badge {
+    color: var(--coe-chrome-fg-3);
+    background: transparent;
+    border-color: var(--coe-chrome-line);
+  }
+}
+
+// ---------- Schmal ----------
+.narrow {
+  --coe-header-h: 48px;
+
+  .header {
+    grid-template-columns: max-content 1fr max-content;
+    gap: 10px;
+    padding: 0 8px 0 14px;
+  }
+
+  .headerMotif,
+  .subtitle,
+  .sourcePill,
+  .headerSep {
+    display: none;
+  }
+
+  .header .globalSearch {
+    grid-column: 1 / -1;
+    order: 5;
+    margin-bottom: 8px;
+  }
+
+  .editBar {
+    flex-wrap: wrap;
+    padding: 6px 12px;
+  }
+
+  .editText {
+    display: none;
+  }
+
+  .pageTop {
+    padding: 12px 12px 0;
+  }
+}
+
+.narrow.dNavChrome .sideNav,
+.narrow.dWsLight .sideNav,
+.narrow.dWsDark .sideNav {
+  flex-direction: row;
+  height: 40px;
+  padding: 0 8px;
+  overflow-x: auto;
+  background: var(--coe-nav-bg);
+  border-right: 0;
+
+  .sideGroupHead {
+    display: none;
+  }
+
+  .sideItem {
+    height: 40px;
+    border-radius: 0;
+  }
+
+  .sideItemActive {
+    box-shadow: inset 0 -2px 0 var(--coe-nav-mark);
+
+    &::before {
+      display: none;
+    }
+  }
+}
+
+// Übersicht/Analysen mit hellem Lagebild statt Farbbanner (Regeln in _overview.scss)
+.dHeroLight {
+  --coe-hero-light: 1;
+}
+
+// ---------- Tabellen-Ansicht: Seitentitel, Karte, Werkzeugleiste, Auswahlleiste, Fuß ----------
+.pageMain {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 12px 20px 20px;
+}
+
+.pageHead {
+  display: flex;
+  align-items: flex-end;
+  gap: 12px;
+  min-height: 40px;
+}
+
+.pageHeadText {
+  min-width: 0;
+}
+
+.crumb {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-bottom: 2px;
+  font-size: 12px;
+  color: var(--coe-text-3);
+
+  i {
+    font-size: 10px;
+  }
+}
+
+.pageTitle {
+  margin: 0;
+  font-size: 19px;
+  line-height: 24px;
+  font-weight: 600;
+  letter-spacing: -0.005em;
+  color: var(--coe-text);
+}
+
+.tableCard {
+  min-width: 0;
+  overflow: hidden;
+  background: var(--coe-bg);
+  border: 1px solid var(--coe-border);
+  border-radius: var(--coe-r-10, 10px);
+  box-shadow: var(--coe-card-elev, none);
+
+  .toolbar {
+    min-height: 48px;
+    margin: 0;
+    padding: 8px 8px 8px 12px;
+    gap: 6px;
+    border-bottom: 1px solid var(--coe-border-soft);
+  }
+
+  .notices {
+    padding: 8px 12px 0;
+  }
+
+  .footer {
+    min-height: 44px;
+    margin: 0;
+    padding: 0 12px 0 16px;
+    font-size: 12px;
+    background: var(--coe-bg);
+    border-top: 1px solid var(--coe-border);
+  }
+}
+
+.toolButton {
+  height: 30px;
+  padding: 0 8px;
+  font-size: 12.5px;
+  color: var(--coe-text-2);
+  border-radius: var(--coe-r-6, 6px);
+
+  &:hover {
+    color: var(--coe-text);
+    background: var(--coe-hover);
+  }
+}
+
+.bulkBar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 40px;
+  margin: 0;
+  padding: 0 8px 0 12px;
+  font-size: 12.5px;
+  color: var(--coe-text);
+  background: var(--coe-selected);
+  border: 0;
+  border-top: 1px solid var(--coe-accent-border);
+  border-radius: 0;
+}
+
+.bulkCheck {
+  font-size: 13px;
+  color: var(--coe-accent);
+}
+
+.bulkPrimary {
+  height: 28px;
+  border-radius: var(--coe-r-6, 6px);
+}
+
+.narrow .pageMain {
+  padding: 8px 8px 12px;
+}

@@ -2,7 +2,7 @@ import * as React from 'react';
 import { ThemeProvider, PartialTheme } from '@fluentui/react';
 import { SearchBox } from '@fluentui/react/lib/SearchBox';
 import { Dropdown } from '@fluentui/react/lib/Dropdown';
-import { IconButton, DefaultButton, PrimaryButton } from '@fluentui/react/lib/Button';
+import { ActionButton, IconButton, DefaultButton, PrimaryButton } from '@fluentui/react/lib/Button';
 import { ContextualMenuItemType, IContextualMenuItem } from '@fluentui/react/lib/ContextualMenu';
 import { MessageBar, MessageBarType } from '@fluentui/react/lib/MessageBar';
 import { TooltipHost } from '@fluentui/react/lib/Tooltip';
@@ -69,7 +69,9 @@ import {
 } from '../utils/format';
 import { describeFilter, IColumnFilter, isFilterActive, matchesFilter } from '../utils/filters';
 import { buildDesignTheme } from './themeVars';
-import { IDesignSettings } from '../models/design';
+import { AccentLine, firstNameOf, greetingFor, IDesignSettings } from '../models/design';
+import { OebbLogo } from './OebbLogo';
+import { StatusShape, shapeForTone } from './StatusShape';
 import { DesignContext, DesignDensity, IDesignContext } from './DesignContext';
 import { DataTable } from './DataTable';
 import { IKpiState, KpiStrip } from './KpiStrip';
@@ -332,12 +334,18 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
   // (CSS-Container-Abfragen werden vom SPFx-Build entfernt, daher per Script)
   const rootRef = React.useRef<HTMLElement>(null);
   const [narrow, setNarrow] = React.useState<boolean>(false);
+  /** Breitenklasse für den Kopf: l < 1180 px, m < 1024 px (Untertitel und Host werden ausgeblendet) */
+  const [wide, setWide] = React.useState<'' | 'l' | 'm'>('');
   React.useEffect(() => {
     const el = rootRef.current;
     if (!el) {
       return;
     }
-    const update = (): void => setNarrow(el.getBoundingClientRect().width < NARROW_WIDTH);
+    const update = (): void => {
+      const w = el.getBoundingClientRect().width;
+      setNarrow(w < NARROW_WIDTH);
+      setWide(w < 1024 ? 'm' : w < 1180 ? 'l' : '');
+    };
     update();
     const RO = (window as unknown as { ResizeObserver?: new (cb: () => void) => { observe: (e: Element) => void; disconnect: () => void } }).ResizeObserver;
     if (RO) {
@@ -386,6 +394,24 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
   });
   const density: DesignDensity = densityOverride || props.density || 'comfortable';
   const compact = density === 'compact';
+  /** Seitenleiste eingeklappt (je Person im Browser gemerkt) */
+  const navFoldKey = `coe-cockpit:nav:${props.instanceId}`;
+  const [navFolded, setNavFolded] = React.useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem(navFoldKey) === '1';
+    } catch {
+      return false;
+    }
+  });
+  const toggleNavFold = (): void => {
+    const next = !navFolded;
+    setNavFolded(next);
+    try {
+      window.localStorage.setItem(navFoldKey, next ? '1' : '0');
+    } catch {
+      // ohne Browser-Speicher nur für diesen Besuch
+    }
+  };
   const chooseDensity = (v: DesignDensity | undefined): void => {
     setDensityOverride(v);
     try {
@@ -1924,13 +1950,21 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
       );
     }
     return (
-      <>
+      <div className={styles.pageMain}>
+        <div className={styles.pageHead}>
+          <div className={styles.pageHeadText}>
+            {activeTable.group && <div className={styles.crumb}>{activeTable.group}<Icon iconName="ChevronRightSmall" /></div>}
+            <h1 className={styles.pageTitle}>{activeTable.title}</h1>
+          </div>
+        </div>
+        {showKpis && <KpiStrip tables={tables} kpis={kpis} activeKey={activeKey} onSelect={setActiveKey} />}
+        <section className={styles.tableCard} aria-label={activeTable.title}>
         <div className={styles.toolbar}>
           <SearchBox
             placeholder={`${activeTable.title} durchsuchen`}
             value={search}
             onChange={(_e, v) => { setSearch(v || ''); setPage(0); }}
-            styles={{ root: { width: 280, borderRadius: 6 } }}
+            styles={{ root: { width: 240, height: 30, borderRadius: 'var(--coe-r-6, 6px)' } }}
           />
           {renderResultBadge()}
           {activeFilterFields.map(f => (
@@ -1970,10 +2004,14 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
             />
           </TooltipHost>
           <TooltipHost content="Spalten ein-/ausblenden">
-            <IconButton iconProps={{ iconName: 'ColumnOptions' }} ariaLabel="Spalten" menuProps={{ items: columnMenu, shouldFocusOnMount: true }} onRenderMenuIcon={() => null} />
+            {wide === '' && !narrow
+              ? <ActionButton className={styles.toolButton} iconProps={{ iconName: 'ColumnOptions' }} ariaLabel="Spalten" menuProps={{ items: columnMenu, shouldFocusOnMount: true }} onRenderMenuIcon={() => null}>Spalten</ActionButton>
+              : <IconButton iconProps={{ iconName: 'ColumnOptions' }} ariaLabel="Spalten" menuProps={{ items: columnMenu, shouldFocusOnMount: true }} onRenderMenuIcon={() => null} />}
           </TooltipHost>
           <TooltipHost content="Als CSV exportieren (Excel)">
-            <IconButton iconProps={{ iconName: 'ExcelDocument' }} ariaLabel="Export" onClick={exportCsv} disabled={loading || filtered.length === 0} />
+            {wide === '' && !narrow
+              ? <ActionButton className={styles.toolButton} iconProps={{ iconName: 'ExcelDocument' }} ariaLabel="Export" onClick={exportCsv} disabled={loading || filtered.length === 0}>Excel</ActionButton>
+              : <IconButton iconProps={{ iconName: 'ExcelDocument' }} ariaLabel="Export" onClick={exportCsv} disabled={loading || filtered.length === 0} />}
           </TooltipHost>
         </div>
 
@@ -1995,20 +2033,29 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
           </div>
         )}
 
-        {bulkEnabled && (
+        {/* Auswahlleiste nur bei Auswahl – Sammel-Aktionen an genau einer Stelle */}
+        {bulkEnabled && bulkRows.length > 0 && (
           <div className={styles.bulkBar} data-bulk-bar="1">
-            <Icon iconName="MultiSelect" />
-            {bulkRows.length > 0
-              ? <span><b>{formatNumber(bulkRows.length)}</b> ausgewählt</span>
-              : <span className={styles.muted}>Zeilen auswählen für Sammel-Aktionen</span>}
-            <button type="button" className={styles.textButton} disabled={!filtered.length}
-              onClick={() => setBulkSel(prev => { const n = { ...prev }; filtered.forEach(r => { const k = bulkKey(r); if (k) { n[k] = true; } }); return n; })}>
-              Alle {formatNumber(filtered.length)} gefilterten auswählen
-            </button>
-            {bulkRows.length > 0 && <button type="button" className={styles.textButton} onClick={() => setBulkSel({})}>Auswahl aufheben</button>}
+            <Icon iconName="CheckMark" className={styles.bulkCheck} />
+            <span><b>{formatNumber(bulkRows.length)}</b> von {formatNumber(filtered.length)} ausgewählt</span>
+            {bulkRows.length < filtered.length && (
+              <button type="button" className={styles.textButton} disabled={!filtered.length}
+                onClick={() => setBulkSel(prev => { const n = { ...prev }; filtered.forEach(r => { const k = bulkKey(r); if (k) { n[k] = true; } }); return n; })}>
+                Alle {formatNumber(filtered.length)} gefilterten auswählen
+              </button>
+            )}
             <span className={styles.grow} />
-            <DefaultButton text={bulkLoading ? 'Auswahl wird geprüft …' : `Aktionen für Auswahl (${formatNumber(bulkRows.length)})`} iconProps={{ iconName: 'LightningBolt' }}
-              disabled={!bulkRows.length || bulkLoading || !actionService} menuProps={{ items: bulkMenu }} data-bulk-menu="1" />
+            <PrimaryButton
+              text={bulkLoading ? 'Auswahl wird geprüft …' : `Aktionen für Auswahl (${formatNumber(bulkRows.length)})`}
+              iconProps={{ iconName: 'LightningBolt' }}
+              disabled={bulkLoading || !actionService}
+              menuProps={{ items: bulkMenu }}
+              data-bulk-menu="1"
+              className={styles.bulkPrimary}
+            />
+            <TooltipHost content="Auswahl aufheben">
+              <IconButton iconProps={{ iconName: 'Cancel' }} ariaLabel="Auswahl aufheben" onClick={() => setBulkSel({})} />
+            </TooltipHost>
           </div>
         )}
 
@@ -2070,7 +2117,8 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
             </span>
           </div>
         )}
-      </>
+        </section>
+      </div>
     );
   };
 
@@ -2343,14 +2391,18 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
   };
 
   // ---------- Navigation (Reiter bzw. gruppierte Seitenleiste wie in der CoE Admin View) ----------
-  interface INavItem { key: string; title: string; icon: string; group: string; count?: string; active: boolean; danger?: boolean; locked?: boolean; onClick: () => void }
+  interface INavItem { key: string; title: string; icon: string; group: string; count?: string; active: boolean; danger?: boolean; locked?: boolean; hint?: { tone?: string; label: string }; onClick: () => void }
   const navItems: INavItem[] = (props.showOverview
     ? [{ key: OVERVIEW_KEY, title: 'Übersicht', icon: 'ViewDashboard', group: START_GROUP, active: !!inOverview, onClick: () => setActiveKey(OVERVIEW_KEY) }]
     : [] as INavItem[]).concat(props.showMessageCenter !== false
     ? [{ key: MESSAGES_KEY, title: 'Was ändert Microsoft?', icon: 'Megaphone', group: START_GROUP, active: !!inMessages, onClick: () => setActiveKey(MESSAGES_KEY) }]
     : []).concat(tables.map(t => ({
     key: t.key, title: t.title, icon: t.icon || 'Table', group: t.group || DEFAULT_GROUP,
-    count: countFor(t), active: t.key === activeKey, onClick: () => setActiveKey(t.key)
+    count: countFor(t), active: t.key === activeKey, onClick: () => setActiveKey(t.key),
+    // Hinweis-Punkt bei Handlungsbedarf (nur bereits geladene Kennzahlen, keine zusätzlichen Abfragen)
+    hint: design.navHints && t.kpi && kpis[t.key] && (kpis[t.key].highlight || 0) > 0
+      ? { tone: t.kpi.tone, label: `${formatCount(kpis[t.key].highlight || 0)} ${t.kpi.highlightLabel || ''}`.trim() }
+      : undefined
   })));
   if (props.showDefaultEnvironment) {
     navItems.push({ key: '_default', title: 'Default Environment', icon: 'Home', group: ANALYSIS_GROUP, active: !!inDefaultView, onClick: () => setActiveKey(lastDefaultKey) });
@@ -2409,6 +2461,8 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
   });
   // Seitenleiste, sobald es mehr Einträge gibt, als in eine Reiterzeile passen (oder Gruppen konfiguriert sind)
   const useSideNav = navItems.length > MAX_TABS || pipelineTables.length > 0 || tables.some(t => !!t.group && t.group !== DEFAULT_GROUP);
+  /** Seitenleiste als schmale Symbolleiste (eingeklappt) */
+  const navRail = design.navCollapsible && navFolded && useSideNav && !narrow;
 
   const renderNavItem = (n: INavItem, side: boolean): JSX.Element => (
     <button
@@ -2418,15 +2472,40 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
       aria-selected={n.active}
       className={side ? `${styles.sideItem} ${n.active ? styles.sideItemActive : ''}` : `${styles.tab} ${n.active ? styles.tabActive : ''}`}
       onClick={n.onClick}
-      title={n.locked ? `${n.title} – kein Zugriff (Adminrolle aktivieren)` : n.title}
+      title={n.locked ? `${n.title} – kein Zugriff (Adminrolle aktivieren)` : `${n.title}${n.count !== undefined && navRail ? ` · ${n.count}` : ''}`}
+      aria-label={n.danger && n.count !== undefined ? `${n.title}, ${n.count} betroffen` : undefined}
     >
-      <Icon iconName={n.icon} className={`${side ? styles.sideItemIcon : styles.tabIcon} ${n.danger ? styles.toneDanger : ''}`} />
+      <Icon iconName={n.locked ? 'Lock' : n.icon} className={side ? styles.sideItemIcon : styles.tabIcon} />
       <span className={side ? styles.sideItemText : undefined}>{n.title}</span>
-      {n.count !== undefined && <span className={`${styles.badge} ${n.danger ? styles.badgeDanger : ''}`}>{n.count}</span>}
+      {n.hint && <span className={styles.navHint} title={n.hint.label}><StatusShape kind={shapeForTone(n.hint.tone)} size={7} title={n.hint.label} /></span>}
+      {/* Handlungsbedarf (z. B. Betroffen ab 15.12.) als gelbe Marke – nie Rot neben der roten aktiven Markierung */}
+      {n.count !== undefined && <span className={n.danger ? styles.navAttention : styles.badge}>{n.count}</span>}
     </button>
   );
 
   const lastLoaded = state && state.loadedAt;
+  // Begrüßung (optional) mit Vorname
+  const greeting = design.greeting ? greetingFor(design.greeting, firstNameOf(props.currentUser.displayName)) : '';
+  // Signallinie: über der Navigation, volle Breite oder aus; ohne Seitenleiste trägt die aktive Markierung das Signal
+  const signalLine: AccentLine = design.accentLine === 'none' ? 'none'
+    : !service ? 'full'
+      : narrow || !useSideNav ? 'none'
+        : navRail && design.accentLine === 'nav' ? 'nav' : design.accentLine;
+  /** Bearbeitungsleiste (nur Bearbeitungsmodus): Tabellen und Webpart-Einstellungen */
+  const editBar = isEditMode ? (
+    <div className={styles.editBar}>
+      <span className={styles.editTag}><Icon iconName="Edit" />Bearbeitungsmodus</span>
+      <span className={styles.editText}>Tabellen und Design gelten für alle Besucher dieser Seite.</span>
+      <span className={styles.grow} />
+      <DefaultButton text="Tabellen verwalten" iconProps={{ iconName: 'Table' }} onClick={() => setEditorOpen(true)} className={styles.editButton} />
+      <DefaultButton text="Webpart-Einstellungen" iconProps={{ iconName: 'Settings' }} onClick={openSettings} className={styles.editButton} />
+    </div>
+  ) : null;
+  /** Hinweise oberhalb des Inhalts */
+  const renderPageTop = (): JSX.Element | null => {
+    const notice = renderAccessNotice();
+    return notice ? <div className={styles.pageTop}>{notice}</div> : null;
+  };
 
   return (
     <ThemeProvider theme={designTheme.theme as unknown as PartialTheme} applyTo="none">
@@ -2441,33 +2520,49 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
           design.headerSize === 'banner' ? styles.dBanner : '',
           design.cardStyle === 'raised' ? styles.dRaised : '',
           design.cardStyle === 'glass' ? styles.dGlass : '',
-          design.navStyle !== 'light' ? styles.dNavCustom : ''
+          design.navStyle !== 'light' ? styles.dNavCustom : '',
+          design.navStyle === 'chrome' ? styles.dNavChrome : '',
+          design.headerStyle === 'chrome' ? styles.dChrome : '',
+          design.headerSize === 'compact' ? styles.dHdCompact : '',
+          look.workspace === 'light' ? styles.dWsLight : look.workspace === 'dark' ? styles.dWsDark : '',
+          look.headerLight ? styles.dHeaderLight : '',
+          design.overviewHero === 'lagebild' ? styles.dHeroLight : '',
+          navRail ? styles.dNavRail : '',
+          wide === 'l' ? styles.wL : wide === 'm' ? styles.wM : ''
         ].filter(c => !!c).join(' ')}
         style={themeVars}
         data-design={design.preset}
       >
         <header className={styles.header}>
+          {signalLine !== 'none' && <span className={`${styles.signal} ${signalLine === 'nav' ? styles.signalNav : ''}`} aria-hidden="true" />}
           <div className={styles.brand}>
-            {design.logoUrl && logoFailed !== design.logoUrl
-              ? (
-                <div className={`${styles.brandLogo} ${look.logoPlate ? styles.brandLogoPlate : ''}`}>
-                  <img src={design.logoUrl} alt="Logo" style={{ height: look.logoHeight }} onError={() => setLogoFailed(design.logoUrl)} />
+            {design.logo === 'oebb' && (
+              <span className={`${styles.brandWordmark} ${look.wordmark.plate ? styles.brandLogoPlate : ''}`}>
+                <OebbLogo color={look.wordmark.color} height={narrow ? 16 : look.wordmark.height} />
+              </span>
+            )}
+            {design.logo === 'custom' && design.logoUrl && logoFailed !== design.logoUrl && (
+              <span className={`${styles.brandLogo} ${look.logoPlate ? styles.brandLogoPlate : ''}`}>
+                <img src={design.logoUrl} alt="Logo" style={{ height: look.logoHeight }} onError={() => setLogoFailed(design.logoUrl)} />
+              </span>
+            )}
+            {(design.logo === 'symbol' || (design.logo === 'custom' && (!design.logoUrl || logoFailed === design.logoUrl))) && (
+              <span className={styles.brandMark}><Icon iconName="Org" /></span>
+            )}
+            {design.logo !== 'none' && <span className={styles.brandDivider} aria-hidden="true" />}
+            <div className={styles.brandText}>
+              <h2 className={styles.title} title={props.title || 'CoE Cockpit'}>{props.title || 'CoE Cockpit'}</h2>
+              {design.headerSize !== 'compact' && (greeting || props.subtitle) && (
+                <div className={styles.subtitle}>
+                  {greeting && <span className={styles.greet}>{greeting}</span>}
+                  {greeting && props.subtitle ? ' · ' : ''}
+                  {props.subtitle}
                 </div>
-              )
-              : design.showMark && <div className={styles.brandMark}><Icon iconName="Org" /></div>}
-            {design.logoUrl && logoFailed !== design.logoUrl && !look.logoPlate && <span className={styles.brandDivider} aria-hidden="true" />}
-            <div style={{ minWidth: 0 }}>
-              <h2 className={styles.title}>{props.title || 'CoE Cockpit'}</h2>
-              <div className={styles.subtitle}>
-                {props.subtitle && <span>{props.subtitle}</span>}
-                <span className={styles.envChip} title={envValid ? props.environmentUrl : 'Nicht verbunden'}>
-                  <span className={`${styles.envDot} ${envValid ? '' : styles.envDotOff}`} />
-                  {envValid ? hostOf(props.environmentUrl) : 'Nicht verbunden'}
-                </span>
-              </div>
+              )}
             </div>
           </div>
-          {service && (
+          <span className={styles.headerMotif} aria-hidden="true" />
+          {service ? (
             <GlobalSearch
               tables={searchTables}
               serviceFor={serviceFor}
@@ -2475,19 +2570,16 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
               onOpenRecord={(t, record, meta) => openRecord(t, record, meta.primaryId, meta)}
               onShowAll={(t, q) => navigateSearch(t.key, q)}
             />
-          )}
+          ) : <span />}
           <div className={styles.headerActions}>
-            {props.aadTokenProviderFactory && (
-              <RoleBadge
-                status={roleStatus}
-                checking={roleChecking}
-                onRecheck={() => checkRole(true)}
-                actionsHint={isGroupMember && !!props.showActions}
-                themeVars={themeVars}
-                onManageRoles={props.showMyRoles !== false ? () => setRolesOpen(true) : undefined}
-              />
-            )}
-            {lastLoaded && <span className={styles.metaText}>Aktualisiert {formatTime(lastLoaded)}</span>}
+            <TooltipHost content={envValid ? `CoE-Dataverse: ${props.environmentUrl}${lastLoaded ? ` · Daten von ${formatTime(lastLoaded)}` : ''}` : 'Mit keiner CoE-Umgebung verbunden'}>
+              <span className={styles.sourcePill} tabIndex={0} role="status" aria-label={envValid ? `Verbunden mit ${hostOf(props.environmentUrl)}${lastLoaded ? `, Stand ${formatTime(lastLoaded)}` : ''}` : 'Nicht verbunden'}>
+                <span className={`${styles.envDot} ${envValid ? '' : styles.envDotOff}`} />
+                <span className={styles.sourceHost}>{envValid ? hostOf(props.environmentUrl).replace(/\.dynamics\.com$/i, '') : 'Nicht verbunden'}</span>
+                {lastLoaded && <span className={styles.sourceSep} aria-hidden="true" />}
+                {lastLoaded && <span className={styles.metaText}>Stand <b>{formatTime(lastLoaded)}</b></span>}
+              </span>
+            </TooltipHost>
             {service && (
               <TooltipHost content={inHelp ? 'Hilfe & Anleitung' : 'Hilfe & Anleitung – Erklärung zu dieser Seite'}>
                 <IconButton iconProps={{ iconName: 'Help' }} ariaLabel="Hilfe" data-help-button="1" onClick={() => openHelp(inHelp ? helpFrom : activeKey)} />
@@ -2507,25 +2599,28 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
                 <IconButton iconProps={{ iconName: 'Refresh' }} ariaLabel="Aktualisieren" onClick={refreshEverything} disabled={loading} />
               </TooltipHost>
             )}
-            {isEditMode && (
-              <DefaultButton text="Tabellen verwalten" iconProps={{ iconName: 'Table' }} onClick={() => setEditorOpen(true)} styles={{ root: { borderRadius: 6 } }} />
-            )}
-            {isEditMode && (
-              <DefaultButton text="Webpart-Einstellungen" iconProps={{ iconName: 'Settings' }} onClick={openSettings} styles={{ root: { borderRadius: 6 } }} />
+            {props.aadTokenProviderFactory && <span className={styles.headerSep} aria-hidden="true" />}
+            {props.aadTokenProviderFactory && (
+              <RoleBadge
+                status={roleStatus}
+                checking={roleChecking}
+                onRecheck={() => checkRole(true)}
+                actionsHint={isGroupMember && !!props.showActions}
+                themeVars={themeVars}
+                onManageRoles={props.showMyRoles !== false ? () => setRolesOpen(true) : undefined}
+              />
             )}
           </div>
         </header>
 
         <div className={styles.stage}>
+        {!service && editBar}
         {!coeService && renderOnboarding()}
         {coeService && !service && renderAccessGate()}
 
         {service && (
           <>
-            {renderAccessNotice()}
-
-            {showKpis && !inHelp && !inOverview && !inSecurity && !inTenant && !inCredits && !inPremium && !inUserLicenses && !inOrphans && !inLicenseOpt && !inStorage && !inMessages && !inDlp && !inPipelineHosts && <KpiStrip tables={tables} kpis={kpis} activeKey={activeKey} onSelect={setActiveKey} />}
-
+            {!useSideNav && editBar}
             {navItems.length > 0 && !useSideNav && (
               <nav className={styles.tabs} role="tablist" aria-label="Tabellen">
                 {navItems.map((n, i) => (
@@ -2558,13 +2653,26 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
                         </div>
                       );
                     })}
+                    {design.navCollapsible && !narrow && (
+                      <button type="button" className={styles.navFoot} onClick={toggleNavFold} aria-label={navRail ? 'Seitenleiste ausklappen' : 'Seitenleiste einklappen'} title={navRail ? 'Seitenleiste ausklappen' : 'Seitenleiste einklappen'}>
+                        <Icon iconName={navRail ? 'DoubleChevronRight' : 'DoubleChevronLeft'} />
+                        <span className={styles.sideItemText}>{navRail ? 'Ausklappen' : 'Seitenleiste einklappen'}</span>
+                      </button>
+                    )}
                   </nav>
                   <div className={styles.layoutMain}>
+                    {editBar}
+                    {renderPageTop()}
                     {renderMain()}
                   </div>
                 </div>
               )
-              : renderMain()}
+              : (
+                <>
+                  {renderPageTop()}
+                  {renderMain()}
+                </>
+              )}
           </>
         )}
         </div>
