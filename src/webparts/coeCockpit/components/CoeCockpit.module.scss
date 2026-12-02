@@ -76,7 +76,8 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  color: #fff;
+  /* Lesbare Schrift auf der Bedienfarbe – in „kräftigen“ SharePoint-Abschnitten ist die Bedienfarbe selbst weiß */
+  color: var(--coe-on-accent, #fff);
   font-size: 19px;
   background: linear-gradient(140deg, var(--coe-accent) 0%, var(--coe-accent-dark) 100%);
   box-shadow: 0 4px 12px var(--coe-accent-soft);

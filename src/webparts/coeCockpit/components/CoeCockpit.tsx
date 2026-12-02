@@ -2681,6 +2681,8 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
                 onShowAll={(t, q) => navigateSearch(t.key, q)}
               />
             )}
+            {/* ohne Suche (kein CoE-Zugriff) bleibt ihr Platz frei – das Motiv reicht nicht bis an die Aktionen */}
+            {!service && <span className={styles.headerSearchSpacer} aria-hidden="true" />}
           </div>
           <div className={styles.headerActions}>
             <TooltipHost content={envValid ? `CoE-Dataverse: ${props.environmentUrl}${lastLoaded ? ` · Daten von ${formatTime(lastLoaded)}` : ''}` : 'Mit keiner CoE-Umgebung verbunden'}>

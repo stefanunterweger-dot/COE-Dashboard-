@@ -1392,10 +1392,11 @@ function compoundTitle(lower: string): boolean {
  * („MSc“, „Herr“) und Klammern („(extern)“) fallen weg. Kurzformen, die auch Vornamen sind, nur an Titelstelle (vor dem ersten Namen):
  * Grade („Di“, „Ing“, „Mas“) in Großschreibung („DI“), nach einem anderen Titel oder vor mindestens zwei weiteren Namen
  * („Ing Max Mustermann“); Fakultäts-Zusätze („Phil“, „Nat“, „Med“) nur nach einem anderen Titel („Dr phil Eva Berger“) – so bleiben
- * „Phil Meyer“, „Di Wang“, „Nat Schwarz“ Vornamen. titled: vor dem ersten Namen stand ein Titel.
+ * „Phil Meyer“, „Di Wang“, „Nat Schwarz“ Vornamen. givenOnly: der Teil enthält nur Vornamen (nach dem Komma in „Nachname, Vorname“) –
+ * dann genügt ein weiterer Name („Huber, Ing Anna“ → „Anna“). titled: vor dem ersten Namen stand ein Titel.
  * Steht ein Initial („J.“) vor dem ersten Namen, ist der Vorname unsicher – dann leer.
  */
-function nameTokens(part: string): { names: string[]; titled: boolean } {
+function nameTokens(part: string, givenOnly?: boolean): { names: string[]; titled: boolean } {
   const words = part.replace(/\([^)]*\)|\[[^\]]*\]/g, ' ').split(/[\s,;]+/).filter(w => !!w);
   const fixed = (w: string): boolean => w.indexOf('.') >= 0 || NAME_TITLES.indexOf(w.toLowerCase()) >= 0 || compoundTitle(w.toLowerCase());
   const names: string[] = [];
@@ -1411,7 +1412,7 @@ function nameTokens(part: string): { names: string[]; titled: boolean } {
     const titlePos = !names.length;
     const namesAfter = words.slice(i + 1).filter(x => !fixed(x)).length;
     const degree = NAME_DEGREES.indexOf(lower) >= 0
-      && ((w.length > 1 && w === w.toUpperCase()) || (titlePos && (prevTitle || namesAfter >= 2)));
+      && ((w.length > 1 && w === w.toUpperCase()) || (titlePos && (prevTitle || namesAfter >= (givenOnly ? 1 : 2))));
     const faculty = NAME_FACULTIES.indexOf(lower) >= 0 && titlePos && prevTitle;
     if (initial || fixed(w) || degree || faculty) {
       titled = titled || titlePos;
@@ -1472,12 +1473,13 @@ export function firstNameOf(displayName: string | undefined): string {
     // nach einem Titel nur ein Wort („Dr. Müller“, „Herr Meyer“): das ist der Nachname – Begrüßung ohne Namen
     return t.titled && t.names.length < 2 ? '' : givenName(t.names);
   }
-  // „Nachname, Vorname“ – oder „Vorname Nachname, Grad“ (nach dem Komma nur Titel und Grade wie „BSc“, „BEd“, „MA“: nie der Vorname)
-  const after = nameTokens(n.substr(comma + 1)).names;
-  if (after.length && !after.every(postNominal)) {
+  // „Nachname, Vorname“ – oder „Vorname Nachname, Grad“ (nach dem Komma nur Titel und Grade wie „BSc“, „BEd“, „MA“: nie der Vorname).
+  // Grade nach dem Komma nur, wenn davor Vor- und Nachname stehen – sonst ist „Smith, JoAnn“ ein Vorname.
+  const before = nameTokens(n.substr(0, comma)).names;
+  const after = nameTokens(n.substr(comma + 1), true).names;
+  if (after.length && !(before.length >= 2 && after.every(postNominal))) {
     return givenName(after);
   }
-  const before = nameTokens(n.substr(0, comma)).names;
   return before.length >= 2 ? givenName(before) : '';
 }
 

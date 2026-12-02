@@ -173,6 +173,12 @@
   min-width: 0;
 }
 
+// Platzhalter an Stelle der Suche, wenn es keine gibt (kein CoE-Zugriff)
+.headerSearchSpacer {
+  flex: 0 1 372px;
+  min-width: 0;
+}
+
 .headerActions {
   justify-self: end;
   gap: 2px;
@@ -802,6 +808,7 @@
   }
 
   .headerMotif,
+  .headerSearchSpacer,
   .subtitle,
   .sourcePill,
   .headerSep {
