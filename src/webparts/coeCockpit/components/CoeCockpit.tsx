@@ -1,7 +1,6 @@
 import * as React from 'react';
 import { ThemeProvider, PartialTheme } from '@fluentui/react';
 import { SearchBox } from '@fluentui/react/lib/SearchBox';
-import { Dropdown } from '@fluentui/react/lib/Dropdown';
 import { ActionButton, IconButton, DefaultButton, PrimaryButton } from '@fluentui/react/lib/Button';
 import { ContextualMenuItemType, IContextualMenuItem } from '@fluentui/react/lib/ContextualMenu';
 import { MessageBar, MessageBarType } from '@fluentui/react/lib/MessageBar';
@@ -73,8 +72,8 @@ import { AccentLine, firstNameOf, greetingFor, IDesignSettings } from '../models
 import { OebbLogo } from './OebbLogo';
 import { StatusShape, shapeForTone } from './StatusShape';
 import { DesignContext, DesignDensity, IDesignContext } from './DesignContext';
-import { DataTable } from './DataTable';
-import { IKpiState, KpiStrip } from './KpiStrip';
+import { DataTable, TableFooter } from './DataTable';
+import { IKpiState, KpiStrip, useKpiFolded } from './KpiStrip';
 import { RecordPanel } from './RecordPanel';
 import { TableEditor } from './TableEditor';
 
@@ -394,6 +393,8 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
   });
   const density: DesignDensity = densityOverride || props.density || 'comfortable';
   const compact = density === 'compact';
+  /** Kennzahlenleiste eingeklappt (je Person im Browser gemerkt) */
+  const [kpiFolded, setKpiFolded] = useKpiFolded(props.instanceId);
   /** Seitenleiste eingeklappt (je Person im Browser gemerkt) */
   const navFoldKey = `coe-cockpit:nav:${props.instanceId}`;
   const [navFolded, setNavFolded] = React.useState<boolean>(() => {
@@ -463,7 +464,8 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
     () => (props.notifyAutoSend ? new MailService(props.aadHttpClientFactory) : undefined),
     [props.notifyAutoSend, props.aadHttpClientFactory]
   );
-  const accentColor = String((themeVars as { [k: string]: unknown })['--coe-accent'] || '#0f6cbd');
+  // Farbe für E-Mails und Mail-Vorschau: Bedienfarbe der hellen Arbeitsfläche (nie die aufgehellte Nacht-Variante)
+  const accentColor = design.accent || (theme && theme.palette && theme.palette.themePrimary) || '#0f6cbd';
   // Cockpit-Aktionen (Aufträge in der SharePoint-Liste, ausgeführt von einem Flow)
   const actionService = React.useMemo(
     // Auch bei ausgeschalteten Aktionen nötig: Mitgliedschaft in der Gruppe entscheidet über alle Aktions-Schaltflächen
@@ -1279,28 +1281,6 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
     );
   };
 
-  const renderPager = (): JSX.Element => {
-    const pages: number[] = [];
-    const start = Math.max(0, Math.min(safePage - 2, pageCount - 5));
-    for (let i = start; i < Math.min(pageCount, start + 5); i++) {
-      pages.push(i);
-    }
-    return (
-      <div className={styles.pager}>
-        <button type="button" className={styles.pageButton} disabled={safePage === 0} onClick={() => setPage(safePage - 1)} aria-label="Vorherige Seite">
-          <Icon iconName="ChevronLeft" />
-        </button>
-        {pages.map(p => (
-          <button key={p} type="button" className={`${styles.pageButton} ${p === safePage ? styles.pageButtonActive : ''}`} onClick={() => setPage(p)} aria-current={p === safePage ? 'page' : undefined}>
-            {p + 1}
-          </button>
-        ))}
-        <button type="button" className={styles.pageButton} disabled={safePage >= pageCount - 1} onClick={() => setPage(safePage + 1)} aria-label="Nächste Seite">
-          <Icon iconName="ChevronRight" />
-        </button>
-      </div>
-    );
-  };
 
   /** Hinweis: Bereiche außerhalb des CoE, die mit den aktuellen Rechten nicht sichtbar sind. */
   const renderAccessNotice = (): JSX.Element | null => {
@@ -1675,6 +1655,11 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
       disabled: devState.records.filter(r => r[DEV_FIELDS.state] === 'Deaktiviert').length
     }
     : undefined;
+  /** Kennzahlenleiste: zusätzliche Abweichung bei Environments („vor Sperre“) aus der bereits geladenen Auswertung */
+  const kpiEnvTable = tables.filter(t => t.logicalName === 'admin_environment')[0];
+  const kpiExtras = kpiEnvTable && devAffected && devAffected.count > 0
+    ? { [kpiEnvTable.key]: { value: devAffected.count, label: 'vor Sperre', tone: 'danger' as const, onClick: () => navigate(devTables.length ? devTables[0].key : kpiEnvTable.key) } }
+    : undefined;
 
   const renderMain = (): JSX.Element => (inHelp
     ? (
@@ -1776,6 +1761,7 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
         tables={tables}
         reloadKey={mainKey}
         devAffected={devAffected}
+        premium={props.showPremium2027 !== false ? { managedField: props.devEnvManagedField } : undefined}
         showDevEnvironments={props.showDevEnvironments}
         onOpenSecurity={props.showSecurity ? () => setActiveKey(SECURITY_KEY) : undefined}
         onNavigate={navigate}
@@ -1957,7 +1943,16 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
             <h1 className={styles.pageTitle}>{activeTable.title}</h1>
           </div>
         </div>
-        {showKpis && <KpiStrip tables={tables} kpis={kpis} activeKey={activeKey} onSelect={setActiveKey} />}
+        {showKpis && !(kpiFolded && design.kpiLayout === 'bar') && (
+          <KpiStrip
+            tables={tables}
+            kpis={kpis}
+            activeKey={activeKey}
+            onSelect={setActiveKey}
+            extras={kpiExtras}
+            onFold={design.kpiLayout === 'bar' ? () => setKpiFolded(true) : undefined}
+          />
+        )}
         <section className={styles.tableCard} aria-label={activeTable.title}>
         <div className={styles.toolbar}>
           <SearchBox
@@ -1986,6 +1981,9 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
             </button>
           )}
           <span className={styles.grow} />
+          {showKpis && kpiFolded && design.kpiLayout === 'bar' && (
+            <ActionButton className={styles.toolButton} iconProps={{ iconName: 'BarChartVertical' }} onClick={() => setKpiFolded(false)}>Kennzahlen</ActionButton>
+          )}
           <TooltipHost content={`Zeilenhöhe: ${density === 'compact' ? 'Kompakt' : density === 'standard' ? 'Standard' : 'Komfortabel'}${densityOverride ? ' – nur für Sie' : ''}`}>
             <IconButton
               iconProps={{ iconName: 'LineSpacing' }}
@@ -2102,20 +2100,15 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
         )}
 
         {!loading && filtered.length > 0 && (
-          <div className={styles.footer}>
-            <span>
-              {formatNumber(safePage * pageSize + 1)}–{formatNumber(Math.min(filtered.length, (safePage + 1) * pageSize))} von {formatNumber(filtered.length)}
-            </span>
-            <span style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-              <Dropdown
-                selectedKey={pageSize}
-                options={PAGE_SIZES.map(n => ({ key: n, text: `${n} pro Seite` }))}
-                onChange={(_e, o) => { setPageSize(o ? Number(o.key) : 25); setPage(0); }}
-                styles={{ root: { width: 130 }, title: { borderRadius: 6, height: 28, lineHeight: 26 }, caretDownWrapper: { height: 28, lineHeight: 28 } }}
-              />
-              {renderPager()}
-            </span>
-          </div>
+          <TableFooter
+            page={safePage}
+            pageCount={pageCount}
+            pageSize={pageSize}
+            pageSizes={PAGE_SIZES}
+            total={filtered.length}
+            onPage={setPage}
+            onPageSize={n => { setPageSize(n); setPage(0); }}
+          />
         )}
         </section>
       </div>
@@ -2368,6 +2361,13 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
   };
 
   /** Letzte Aufträge zur geöffneten App bzw. zum geöffneten Flow. */
+  /** Letzte erledigte Cockpit-Aktion zum geöffneten Datensatz (aus dem bereits geladenen Aktionsprotokoll) */
+  const panelLastAction = (): { code: string; label: string; date: string; by: string; reason?: string; status?: string } | undefined => {
+    const rec = actionRecord();
+    const res = panel && rec && canAct ? resourceOf(panel.table.logicalName, rec) : undefined;
+    const it = res ? (actionItems || []).filter(i => i.resourceId === res.id && i.status === 'Erledigt')[0] : undefined;
+    return it ? { code: it.action, label: ACTION_LABEL[it.action] || it.action, date: it.completedAt || it.created, by: it.requestedBy, reason: it.reason, status: it.status } : undefined;
+  };
   const panelActionHistory = (): JSX.Element | undefined => {
     const rec = actionRecord();
     const res = panel && rec && canAct ? resourceOf(panel.table.logicalName, rec) : undefined;
@@ -2699,6 +2699,7 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
           backLabel={panelStack.length > 1 ? panelStack[panelStack.length - 2].table.title : undefined}
           actions={panelActions()}
           headerExtra={panelActionHistory()}
+          lastAction={panelLastAction()}
           actionsNote={panelActionsNote()}
           actionsInfo={[panelRoleInfo(), panelEnvInfo()].filter(t => !!t).join(' ') || undefined}
           hideActions={!isGroupMember && !isEditMode}
@@ -2835,6 +2836,7 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
             themeVars={themeVars}
             accent={accentColor}
             siteAccent={(theme && theme.palette && theme.palette.themePrimary) || '#0f6cbd'}
+            siteTheme={theme}
             onDismiss={() => setSettingsOpen(false)}
           />
         )}

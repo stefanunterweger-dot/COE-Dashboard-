@@ -402,7 +402,9 @@ export function applyPreset(current: IDesignSettings, key: string): IDesignSetti
   const keep: Partial<IDesignSettings> = {
     logoUrl: current.logoUrl, logoSize: current.logoSize, headerImage: current.headerImage, pageImage: current.pageImage
   };
-  if (current.greeting) {
+  // Begrüßung nur behalten, wenn sie selbst gesetzt wurde (nicht die der bisherigen Vorlage)
+  const prev = presetByKey(current.preset);
+  if (current.greeting && (!prev || prev.values.greeting !== current.greeting)) {
     keep.greeting = current.greeting;
   }
   if (current.logo === 'custom' && current.logoUrl) {

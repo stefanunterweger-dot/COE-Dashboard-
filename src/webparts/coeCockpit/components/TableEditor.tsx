@@ -65,13 +65,14 @@ const TYPE_OPTIONS: IDropdownOption[] = [
 const TONE_OPTIONS: IDropdownOption[] = [
   { key: 'accent', text: 'Akzent' },
   { key: 'success', text: 'Grün' },
-  { key: 'warning', text: 'Gelb' },
-  { key: 'danger', text: 'Rot' },
+  { key: 'warning', text: 'Gelb (Warnung)' },
+  { key: 'serious', text: 'Orange (ernst)' },
+  { key: 'danger', text: 'Rot (kritisch)' },
   { key: 'info', text: 'Blau' },
   { key: 'neutral', text: 'Grau' }
 ];
 
-const TONES = ['accent', 'success', 'warning', 'danger', 'info', 'neutral'];
+const TONES = ['accent', 'success', 'warning', 'serious', 'danger', 'info', 'neutral'];
 
 function clone<T>(v: T): T {
   return JSON.parse(JSON.stringify(v)) as T;

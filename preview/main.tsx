@@ -118,7 +118,7 @@ const App: React.FC = () => {
     subtitle: 'Power Platform Center of Excellence',
     environmentUrl: `https://${COE_HOST}`,
     showKpis: true,
-    density: 'comfortable' as 'compact' | 'standard' | 'comfortable',
+    density: 'compact' as 'compact' | 'standard' | 'comfortable',
     pageSize: 25,
     maxRecords: 20000,
     showDefaultEnvironment: true,

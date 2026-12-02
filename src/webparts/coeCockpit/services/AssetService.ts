@@ -44,6 +44,19 @@ export function imageExtension(fileName: string): string {
   return IMAGE_TYPES[ext] ? ext : '';
 }
 
+/** Server-relativen Pfad je Segment kodieren (Dateinamen mit #, % oder Leerzeichen bleiben als Bildadresse gültig) */
+export function encodePath(path: string): string {
+  return path.split('/').map(seg => encodeURIComponent(decodeSafe(seg))).join('/');
+}
+
+function decodeSafe(seg: string): string {
+  try {
+    return decodeURIComponent(seg);
+  } catch {
+    return seg;
+  }
+}
+
 export class AssetService {
   private _folder: Promise<string> | undefined;
 
@@ -106,7 +119,8 @@ export class AssetService {
       throw new Error(res.status === 403 ? 'Keine Berechtigung zum Hochladen in „Websiteobjekte“ (Bearbeitungsrechte auf der Website nötig).' : await errorText(res));
     }
     const created = await res.json() as { ServerRelativeUrl?: string };
-    return String(created.ServerRelativeUrl || `${folder}/${name}`);
+    const rel = String(created.ServerRelativeUrl || `${folder}/${name}`);
+    return /^blob:/i.test(rel) ? rel : encodePath(rel);
   }
 
   /** Bereits hochgeladene Bilder (neueste zuerst); ohne Bibliothek bzw. Ordner eine leere Liste. Legt nichts an. */
@@ -135,6 +149,6 @@ export class AssetService {
       return [];
     }
     const j = await res.json() as { value?: { Name?: string; ServerRelativeUrl?: string; TimeLastModified?: string }[] };
-    return (j.value || []).filter(f => !!imageExtension(String(f.Name || ''))).map(f => ({ name: String(f.Name), url: String(f.ServerRelativeUrl), modified: f.TimeLastModified }));
+    return (j.value || []).filter(f => !!imageExtension(String(f.Name || ''))).map(f => ({ name: String(f.Name), url: /^blob:/i.test(String(f.ServerRelativeUrl)) ? String(f.ServerRelativeUrl) : encodePath(String(f.ServerRelativeUrl)), modified: f.TimeLastModified }));
   }
 }
