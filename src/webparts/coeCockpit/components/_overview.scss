@@ -1207,6 +1207,28 @@
   color: var(--coe-text-2);
 }
 
+// ---------- Mittlere Breiten (Webpart < 1180 px) ----------
+// Lagebild-Karte zweispaltig (Fristen als eigene Zeile darunter) – sonst überdeckt die Legende der Zusammensetzung die Fristen.
+// Steht vor dem Block „Schmal“: das Webpart trägt dort zusätzlich wM, die einspaltigen Regeln müssen gewinnen.
+.wL,
+.wM {
+  .ovLage {
+    grid-template-columns: 240px minmax(0, 1fr);
+  }
+
+  .ovLage > .ovDeadlines {
+    grid-column: 1 / -1;
+    border-top: 1px solid var(--coe-border-soft, var(--coe-border));
+    border-left: 0;
+  }
+}
+
+// Kacheln in zwei Reihen, wenn die Kachelreihe zu schmal ist (gemessen, siehe OverviewView: tilesSplit) –
+// sonst werden die Status-Wörter im Fuß abgeschnitten. Vor „Schmal“: dort gelten zwei Spalten.
+.ovLagebild .ovTiles.ovTilesSplit {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
 // ---------- Schmale Abschnitte ----------
 .narrow {
   .ovLagebild {

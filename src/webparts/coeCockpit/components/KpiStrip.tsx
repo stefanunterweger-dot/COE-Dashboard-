@@ -32,10 +32,11 @@ export interface IKpiStripProps {
   activeKey: string | undefined;
   onSelect: (key: string) => void;
   /**
-   * Klick auf die Abweichung („◆ 718 verwaist ›“): Tabelle gefiltert öffnen (Schnellfilter). Fehlt die Funktion,
-   * öffnet die Abweichung die Tabelle wie ein Klick auf die Kennzahl.
+   * Klick auf die Abweichung („◆ 718 verwaist ›“): liefert die Aktion, die die Tabelle gefiltert öffnet (Schnellfilter).
+   * Ohne Funktion oder ohne Ergebnis (kein passender Filter bekannt) ist die Abweichung nur Text – keine „anzeigen“-Aktion,
+   * ein Klick darauf öffnet die Tabelle wie ein Klick auf die Kennzahl.
    */
-  onSelectHighlight?: (key: string) => void;
+  highlightAction?: (key: string) => (() => void) | undefined;
   /** Abweichungen, die nicht aus der Tabellen-Kennzahl kommen (Schlüssel = Tabellen-Schlüssel). */
   extras?: { [key: string]: IKpiExtra | undefined };
   /** Leiste einklappen (je Person gemerkt, siehe useKpiFolded). Nur in der Darstellung „Leiste“; ohne Funktion keine Schaltfläche. */
@@ -47,8 +48,8 @@ interface IKpiView {
   loading: boolean;
   error: boolean;
   value: string;
-  /** Abweichung mit Zahl > 0 (klickbar) */
-  highlight?: { value: string; label: string; tone: Tone | undefined; onClick: () => void };
+  /** Abweichung mit Zahl > 0 (klickbar, wenn es einen passenden Filter gibt) */
+  highlight?: { value: string; label: string; tone: Tone | undefined; onClick?: () => void };
   /** ruhiger Text unter bzw. neben der Zahl */
   quiet?: string;
   /** quiet ist nur der Standardtext („Einträge gesamt“) – in der Leiste weggelassen */
@@ -68,10 +69,12 @@ function viewOf(t: ITableConfig, k: IKpiState | undefined, props: IKpiStripProps
     return view;
   }
   const kpi = t.kpi;
-  const select = (): void => (props.onSelectHighlight ? props.onSelectHighlight(t.key) : props.onSelect(t.key));
   if (kpi && kpi.highlightFilter && k.highlight !== undefined) {
     if (k.highlight > 0) {
-      view.highlight = { value: formatCount(k.highlight, k.highlightAtLeast), label: kpi.highlightLabel || '', tone: kpi.tone, onClick: select };
+      view.highlight = {
+        value: formatCount(k.highlight, k.highlightAtLeast), label: kpi.highlightLabel || '', tone: kpi.tone,
+        onClick: props.highlightAction ? props.highlightAction(t.key) : undefined
+      };
     } else {
       view.quiet = `0 ${kpi.highlightLabel || ''}`.trim();
     }
@@ -79,7 +82,7 @@ function viewOf(t: ITableConfig, k: IKpiState | undefined, props: IKpiStripProps
   }
   const extra = props.extras && props.extras[t.key];
   if (extra && extra.value > 0) {
-    view.highlight = { value: formatCount(extra.value, extra.atLeast), label: extra.label, tone: extra.tone, onClick: extra.onClick || select };
+    view.highlight = { value: formatCount(extra.value, extra.atLeast), label: extra.label, tone: extra.tone, onClick: extra.onClick };
     return view;
   }
   view.quiet = 'Einträge gesamt';
@@ -112,14 +115,33 @@ export function useKpiFolded(instanceId: string): [boolean, (folded: boolean) =>
   return [folded, set];
 }
 
-const HighlightButton: React.FC<{ h: NonNullable<IKpiView['highlight']>; className: string; title: string }> = ({ h, className, title }) => (
-  <button type="button" className={className} onClick={e => { e.stopPropagation(); h.onClick(); }} title={title} aria-label={title}>
-    <StatusShape kind={shapeForTone(h.tone)} size={9} />
-    <b className={toneClass(h.tone)}>{h.value}</b>
-    <span className={styles.ellipsis}>{h.label}</span>
-    <Icon iconName="ChevronRightSmall" className={styles.kpiChevron} />
-  </button>
-);
+/**
+ * Abweichung: mit Ziel als Schaltfläche („… anzeigen“, öffnet die Tabelle gefiltert), sonst als ruhiger Text ohne Pfeil.
+ * Der Text lässt Klicks durch – darunter liegt die Kennzahl, die die Tabelle ungefiltert öffnet.
+ * textInName: der Text steht schon im Namen der Kennzahl-Schaltfläche (Leiste) – dann für Screenreader ausgeblendet.
+ */
+const Highlight: React.FC<{ h: NonNullable<IKpiView['highlight']>; className: string; name: string; textInName?: boolean }> = ({ h, className, name, textInName }) => {
+  const onClick = h.onClick;
+  if (!onClick) {
+    const text = `${name}: ${h.value} ${h.label}`.trim();
+    return (
+      <span className={`${className} ${styles.kpiXStatic}`} title={text} aria-hidden={textInName ? true : undefined}>
+        <StatusShape kind={shapeForTone(h.tone)} size={9} />
+        <b className={toneClass(h.tone)}>{h.value}</b>
+        <span className={styles.ellipsis}>{h.label}</span>
+      </span>
+    );
+  }
+  const title = `${name}: ${h.value} ${h.label} anzeigen`;
+  return (
+    <button type="button" className={className} onClick={e => { e.stopPropagation(); onClick(); }} title={title} aria-label={title}>
+      <StatusShape kind={shapeForTone(h.tone)} size={9} />
+      <b className={toneClass(h.tone)}>{h.value}</b>
+      <span className={styles.ellipsis}>{h.label}</span>
+      <Icon iconName="ChevronRightSmall" className={styles.kpiChevron} />
+    </button>
+  );
+};
 
 export const KpiStrip: React.FC<IKpiStripProps> = props => {
   const { tables, kpis, activeKey, onSelect, onFold } = props;
@@ -144,21 +166,19 @@ export const KpiStrip: React.FC<IKpiStripProps> = props => {
                   <Icon iconName={t.icon || 'Table'} /><span className={styles.ellipsis}>{t.title}</span>
                 </span>
                 <button type="button" className={styles.kpiCellMain} aria-pressed={active} onClick={() => onSelect(t.key)}
-                  aria-label={`${t.title}: ${v.loading ? 'wird geladen' : v.value}`}>
+                  aria-label={`${t.title}: ${v.loading ? 'wird geladen' : v.value}${v.highlight && !v.highlight.onClick ? `, ${v.highlight.value} ${v.highlight.label}` : ''}`}>
                   {v.loading
                     ? <span className={`${styles.skeleton} ${styles.kpiCellSkeleton}`} />
                     : <span className={styles.kpiCellValue}>{v.value}</span>}
                 </button>
-                {v.highlight && (
-                  <HighlightButton h={v.highlight} className={styles.kpiCellX} title={`${t.title}: ${v.highlight.value} ${v.highlight.label} anzeigen`} />
-                )}
+                {v.highlight && <Highlight h={v.highlight} className={styles.kpiCellX} name={t.title} textInName={true} />}
                 {!v.highlight && v.quiet && !v.quietDefault && <span className={styles.kpiCellQuiet}>{v.quiet}</span>}
               </div>
             );
           })}
         </div>
         {onFold && (
-          <button type="button" className={styles.kpiFold} onClick={onFold} title="Kennzahlen einklappen (nur für Sie)">
+          <button type="button" className={styles.kpiFold} onClick={onFold} title="Kennzahlen einklappen (nur für Sie)" aria-expanded={true} data-kpi-fold="1">
             <Icon iconName="ChevronUpSmall" />
             <span>Einklappen</span>
           </button>
@@ -184,7 +204,7 @@ export const KpiStrip: React.FC<IKpiStripProps> = props => {
                 : <span className={styles.kpiValue}>{v.value}</span>}
             </button>
             {v.highlight
-              ? <HighlightButton h={v.highlight} className={`${styles.kpiFoot} ${styles.kpiFootButton}`} title={`${t.title}: ${v.highlight.value} ${v.highlight.label} anzeigen`} />
+              ? <Highlight h={v.highlight} className={`${styles.kpiFoot} ${styles.kpiFootButton}`} name={t.title} />
               : <div className={styles.kpiFoot}>{!v.loading && <span>{v.quiet}</span>}</div>}
           </div>
         );

@@ -201,12 +201,16 @@
 
 .wL .subtitle,
 .wL .sourceHost,
-.wL .sourceSep {
+.wL .sourceSep,
+.wM .subtitle,
+.wM .sourceHost,
+.wM .sourceSep {
   display: none;
 }
 
+// Motiv ist ausgeblendet (fällt aus dem Raster) – daher nur drei Spalten: Marke | Suche | Aktionen
 .wM .header {
-  grid-template-columns: max-content 0 minmax(180px, 1fr) max-content;
+  grid-template-columns: max-content minmax(180px, 1fr) max-content;
   gap: 12px;
 }
 
@@ -285,6 +289,12 @@
     box-shadow: none;
   }
 
+  // Fokusrahmen in Weiß – die Akzentfarbe hat auf dem dunklen bzw. farbigen Kopf zu wenig Kontrast (WCAG 1.4.11)
+  .roleBadge:focus-visible,
+  .sourcePill:focus-visible {
+    outline-color: #ffffff;
+  }
+
   .roleBadgeActive {
     color: #bff2cf;
     background-color: #14342f;
@@ -340,6 +350,12 @@
       background: rgba(0, 0, 0, 0.06);
     }
   }
+
+  // Fokusrahmen in fester dunkler Farbe (heller Kopf, unabhängig von Akzent und Abschnitt)
+  .roleBadge:focus-visible,
+  .sourcePill:focus-visible {
+    outline-color: #161b2c;
+  }
 }
 
 // ---------- Bearbeitungsleiste ----------
@@ -379,10 +395,16 @@
 }
 
 .editButton {
+  flex: none;
   height: 28px;
   padding: 0 10px;
   border-radius: var(--coe-r-6, 6px);
   font-size: 12.5px;
+
+  // Beschriftung immer einzeilig – kürzen darf nur der Hinweistext daneben (.editText)
+  :global(.ms-Button-label) {
+    white-space: nowrap;
+  }
 }
 
 // ---------- Layout ----------
@@ -679,12 +701,32 @@
 
 // ---------- Schmal ----------
 .narrow {
-  --coe-header-h: 48px;
-
+  // Kopf umbrechend (wie bis 1.22): Marke und Aktionen oben, Suche als eigene Zeile über die ganze Breite.
+  // Reicht die Breite nicht (Handy), rutschen die Aktionen samt Rollen-Abzeichen in eine eigene Zeile – nichts wird abgeschnitten.
+  // Höhe automatisch: die feste Kopfhöhe (--coe-header-h, inline am Webpart gesetzt) gilt hier ausdrücklich nicht.
   .header {
-    grid-template-columns: max-content 1fr max-content;
-    gap: 10px;
-    padding: 0 8px 0 14px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px 10px;
+    height: auto;
+    min-height: 48px;
+    padding: 8px 8px 8px 14px;
+  }
+
+  .header .brand {
+    flex: 0 1 auto;
+    min-width: 0;
+  }
+
+  .headerActions {
+    flex: 0 1 auto;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    row-gap: 6px;
+    min-width: 0;
+    margin-left: auto;
   }
 
   .headerMotif,
@@ -695,9 +737,10 @@
   }
 
   .header .globalSearch {
-    grid-column: 1 / -1;
+    flex: 1 1 100%;
     order: 5;
-    margin-bottom: 8px;
+    min-width: 0;
+    margin-bottom: 0;
   }
 
   .editBar {

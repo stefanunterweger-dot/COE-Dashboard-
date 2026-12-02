@@ -84,9 +84,28 @@ const FLOW_STATE: { [k: string]: { color: string; label: string; darkText?: bool
 };
 /** Anzeigewert „Ja“ (CoE speichert „Yes“, das Webpart zeigt deutsch an). */
 const YES = ['Ja'];
+/**
+ * Gefilterte Ziele im Handlungsbedarf und in den Kachel-Füßen: OData-Filter der Zählung und der passende Spaltenfilter der
+ * Tabelle (dieselben Filter wie die Tabellen-Schnellfilter). Auch für die Abweichungen der Kennzahlen („718 verwaist“) genutzt.
+ */
+export const QUICK_FILTERS: { [k: string]: { odata: string; columns: { [field: string]: IColumnFilter } } } = {
+  orphanApps: { odata: "cr5d5_appisorphaned eq 'Yes'", columns: { cr5d5_appisorphaned: { values: YES } } },
+  orphanFlows: { odata: "cr5d5_flowisorphaned eq 'Yes'", columns: { cr5d5_flowisorphaned: { values: YES } } },
+  suspended: { odata: "admin_flowstate eq 'Suspended'", columns: { admin_flowstate: { values: [translateValue('admin_flowstate', 'Suspended')] } } }
+};
+
+/** Spaltenfilter zu einem OData-Filter (z. B. Abweichung einer Kennzahl) – undefined, wenn keiner der bekannten Filter passt. */
+export function quickFilterFor(odata: string | undefined): { [field: string]: IColumnFilter } | undefined {
+  const norm = (odata || '').replace(/\s+/g, ' ').trim().toLowerCase();
+  const hit = Object.keys(QUICK_FILTERS).filter(k => QUICK_FILTERS[k].odata.toLowerCase() === norm)[0];
+  return hit ? QUICK_FILTERS[hit].columns : undefined;
+}
 /** Monatskürzel (österreichisch) für die Achse */
 const MONTH_AXIS = ['Jän', 'Feb', 'Mär', 'Apr', 'Mai', 'Jun', 'Jul', 'Aug', 'Sep', 'Okt', 'Nov', 'Dez'];
 const pctFmt = new Intl.NumberFormat('de-AT', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+/** Lagebild-Kacheln: Mindestbreite je Kachel für eine Reihe (darunter zwei Reihen) und Abstand (wie .ovLagebild .ovTiles) */
+const LAGE_TILE_MIN = 170;
+const LAGE_TILE_GAP = 10;
 
 /** Dringlichkeit im Lagebild (Handlungsbedarf, Kachel-Fuß, Fristen); 'ok' = nichts zu tun (Wert 0). */
 type Sev = 'crit' | 'serious' | 'warn' | 'info' | 'ok';
@@ -95,6 +114,8 @@ const SEV_SHAPE: { [k in Sev]: StatusKind } = { crit: 'crit', serious: 'serious'
 const SEV_CLASS: { [k in Sev]: string } = {
   crit: styles.ovSevCrit, serious: styles.ovSevSerious, warn: styles.ovSevWarn, info: styles.ovSevInfo, ok: styles.ovSevOk
 };
+/** Stufe als Text für Screenreader (Name der Form im Handlungsbedarf und im Kachel-Fuß) – Form und Farbe allein reichen nicht (WCAG 1.3.1). */
+const SEV_LABEL: { [k in Sev]: string } = { crit: 'kritisch', serious: 'ernst', warn: 'Warnung', info: 'Hinweis', ok: 'in Ordnung' };
 const SEV_SUM: { sev: Sev; one: string; many: string }[] = [
   { sev: 'crit', one: 'kritisch', many: 'kritisch' },
   { sev: 'serious', one: 'ernst', many: 'ernst' },
@@ -275,9 +296,9 @@ export const OverviewView: React.FC<IOverviewProps> = props => {
     if (T.makers) { guard(setTopMakers, topRecords(service, T.makers, 'admin_numberofapps', 8, ['admin_numberofapps', 'admin_numberofflows'])); } else { setTopMakers({ status: 'error' }); }
     // Handlungsbedarf
     const govQueries: { [k: string]: [ITableConfig | undefined, string] } = {
-      orphanApps: [T.apps, "cr5d5_appisorphaned eq 'Yes'"],
-      orphanFlows: [T.flows, "cr5d5_flowisorphaned eq 'Yes'"],
-      suspended: [T.flows, "admin_flowstate eq 'Suspended'"],
+      orphanApps: [T.apps, QUICK_FILTERS.orphanApps.odata],
+      orphanFlows: [T.flows, QUICK_FILTERS.orphanFlows.odata],
+      suspended: [T.flows, QUICK_FILTERS.suspended.odata],
       unused: [T.apps, `(admin_applastlaunchedon lt ${daysAgoIso(90)} or admin_applastlaunchedon eq null)`],
       guests: [T.makers, 'admin_userisguest eq true']
     };
@@ -363,6 +384,31 @@ export const OverviewView: React.FC<IOverviewProps> = props => {
     return () => { alive = false; window.clearTimeout(timer); };
   }, [lage, premiumField, service.baseUrl, props.reloadKey]);
 
+  // Lagebild-Kacheln: reicht die Breite nicht für alle Kacheln nebeneinander (je mind. LAGE_TILE_MIN px), zwei Reihen –
+  // sonst werden Bezeichnung, „neu im …“ und die Status-Wörter im Fuß („verwaist“, „gesperrt“) abgeschnitten.
+  // Gemessen wird die Kachelreihe selbst (hängt von Seitenleiste bzw. Symbolleiste ab, nicht nur von der Webpart-Breite).
+  const tilesRef = React.useRef<HTMLDivElement>(null);
+  const [tilesSplit, setTilesSplit] = React.useState<boolean>(false);
+  React.useEffect(() => {
+    const el = tilesRef.current;
+    if (!lage || !el) {
+      return;
+    }
+    const update = (): void => {
+      const n = Math.max(1, el.children.length);
+      setTilesSplit((el.getBoundingClientRect().width - LAGE_TILE_GAP * (n - 1)) / n < LAGE_TILE_MIN);
+    };
+    update();
+    const RO = (window as unknown as { ResizeObserver?: new (cb: () => void) => { observe: (e: Element) => void; disconnect: () => void } }).ResizeObserver;
+    if (RO) {
+      const ro = new RO(update);
+      ro.observe(el);
+      return () => ro.disconnect();
+    }
+    window.addEventListener('resize', update);
+    return () => window.removeEventListener('resize', update);
+  }, [lage]);
+
   /** Werte einer Reihe über 13 Monate (Apps/Flows aus dem Verlauf, übrige nachgeladen). */
   const seriesValues = (key: string): number[] | undefined => {
     if (key === 'apps' || key === 'flows') {
@@ -428,9 +474,9 @@ export const OverviewView: React.FC<IOverviewProps> = props => {
     (t ? () => onOpenRecord(t, r, pk) : undefined);
 
   // Gefilterte Ziele (dieselben Filter wie in den Tabellen-Schnellfiltern)
-  const navSuspended = nav(T.flows, { admin_flowstate: { values: [translateValue('admin_flowstate', 'Suspended')] } });
-  const navOrphanApps = nav(T.apps, { cr5d5_appisorphaned: { values: YES } });
-  const navOrphanFlows = nav(T.flows, { cr5d5_flowisorphaned: { values: YES } });
+  const navSuspended = nav(T.flows, QUICK_FILTERS.suspended.columns);
+  const navOrphanApps = nav(T.apps, QUICK_FILTERS.orphanApps.columns);
+  const navOrphanFlows = nav(T.flows, QUICK_FILTERS.orphanFlows.columns);
   const navUnused = nav(T.apps, { admin_applastlaunchedon: { date: 'older90' } });
   const navGuests = nav(T.makers, { admin_userisguest: { values: ['Ja'] } });
 
@@ -859,8 +905,9 @@ export const OverviewView: React.FC<IOverviewProps> = props => {
   const envFoot: TileFoot = props.showDevEnvironments
     ? !props.devAffected ? { kind: 'loading' }
       : props.devAffected.count > 0
-        ? { kind: 'status', sev: devDl.severity, count: props.devAffected.count, text: `von ${devPhase} betroffen`, onClick: () => onNavigate('devenv:affected') }
-        : { kind: 'quiet', text: `keine von der ${devPhase} betroffen` }
+        // kurz wie in der Kennzahlenleiste („14 vor Sperre“) – passt auch in schmale Kacheln ohne Abschneiden
+        ? { kind: 'status', sev: devDl.severity, count: props.devAffected.count, text: `vor ${devPhase}`, onClick: () => onNavigate('devenv:affected') }
+        : { kind: 'quiet', text: `keine vor ${devPhase}` }
     : prodCount !== undefined ? { kind: 'quiet', text: `${formatNumber(prodCount)} Produktion` } : { kind: 'quiet', text: 'Alle anzeigen' };
   const makerTrend = complete(seriesValues('makers'));
   const upSub = (n: number | undefined): React.ReactNode =>
@@ -981,7 +1028,7 @@ export const OverviewView: React.FC<IOverviewProps> = props => {
       </section>
 
       {/* ---------- Kennzahl-Kacheln (Kachel ungefiltert, Fuß gefiltert) ---------- */}
-      <div className={styles.ovTiles}>
+      <div ref={tilesRef} className={`${styles.ovTiles} ${tilesSplit ? styles.ovTilesSplit : ''}`}>
         {lageTiles.map(t => {
           const s = counts[t.key];
           const v = s && s.data;
@@ -1004,7 +1051,7 @@ export const OverviewView: React.FC<IOverviewProps> = props => {
               </button>
               {f.kind === 'status' && (
                 <button type="button" className={`${styles.ovTileStatus} ${styles.ovTileStatusLink} ${SEV_CLASS[f.sev]}`} onClick={f.onClick} disabled={!f.onClick} title={`${formatNumber(f.count)}${f.atLeast ? '+' : ''} ${f.text}`}>
-                  <StatusShape kind={SEV_SHAPE[f.sev]} size={9} />
+                  <StatusShape kind={SEV_SHAPE[f.sev]} size={9} title={SEV_LABEL[f.sev]} />
                   <b className={styles.ovSevInk}>{formatNumber(f.count)}{f.atLeast ? '+' : ''}</b>
                   <span className={styles.ovTileStatusText}>{f.text}</span>
                   <Icon iconName="ChevronRightSmall" className={styles.ovTileChev} />
@@ -1036,7 +1083,7 @@ export const OverviewView: React.FC<IOverviewProps> = props => {
             {sortedGov.map(({ g, sev }) => (
               <li key={g.key}>
                 <button type="button" className={`${styles.govItem} ${SEV_CLASS[sev]}`} onClick={g.onClick} disabled={!g.onClick}>
-                  <span className={styles.govShape}><StatusShape kind={SEV_SHAPE[sev]} size={14} /></span>
+                  <span className={styles.govShape}><StatusShape kind={SEV_SHAPE[sev]} size={14} title={SEV_LABEL[sev]} /></span>
                   <span className={styles.govText}>
                     <span className={styles.govLabel}>{g.label}</span>
                     <span className={styles.govHint}>{g.hint}</span>

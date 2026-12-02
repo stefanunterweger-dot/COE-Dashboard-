@@ -1,7 +1,7 @@
 import * as React from 'react';
 import { ThemeProvider, PartialTheme } from '@fluentui/react';
 import { SearchBox } from '@fluentui/react/lib/SearchBox';
-import { ActionButton, IconButton, DefaultButton, PrimaryButton } from '@fluentui/react/lib/Button';
+import { ActionButton, IButton, IconButton, DefaultButton, PrimaryButton } from '@fluentui/react/lib/Button';
 import { ContextualMenuItemType, IContextualMenuItem } from '@fluentui/react/lib/ContextualMenu';
 import { MessageBar, MessageBarType } from '@fluentui/react/lib/MessageBar';
 import { TooltipHost } from '@fluentui/react/lib/Tooltip';
@@ -18,7 +18,7 @@ import { buildDefaultEnvironmentTables, DEFAULT_ENV_PREFIX, isDefaultEnvKey } fr
 import { buildDevEnvTable, DEV_ENV_DEADLINES, DEV_ENV_KEY, DEV_FIELDS, loadAffectedEnvironments, NOTIFIED, RECOMMENDATION } from '../models/devEnvironments';
 import { OVERVIEW_KEY } from '../models/overview';
 import { buildPipelineTables, GROUP_ALM, PIPELINE_KEY_PREFIX } from '../models/pipelines';
-import { OverviewView } from './OverviewView';
+import { OverviewView, quickFilterFor } from './OverviewView';
 import { SECURITY_KEY, SecurityView } from './SecurityView';
 import { TENANT_KEY, TenantSettingsView } from './TenantSettingsView';
 import HelpView, { HELP_KEY, IHelpNavItem } from './HelpView';
@@ -67,6 +67,7 @@ import {
   displayValue, downloadText, formatCount, formatNumber, formatTime, hostOf, isValidEnvironmentUrl, ppacEnvironmentUrl, sortValue, toCsv
 } from '../utils/format';
 import { describeFilter, IColumnFilter, isFilterActive, matchesFilter } from '../utils/filters';
+import { devEnvDeadline } from '../models/deadlines';
 import { buildDesignTheme } from './themeVars';
 import { AccentLine, firstNameOf, greetingFor, IDesignSettings } from '../models/design';
 import { OebbLogo } from './OebbLogo';
@@ -395,6 +396,29 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
   const compact = density === 'compact';
   /** Kennzahlenleiste eingeklappt (je Person im Browser gemerkt) */
   const [kpiFolded, setKpiFolded] = useKpiFolded(props.instanceId);
+  /** Tastaturfokus nach dem Ein-/Ausklappen der Kennzahlen: die gedrückte Schaltfläche verschwindet, der Fokus geht zur Gegen-Schaltfläche */
+  const kpiFocusRef = React.useRef<'fold' | 'unfold' | undefined>(undefined);
+  const kpiToggleRef = React.useRef<IButton>(null);
+  React.useEffect(() => {
+    const target = kpiFocusRef.current;
+    kpiFocusRef.current = undefined;
+    if (target === 'fold') {
+      if (kpiToggleRef.current) {
+        kpiToggleRef.current.focus();
+      }
+    } else if (target === 'unfold') {
+      const el = rootRef.current && rootRef.current.querySelector<HTMLElement>('[data-kpi-fold]');
+      if (el) {
+        el.focus();
+      }
+    }
+  }, [kpiFolded]);
+  /** „Aktionen für Auswahl“ in der Auswahlleiste (Fokusziel nach „Alle … auswählen“) */
+  const bulkActionsRef = React.useRef<IButton>(null);
+  /** Fokus erst nach dem nächsten Aufbau setzen (das Ziel entsteht bzw. bleibt erst nach der Zustandsänderung). */
+  const focusLater = (fn: () => void): void => {
+    window.setTimeout(fn, 0);
+  };
   /** Seitenleiste eingeklappt (je Person im Browser gemerkt) */
   const navFoldKey = `coe-cockpit:nav:${props.instanceId}`;
   const [navFolded, setNavFolded] = React.useState<boolean>(() => {
@@ -1655,11 +1679,28 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
       disabled: devState.records.filter(r => r[DEV_FIELDS.state] === 'Deaktiviert').length
     }
     : undefined;
-  /** Kennzahlenleiste: zusätzliche Abweichung bei Environments („vor Sperre“) aus der bereits geladenen Auswertung */
+  /**
+   * Kennzahlenleiste: zusätzliche Abweichung bei Environments aus der bereits geladenen Auswertung –
+   * bis zur Sperre „vor Sperre“, danach „vor Löschung“ (wie Übersicht und Banner der Ansicht).
+   */
   const kpiEnvTable = tables.filter(t => t.logicalName === 'admin_environment')[0];
   const kpiExtras = kpiEnvTable && devAffected && devAffected.count > 0
-    ? { [kpiEnvTable.key]: { value: devAffected.count, label: 'vor Sperre', tone: 'danger' as const, onClick: () => navigate(devTables.length ? devTables[0].key : kpiEnvTable.key) } }
+    ? {
+      [kpiEnvTable.key]: {
+        value: devAffected.count, label: devEnvDeadline().key === 'devDelete' ? 'vor Löschung' : 'vor Sperre', tone: 'danger' as const,
+        onClick: () => navigate(devTables.length ? devTables[0].key : kpiEnvTable.key)
+      }
+    }
     : undefined;
+  /**
+   * Abweichung einer Kennzahl („718 verwaist“): Tabelle mit passendem Spaltenfilter öffnen (dieselben Filter wie die Kacheln der
+   * Übersicht). Ist zum OData-Filter der Kennzahl kein Spaltenfilter bekannt (eigene Kennzahl), bleibt die Abweichung reiner Text.
+   */
+  const kpiHighlightAction = (key: string): (() => void) | undefined => {
+    const t = tables.filter(x => x.key === key)[0];
+    const f = t && t.kpi ? quickFilterFor(t.kpi.highlightFilter) : undefined;
+    return f ? () => navigate(key, f) : undefined;
+  };
 
   const renderMain = (): JSX.Element => (inHelp
     ? (
@@ -1935,22 +1976,27 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
         </div>
       );
     }
+    // Default Environment und „Betroffen ab 15.12.“ haben ein eigenes Banner: kein Seitentitel der Mandanten-Tabelle, keine Mandanten-Kennzahlen
+    const special = !!inDefaultView || !!inDevView;
     return (
       <div className={styles.pageMain}>
-        <div className={styles.pageHead}>
-          <div className={styles.pageHeadText}>
-            {activeTable.group && <div className={styles.crumb}>{activeTable.group}<Icon iconName="ChevronRightSmall" /></div>}
-            <h1 className={styles.pageTitle}>{activeTable.title}</h1>
+        {!special && (
+          <div className={styles.pageHead}>
+            <div className={styles.pageHeadText}>
+              {activeTable.group && <div className={styles.crumb}>{activeTable.group}<Icon iconName="ChevronRightSmall" /></div>}
+              <h1 className={styles.pageTitle}>{activeTable.title}</h1>
+            </div>
           </div>
-        </div>
-        {showKpis && !(kpiFolded && design.kpiLayout === 'bar') && (
+        )}
+        {showKpis && !special && !(kpiFolded && design.kpiLayout === 'bar') && (
           <KpiStrip
             tables={tables}
             kpis={kpis}
             activeKey={activeKey}
             onSelect={setActiveKey}
+            highlightAction={kpiHighlightAction}
             extras={kpiExtras}
-            onFold={design.kpiLayout === 'bar' ? () => setKpiFolded(true) : undefined}
+            onFold={design.kpiLayout === 'bar' ? () => { kpiFocusRef.current = 'fold'; setKpiFolded(true); } : undefined}
           />
         )}
         <section className={styles.tableCard} aria-label={activeTable.title}>
@@ -1981,8 +2027,9 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
             </button>
           )}
           <span className={styles.grow} />
-          {showKpis && kpiFolded && design.kpiLayout === 'bar' && (
-            <ActionButton className={styles.toolButton} iconProps={{ iconName: 'BarChartVertical' }} onClick={() => setKpiFolded(false)}>Kennzahlen</ActionButton>
+          {showKpis && !special && kpiFolded && design.kpiLayout === 'bar' && (
+            <ActionButton className={styles.toolButton} iconProps={{ iconName: 'BarChartVertical' }} componentRef={kpiToggleRef} aria-expanded={false}
+              title="Kennzahlen ausklappen (nur für Sie)" onClick={() => { kpiFocusRef.current = 'unfold'; setKpiFolded(false); }}>Kennzahlen</ActionButton>
           )}
           <TooltipHost content={`Zeilenhöhe: ${density === 'compact' ? 'Kompakt' : density === 'standard' ? 'Standard' : 'Komfortabel'}${densityOverride ? ' – nur für Sie' : ''}`}>
             <IconButton
@@ -2038,12 +2085,29 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
             <span><b>{formatNumber(bulkRows.length)}</b> von {formatNumber(filtered.length)} ausgewählt</span>
             {bulkRows.length < filtered.length && (
               <button type="button" className={styles.textButton} disabled={!filtered.length}
-                onClick={() => setBulkSel(prev => { const n = { ...prev }; filtered.forEach(r => { const k = bulkKey(r); if (k) { n[k] = true; } }); return n; })}>
+                onClick={() => {
+                  setBulkSel(prev => { const n = { ...prev }; filtered.forEach(r => { const k = bulkKey(r); if (k) { n[k] = true; } }); return n; });
+                  // die Schaltfläche verschwindet danach – Fokus auf „Aktionen für Auswahl“, damit er nicht an den Seitenanfang fällt
+                  // (ist sie gesperrt, auf die nächste bedienbare Schaltfläche der Leiste)
+                  focusLater(() => {
+                    if (bulkActionsRef.current) {
+                      bulkActionsRef.current.focus();
+                    }
+                    const bar = rootRef.current && rootRef.current.querySelector<HTMLElement>('[data-bulk-bar]');
+                    if (bar && !bar.contains(document.activeElement)) {
+                      const next = bar.querySelector<HTMLElement>('button:not([disabled])');
+                      if (next) {
+                        next.focus();
+                      }
+                    }
+                  });
+                }}>
                 Alle {formatNumber(filtered.length)} gefilterten auswählen
               </button>
             )}
             <span className={styles.grow} />
             <PrimaryButton
+              componentRef={bulkActionsRef}
               text={bulkLoading ? 'Auswahl wird geprüft …' : `Aktionen für Auswahl (${formatNumber(bulkRows.length)})`}
               iconProps={{ iconName: 'LightningBolt' }}
               disabled={bulkLoading || !actionService}
@@ -2052,7 +2116,16 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
               className={styles.bulkPrimary}
             />
             <TooltipHost content="Auswahl aufheben">
-              <IconButton iconProps={{ iconName: 'Cancel' }} ariaLabel="Auswahl aufheben" onClick={() => setBulkSel({})} />
+              <IconButton iconProps={{ iconName: 'Cancel' }} ariaLabel="Auswahl aufheben" onClick={() => {
+                setBulkSel({});
+                // die Leiste verschwindet – Fokus auf „Alle auf dieser Seite auswählen“ der Tabelle
+                focusLater(() => {
+                  const el = rootRef.current && rootRef.current.querySelector<HTMLElement>('[data-select-page]');
+                  if (el) {
+                    el.focus();
+                  }
+                });
+              }} />
             </TooltipHost>
           </div>
         )}
@@ -2368,6 +2441,22 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
     const it = res ? (actionItems || []).filter(i => i.resourceId === res.id && i.status === 'Erledigt')[0] : undefined;
     return it ? { code: it.action, label: ACTION_LABEL[it.action] || it.action, date: it.completedAt || it.created, by: it.requestedBy, reason: it.reason, status: it.status } : undefined;
   };
+  /**
+   * Auftrag, der den aktuellen Zustand gesetzt hat (Quarantäne bzw. Environment deaktiviert) – für die Ursachen-Box, auch wenn
+   * danach andere Aktionen liefen. Gilt nur, wenn danach nicht schon das Gegenteil (Aufheben bzw. Aktivieren) erledigt wurde.
+   */
+  const panelStateAction = (): { code: string; label: string; date: string; by: string; reason?: string; status?: string } | undefined => {
+    const pair: ActionCode[] | undefined = !panel ? undefined
+      : panel.table.logicalName === 'admin_app' ? ['quarantine', 'unquarantine']
+        : panel.table.logicalName === 'admin_environment' ? ['envdisable', 'envenable'] : undefined;
+    const rec = actionRecord();
+    const res = pair && panel && rec && canAct ? resourceOf(panel.table.logicalName, rec) : undefined;
+    // Liste ist nach Zeit absteigend sortiert: erster passender Eintrag = jüngster
+    const it = res && pair ? (actionItems || []).filter(i => i.resourceId === res.id && i.status === 'Erledigt' && pair.indexOf(i.action) >= 0)[0] : undefined;
+    return it && pair && it.action === pair[0]
+      ? { code: it.action, label: ACTION_LABEL[it.action] || it.action, date: it.completedAt || it.created, by: it.requestedBy, reason: it.reason, status: it.status }
+      : undefined;
+  };
   const panelActionHistory = (): JSX.Element | undefined => {
     const rec = actionRecord();
     const res = panel && rec && canAct ? resourceOf(panel.table.logicalName, rec) : undefined;
@@ -2464,6 +2553,17 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
   /** Seitenleiste als schmale Symbolleiste (eingeklappt) */
   const navRail = design.navCollapsible && navFolded && useSideNav && !narrow;
 
+  /**
+   * Name des Reiters immer ausdrücklich (auch in der eingeklappten Leiste, wo nur das Symbol und ggf. der Hinweis-Punkt
+   * zu sehen sind): Titel, Zahl, Hinweis, Sperre – sonst würde z. B. nur „718 verwaist“ vorgelesen.
+   */
+  const navItemName = (n: INavItem): string => [
+    n.title,
+    n.count !== undefined ? (n.danger ? `${n.count} betroffen` : n.count) : '',
+    n.hint ? n.hint.label : '',
+    n.locked ? 'kein Zugriff (Adminrolle aktivieren)' : ''
+  ].filter(x => !!x).join(', ');
+
   const renderNavItem = (n: INavItem, side: boolean): JSX.Element => (
     <button
       key={n.key}
@@ -2473,7 +2573,7 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
       className={side ? `${styles.sideItem} ${n.active ? styles.sideItemActive : ''}` : `${styles.tab} ${n.active ? styles.tabActive : ''}`}
       onClick={n.onClick}
       title={n.locked ? `${n.title} – kein Zugriff (Adminrolle aktivieren)` : `${n.title}${n.count !== undefined && navRail ? ` · ${n.count}` : ''}`}
-      aria-label={n.danger && n.count !== undefined ? `${n.title}, ${n.count} betroffen` : undefined}
+      aria-label={navItemName(n)}
     >
       <Icon iconName={n.locked ? 'Lock' : n.icon} className={side ? styles.sideItemIcon : styles.tabIcon} />
       <span className={side ? styles.sideItemText : undefined}>{n.title}</span>
@@ -2637,18 +2737,23 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
                 <div className={styles.layout}>
                   <nav className={styles.sideNav} role="tablist" aria-label="Tabellen" aria-orientation="vertical">
                     {navGroups.map(g => {
-                      const isCollapsed = !!collapsedGroups[g.name] && !g.items.some(n => n.active);
+                      // Eingeklappte Leiste: Gruppen immer offen (der Gruppenkopf ist dort nur eine Trennlinie, nicht bedienbar)
+                      const isCollapsed = !navRail && !!collapsedGroups[g.name] && !g.items.some(n => n.active);
                       return (
                         <div key={g.name} className={styles.sideGroup}>
-                          <button
-                            type="button"
-                            className={styles.sideGroupHead}
-                            aria-expanded={!isCollapsed}
-                            onClick={() => setCollapsedGroups(prev => ({ ...prev, [g.name]: !isCollapsed }))}
-                          >
-                            <span>{g.name}</span>
-                            <Icon iconName={isCollapsed ? 'ChevronDown' : 'ChevronUp'} />
-                          </button>
+                          {navRail
+                            ? <div className={styles.sideGroupHead} aria-hidden="true" />
+                            : (
+                              <button
+                                type="button"
+                                className={styles.sideGroupHead}
+                                aria-expanded={!isCollapsed}
+                                onClick={() => setCollapsedGroups(prev => ({ ...prev, [g.name]: !isCollapsed }))}
+                              >
+                                <span>{g.name}</span>
+                                <Icon iconName={isCollapsed ? 'ChevronDown' : 'ChevronUp'} />
+                              </button>
+                            )}
                           {!isCollapsed && g.items.map(n => renderNavItem(n, true))}
                         </div>
                       );
@@ -2700,6 +2805,7 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
           actions={panelActions()}
           headerExtra={panelActionHistory()}
           lastAction={panelLastAction()}
+          stateAction={panelStateAction()}
           actionsNote={panelActionsNote()}
           actionsInfo={[panelRoleInfo(), panelEnvInfo()].filter(t => !!t).join(' ') || undefined}
           hideActions={!isGroupMember && !isEditMode}

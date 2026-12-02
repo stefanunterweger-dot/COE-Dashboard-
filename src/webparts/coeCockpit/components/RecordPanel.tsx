@@ -54,6 +54,11 @@ export interface IRecordPanelProps {
    * Liefert die Ursache in der Ursachen-Box („In Quarantäne seit …“) und die Fußzeile „Letzte Aktion“.
    */
   lastAction?: { code: string; label: string; date: string; by: string; reason?: string; status?: string };
+  /**
+   * Optional: der Eintrag im Aktionsprotokoll, der den aktuellen Zustand gesetzt hat (Quarantäne bzw. Environment deaktiviert) –
+   * auch wenn danach schon andere Aktionen liefen. Liefert „seit …“, wer und warum in der Ursachen-Box.
+   */
+  stateAction?: { code: string; label: string; date: string; by: string; reason?: string; status?: string };
 }
 
 // ---------- Kennzahlband, Ursachen-Box, empfohlene Aktion ----------
@@ -272,8 +277,10 @@ export const RecordPanel: React.FC<IRecordPanelProps> = props => {
     }
     // „Gesperrt“ setzt Microsoft (nicht das Cockpit) – dafür gibt es keinen passenden Auftrag im Aktionsprotokoll
     const code = quarantined ? 'quarantine' : envDisabled ? 'envdisable' : '';
-    const fromLog = code && last && last.code === code ? last : undefined;
-    const since = fromLog && lastDate ? ` seit ${formatDate(lastDate)}` : '';
+    const state = props.stateAction;
+    const fromLog = !code ? undefined : state && state.code === code ? state : last && last.code === code ? last : undefined;
+    const fromLogDate = fromLog ? toDate(fromLog.date) : undefined;
+    const since = fromLogDate ? ` seit ${formatDate(fromLogDate)}` : '';
     const dlp = displayValue(record, 'admin_dlppoliciesviolated');
     const cause = fromLog
       ? `Laut Aktionsprotokoll: ${fromLog.label}${fromLog.by ? ` durch ${fromLog.by}` : ''}${fromLog.reason ? ` – „${fromLog.reason}“` : ''}.`
