@@ -572,37 +572,59 @@ Das Cockpit prüft den Zugriff beim Start und zeigt vorab, welche Bereiche gerad
 | Spalte mit dem Managed-Status | Auswahlliste mit den Spalten der CoE-Environment-Tabelle. Standard: **automatisch erkennen** |
 | Default Environment | Auswahlliste mit allen Umgebungen aus dem CoE-Inventar. Standard: **automatisch erkennen** (Umgebungstyp „Default“) |
 | Tabellen | Über den Tabellen-Editor (Button im Eigenschaftenbereich oder „Tabellen verwalten“ im Bearbeitungsmodus) |
-| Design | Webpart-Einstellungen → **„Design“** (siehe unten): Vorlage, Logo, Farben, Kopfbereich, Navigation, Hintergrund, Karten, Ecken, Schrift |
+| Design | Webpart-Einstellungen → **„Design“** (siehe unten): Vorlagen (Standard „ÖBB Leitstand“), Farben & Kontrast, Logo, Kopf, Navigation, Tabellen, Form, Schrift |
 | Titel / Untertitel | Überschrift des Webparts |
 | Kennzahlen anzeigen | Kennzahlen-Leiste ein-/ausblenden |
-| Zeilenhöhe | Normal oder kompakt (Benutzer können zusätzlich selbst umschalten) |
+| Zeilenhöhe | Kompakt 32, Standard 40 oder Komfortabel 44 px (jede Person kann in der Tabelle für sich umstellen) |
 | Einträge pro Seite | 10, 25, 50 oder 100 |
 | Maximale Anzahl geladener Einträge | 1.000 – 50.000 pro Tabelle (Standard 20.000) |
 
-### Design (Logo, Farben, Hintergrundbilder)
+### Design (Vorlagen, Farben, Logo)
 
-Webpart-Einstellungen (Bearbeitungsmodus) → **„Design“**. Alle Änderungen sind sofort sichtbar und werden mit der Seite gespeichert
-(„Erneut veröffentlichen“). Oben zeigt eine Mini-Vorschau das aktuelle Design.
+Webpart-Einstellungen (Bearbeitungsmodus) → **„Design“**. Änderungen sind sofort sichtbar und werden mit der Seite gespeichert
+(„Erneut veröffentlichen“). Standard ist **„ÖBB Leitstand“** – auch für bestehende Seiten ohne gespeichertes Design.
 
-- **Vorlagen:** SharePoint-Standard, ÖBB Rot, ÖBB Banner (Schienen-Muster), Nachtblau, Glas, Graphit, Petrol. Eine Vorlage setzt Farben,
-  Kopf, Navigation, Hintergrund und Form auf einmal – **Logo und eigene Bilder bleiben erhalten**. Danach ist jeder Wert einzeln änderbar
-  (das Design gilt dann als „angepasst“); „Auf Standard zurücksetzen“ führt zurück (das Logo bleibt).
-- **Logo:** „Hochladen“ legt das Bild in der Bibliothek **„Websiteobjekte“** der Website im Ordner **„CoE Cockpit“** ab (PNG, JPG, GIF,
-  SVG, WebP, max. 5 MB; Bearbeitungsrechte auf der Website nötig). Bereits hochgeladene Bilder stehen in einer Auswahlliste; alternativ eine
-  https-Adresse oder einen Pfad der Website eintragen. Größe (klein bis sehr groß) und Fläche dahinter (automatisch = weiß auf farbigem Kopf).
-  Das offizielle Firmenlogo bitte aus dem eigenen Brand-Bereich hochladen – im Paket ist kein Logo enthalten.
-- **Farbe:** Akzentfarbe für Schaltflächen, Markierungen und Auswahl – aus Farbfeldern wählen (u. a. ÖBB-Rot) oder „Eigene Farbe …“;
-  das Farbfeld mit dem Haus-Symbol übernimmt wieder die Farbe des SharePoint-Themes.
-- **Kopfbereich:** Hell, Akzentfarbe, Farbverlauf, Verlauf mit Muster (Polarlicht, Wellen, Schienen, Netz, Punkte, Raster – in den
-  gewählten Farben erzeugt), eigenes Bild (mit Abdunkeln für lesbare Schrift) oder „Auf Hintergrund“; Höhe kompakt/normal/Banner,
-  optional eine Linie in Akzentfarbe. Schrift und Schaltflächen werden auf dunklen Flächen automatisch hell.
-- **Navigation:** Hellgrau, Weiß, Dunkel, Akzentfarbe oder Glas.
-- **Hintergrund:** Farbe, Muster oder eigenes Bild über die ganze Fläche (am Bildschirm fixiert); die Inhalte liegen dann als Karte darüber.
-- **Form und Schrift:** Karten flach, mit Schatten oder als Glas; Ecken eckig, leicht abgerundet oder rund; Schrift Segoe UI,
-  Segoe UI Variable, Aptos, Arial, Verdana oder Georgia (nur Schriften, die auf den Geräten vorhanden sind – kein Download).
+**Grundidee „Leitstand“:** ein L-förmiger Rahmen in ÖBB-Nachtblau (Kopf + Seitenleiste), eine ruhige, kühle Arbeitsfläche und klare
+Farbrollen, die sich nie mischen:
+- **Markenfarbe** (ÖBB-Rot) nur als Signal: Wortmarke, aktive Stelle in der Navigation, Signallinie – nie Schaltfläche, nie Status.
+- **Bedienfarbe** (Leitblau) für Links, Auswahl, Fokus und die Hauptschaltfläche.
+- **Status** mit eigener Farbe **und Form** (● ok, ▲ Warnung, ◆ ernst, ⬢ kritisch, ⓘ Hinweis) und Text; mit „Nur Abweichungen farbig“
+  bleiben normale Werte ruhig, nur Abweichungen werden zu farbigen Marken.
 
-Gespeichert wird alles in der Webpart-Eigenschaft `design`; Bilder nur als Adresse (keine Bilddaten in der Seite). Bildadressen werden
-geprüft (nur https bzw. Pfade der Website).
+**Vorlagen** (alle danach frei änderbar; Logo, eigene Bilder und Begrüßung bleiben beim Wechsel erhalten):
+
+| Vorlage | Charakter |
+|---|---|
+| **ÖBB Leitstand** (Standard) | Nachtblauer Rahmen, Gleisbild-Motiv im Kopf, dichte Tabellen (32 px), Kennzahlen als Leiste, „Lagebild“ auf der Übersicht |
+| **ÖBB Leitstand Nacht** | wie Leitstand, dunkle Arbeitsfläche für lange Sitzungen |
+| **ÖBB Corporate** | ruhig und hell: Rahmen im Kopf, helle Navigation, Kacheln mit Schatten, Begrüßung „Servus, {vorname}!“ |
+| **ÖBB Analytics** | starke Übersicht mit Kennzahl-Banner und Kacheln, Hinweis-Punkte in der Navigation |
+| **SharePoint-Standard** | Farben und Schrift aus dem Theme der Website, ohne Marke |
+| Weitere Vorlagen | ÖBB Rot, ÖBB Banner, Nachtblau, Glas, Graphit, Petrol (ältere Vorlagen, bleiben für bestehende Seiten erhalten) |
+
+**Einstellungen im Bereich „Design“:**
+- **Farben & Kontrast:** Markenfarbe, Bedienfarbe (oder Farbe des SharePoint-Themes), Rahmenfarbe für Kopf und Navigation, Arbeitsfläche
+  *Hell* (dunkle SharePoint-Abschnitte automatisch *Nacht*), *Nacht* oder *Wie SharePoint-Theme*. Alle Neutral-, Rahmen- und
+  Statusfarben werden daraus abgeleitet und gegen **WCAG 2.1 AA** abgesichert; ein Prüfkasten zeigt die tatsächlichen Kontrastwerte –
+  zu helle Wunschfarben werden automatisch nachgedunkelt.
+- **Kopfbereich:** Logo (**ÖBB-Wortmarke** – automatisch Weiß auf dunklem bzw. ÖBB-Rot auf hellem Grund –, eigenes Logo per Upload,
+  Symbol oder kein Logo), Höhe (Kompakt 44 / Normal 56 / Groß 80 px), Motiv (Gleisbild, Streckennetz, Punkte oder ohne) mit Stärke,
+  Signallinie (aus, über der Navigation, volle Breite), optionale Begrüßung mit `{vorname}`.
+- **Navigation & Tabellen:** Seitenleiste in Rahmenfarbe, hell oder weiß, einklappbar (je Person gemerkt), optional Hinweis-Punkte;
+  Zeilenhöhe Kompakt 32 / Standard 40 / Komfortabel 44 px (jede Person kann sie in der Tabelle für sich umstellen); Statusfarben;
+  Zebrastreifen; Kennzahlen als Leiste, Kacheln oder aus; Übersicht als Lagebild oder Farbbanner.
+- **Form & Schrift:** Ecken eckig, knapp, weich oder rund; Karten mit Rahmen oder Schatten; Schrift (ÖBB-Hausschrift Frutiger Next, wenn
+  auf den Geräten installiert, sonst Segoe UI; oder die Schrift der Website).
+- **Erweitert:** ältere Kopf-Stile (Farbverlauf, Muster, eigenes Kopfbild), Seitenhintergrund (Farbe, Muster, Bild), Glas-Karten.
+
+**Bilder** (eigenes Logo, Kopf- oder Hintergrundbild): „Hochladen“ legt sie in der Bibliothek **„Websiteobjekte“** der Website im Ordner
+**„CoE Cockpit“** ab (PNG, JPG, GIF, SVG, WebP, max. 5 MB; Bearbeitungsrechte auf der Website nötig); bereits hochgeladene Bilder stehen in
+einer Auswahlliste; alternativ eine https-Adresse oder einen Pfad der Website eintragen. Adressen werden streng geprüft.
+
+**ÖBB-Wortmarke:** Vektor aus [Simple Icons](https://simpleicons.org) (CC0), dort nach der offiziellen ÖBB-Logo-Seite nachgezeichnet;
+die Marke gehört den ÖBB. Sie erscheint nur in ÖBB-Rot oder Weiß.
+
+Gespeichert wird alles in der Webpart-Eigenschaft `design` (Zeilenhöhe in `density`); Bilder nur als Adresse.
 
 ### Tabellen-Konfiguration (JSON)
 
