@@ -2573,7 +2573,7 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
           ) : <span />}
           <div className={styles.headerActions}>
             <TooltipHost content={envValid ? `CoE-Dataverse: ${props.environmentUrl}${lastLoaded ? ` · Daten von ${formatTime(lastLoaded)}` : ''}` : 'Mit keiner CoE-Umgebung verbunden'}>
-              <span className={styles.sourcePill} tabIndex={0} role="status" aria-label={envValid ? `Verbunden mit ${hostOf(props.environmentUrl)}${lastLoaded ? `, Stand ${formatTime(lastLoaded)}` : ''}` : 'Nicht verbunden'}>
+              <span className={styles.sourcePill} tabIndex={0} role="group" aria-label="Datenquelle">
                 <span className={`${styles.envDot} ${envValid ? '' : styles.envDotOff}`} />
                 <span className={styles.sourceHost}>{envValid ? hostOf(props.environmentUrl).replace(/\.dynamics\.com$/i, '') : 'Nicht verbunden'}</span>
                 {lastLoaded && <span className={styles.sourceSep} aria-hidden="true" />}
