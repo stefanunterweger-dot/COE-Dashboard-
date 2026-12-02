@@ -7,6 +7,7 @@ import { formatNumber } from '../utils/format';
  * Regeln: dünne Markierungen (2px Linien, Balken ≤ 24px mit 4px gerundetem Ende),
  * Text immer in Textfarben (nie in Serienfarbe), Legende ab zwei Serien,
  * Hover-Tooltip auf jeder Markierung, Farben über CSS-Variablen (Hell/Dunkel getrennt gewählt).
+ * Daten nie in der Bedienfarbe (Akzent) – die ist Links, Auswahl und Fokus vorbehalten.
  */
 
 /** Gemessene Breite eines Elements (für pixelgenaue SVGs ohne verzerrte Schrift). */
@@ -50,6 +51,15 @@ function niceTicks(max: number): number[] {
   return ticks;
 }
 
+/** Anteil als Text: unter 1 % mit einer Nachkommastelle („0,3 %“), sonst ganze Prozent. */
+export function shareText(value: number, total: number): string {
+  if (!total) {
+    return '–';
+  }
+  const p = (value / total) * 100;
+  return `${formatNumber(p > 0 && p < 1 ? Math.round(p * 10) / 10 : Math.round(p))} %`;
+}
+
 export function compactNumber(n: number): string {
   if (n >= 1000000) {
     return `${formatNumber(Math.round(n / 100000) / 10)} Mio.`;
@@ -61,26 +71,37 @@ export function compactNumber(n: number): string {
 }
 
 // ---------------------------------------------------------------------------
-// Sparkline (12 Punkte, Verlauf in Zurückhaltungsfarbe, aktueller Wert in Akzent)
+// Sparkline (12 Punkte, Verlauf in ruhiger Datenfarbe – nie in der Bedienfarbe)
 // ---------------------------------------------------------------------------
-export const Sparkline: React.FC<{ values: number[]; label: string }> = ({ values, label }) => {
-  const [ref, measured] = useWidth(120);
-  const w = measured;
-  const h = 30;
+export const Sparkline: React.FC<{
+  values: number[];
+  label: string;
+  /** Feste Größe (z. B. 72×24 in den Kacheln des Lagebilds); ohne Breite füllt sie den Platz. */
+  width?: number;
+  height?: number;
+  /** Achse von Minimum bis Maximum (aussagekräftiger bei kleinen Linien); sonst ab 0. */
+  fit?: boolean;
+}> = ({ values, label, width, height, fit }) => {
+  const [ref, measured] = useWidth(width || 120);
+  const w = width || measured;
+  const h = height || 30;
   if (values.length < 2) {
     return <div ref={ref} />;
   }
   const max = Math.max(1, ...values);
-  const x = (i: number): number => 2 + (i * (w - 8)) / (values.length - 1);
-  const y = (v: number): number => h - 4 - (v / max) * (h - 8);
+  const min = fit ? Math.min(...values) : 0;
+  const range = Math.max(1, max - min);
+  const inset = fit ? 3 : 4;
+  const x = (i: number): number => 2 + (i * (w - (fit ? 5 : 8))) / (values.length - 1);
+  const y = (v: number): number => h - inset - ((v - min) / range) * (h - inset * 2);
   const d = values.map((v, i) => `${i === 0 ? 'M' : 'L'}${x(i).toFixed(1)},${y(v).toFixed(1)}`).join(' ');
   const last = values.length - 1;
   return (
-    <div ref={ref} className={styles.sparkBox}>
+    <div ref={width ? undefined : ref} className={width ? styles.sparkFixed : styles.sparkBox}>
       <svg className={styles.sparkline} width={w} height={h} role="img" aria-label={`${label}: Verlauf der letzten ${values.length} Monate`}>
-        <path d={`${d} L${x(last)},${h - 2} L${x(0)},${h - 2} Z`} className={styles.sparkArea} />
-        <path d={d} className={styles.sparkLine} />
-        <circle cx={x(last)} cy={y(values[last])} r={3.5} className={styles.sparkDot} />
+        {!fit && <path d={`${d} L${x(last)},${h - 2} L${x(0)},${h - 2} Z`} className={styles.sparkArea} />}
+        <path d={d} className={`${styles.sparkLine} ${fit ? styles.sparkLineThin : ''}`} />
+        <circle cx={x(last)} cy={y(values[last])} r={fit ? 2.6 : 3.5} className={styles.sparkDot} />
       </svg>
     </div>
   );
@@ -98,15 +119,25 @@ export interface ITrendSeries {
 }
 
 export const TrendChart: React.FC<{
-  series: ITrendSeries[]; labels: string[]; longLabels: string[]; height?: number;
-  /** Letzter Punkt ist ein laufender (unvollständiger) Zeitraum – wird gestrichelt gezeichnet. */
+  series: ITrendSeries[];
+  labels: string[];
+  longLabels: string[];
+  height?: number;
+  /** Zweite Zeile unter der Monatsbeschriftung (z. B. Jahr) – gezeigt, wenn sie sich ändert. */
+  subLabels?: string[];
+  /**
+   * Letzter Punkt ist ein laufender (unvollständiger) Zeitraum: Linie nur bis zum letzten vollständigen Monat,
+   * der laufende Monat als Hohlpunkt ohne Verbindungslinie.
+   */
   partialLast?: boolean;
   /** Flächen unter den Linien (bei vielen Reihen besser aus) */
   areas?: boolean;
-}> = ({ series, labels, longLabels, height = 240, partialLast, areas = true }) => {
+  /** Endbeschriftung mit Reihenname („Flows 301“) statt nur der Zahl */
+  endNames?: boolean;
+}> = ({ series, labels, longLabels, height = 240, subLabels, partialLast, areas = true, endNames }) => {
   const [ref, width] = useWidth(640);
   const [hover, setHover] = React.useState<number | undefined>(undefined);
-  const pad = { top: 16, right: 56, bottom: 28, left: 44 };
+  const pad = { top: 16, right: endNames ? 84 : 56, bottom: subLabels ? 38 : 28, left: 44 };
   const innerW = Math.max(10, width - pad.left - pad.right);
   const innerH = height - pad.top - pad.bottom;
   const n = labels.length;
@@ -115,8 +146,25 @@ export const TrendChart: React.FC<{
   const top = ticks[ticks.length - 1];
   const x = (i: number): number => pad.left + (n <= 1 ? 0 : (i * innerW) / (n - 1));
   const y = (v: number): number => pad.top + innerH - (v / top) * innerH;
-  const path = (vals: number[], from: number = 0): string => vals.map((v, i) => `${i === from ? 'M' : 'L'}${x(i).toFixed(1)},${y(v).toFixed(1)}`).filter((_p, i) => i >= from).join(' ');
-  const solidEnd = partialLast && n > 2 ? n - 2 : n - 1;
+  const path = (vals: number[]): string => vals.map((v, i) => `${i === 0 ? 'M' : 'L'}${x(i).toFixed(1)},${y(v).toFixed(1)}`).join(' ');
+  const partial = !!partialLast && n > 2;
+  const solidEnd = partial ? n - 2 : n - 1;
+
+  // Endbeschriftungen am letzten vollständigen Monat – überlappungsfrei (mind. 14 px Abstand)
+  const endLabels = series.length <= 3
+    ? series
+      .map(s => ({
+        key: s.key,
+        y: y(s.values[solidEnd]) + (endNames ? -7 : 4),
+        text: endNames ? `${s.label} ${compactNumber(s.values[solidEnd])}` : compactNumber(s.values[solidEnd])
+      }))
+      .sort((a, b) => a.y - b.y)
+    : [];
+  for (let i = 1; i < endLabels.length; i++) {
+    if (endLabels[i].y - endLabels[i - 1].y < 14) {
+      endLabels[i].y = endLabels[i - 1].y + 14;
+    }
+  }
 
   const onMove = (e: React.MouseEvent<SVGRectElement>): void => {
     const rect = (e.currentTarget as SVGRectElement).getBoundingClientRect();
@@ -124,7 +172,13 @@ export const TrendChart: React.FC<{
     const i = Math.round((px / rect.width) * (n - 1));
     setHover(Math.max(0, Math.min(n - 1, i)));
   };
-  const tipLeft = hover !== undefined ? Math.min(Math.max(x(hover) + 12, 8), width - 180) : 0;
+  // Tooltip rechts vom Fadenkreuz, am rechten Rand links davon
+  const tipLeft = hover !== undefined ? (x(hover) + 200 > width ? Math.max(8, x(hover) - 196) : x(hover) + 12) : 0;
+  // Beschriftung ausdünnen, damit nichts überlappt (Platz je Label nach der längsten Beschriftung, z. B. „Jän“ ≈ 36 px);
+  // der letzte Monat bleibt immer sichtbar
+  const labelGap = Math.max(36, Math.max(...labels.map(l => l.length)) * 7 + 14);
+  const every = Math.max(1, Math.ceil((n * labelGap) / innerW));
+  let lastSub = '';
 
   return (
     <div className={styles.chartBox} ref={ref}>
@@ -136,24 +190,44 @@ export const TrendChart: React.FC<{
           </g>
         ))}
         {labels.map((l, i) => {
-          // Beschriftung ausdünnen, damit nichts überlappt (ca. 56px pro Label); der letzte Monat bleibt immer sichtbar
-          const every = Math.max(1, Math.ceil((n * 56) / innerW));
           const show = i === n - 1 || (i % every === 0 && n - 1 - i >= every);
-          return show && <text key={i} x={x(i)} y={height - 8} textAnchor="middle" className={styles.chartTick}>{l}</text>;
+          if (!show) {
+            return null;
+          }
+          const sub = subLabels ? subLabels[i] : '';
+          const showSub = !!sub && sub !== lastSub;
+          if (sub) {
+            lastSub = sub;
+          }
+          return (
+            <g key={i}>
+              <text x={x(i)} y={height - (subLabels ? 20 : 8)} textAnchor="middle"
+                className={`${styles.chartTick} ${partial && i === n - 1 ? styles.chartTickCurrent : ''}`}>{l}</text>
+              {showSub && <text x={x(i)} y={height - 5} textAnchor="middle" className={styles.chartTickSub}>{sub}</text>}
+            </g>
+          );
         })}
         {series.map(s => (
           <g key={s.key}>
             {areas && <path d={`${path(s.values.slice(0, solidEnd + 1))} L${x(solidEnd)},${y(0)} L${x(0)},${y(0)} Z`} fill={s.color} className={styles.chartArea} />}
             <path d={path(s.values.slice(0, solidEnd + 1))} stroke={s.color} className={styles.chartLine} />
-            {solidEnd < n - 1 && <path d={path(s.values, solidEnd)} stroke={s.color} className={`${styles.chartLine} ${styles.chartLinePartial}`} />}
-            <circle cx={x(n - 1)} cy={y(s.values[n - 1])} r={4.5} fill={s.color} className={styles.chartDot} />
-            {series.length <= 3 && <text x={x(n - 1) + 10} y={y(s.values[n - 1]) + 4} className={styles.chartEndLabel}>{compactNumber(s.values[n - 1])}</text>}
+            {partial
+              ? (
+                <>
+                  <circle cx={x(solidEnd)} cy={y(s.values[solidEnd])} r={3.5} fill={s.color} className={styles.chartDotSmall} />
+                  <circle cx={x(n - 1)} cy={y(s.values[n - 1])} r={4} stroke={s.color} className={styles.chartDotHollow} />
+                </>
+              )
+              : <circle cx={x(n - 1)} cy={y(s.values[n - 1])} r={4.5} fill={s.color} className={styles.chartDot} />}
           </g>
         ))}
+        {endLabels.map(l => <text key={l.key} x={x(solidEnd) + 10} y={l.y} className={styles.chartEndLabel}>{l.text}</text>)}
         {hover !== undefined && (
           <g pointerEvents="none">
             <line x1={x(hover)} x2={x(hover)} y1={pad.top} y2={pad.top + innerH} className={styles.chartCrosshair} />
-            {series.map(s => <circle key={s.key} cx={x(hover)} cy={y(s.values[hover])} r={4.5} fill={s.color} className={styles.chartDot} />)}
+            {series.map(s => (partial && hover === n - 1
+              ? <circle key={s.key} cx={x(hover)} cy={y(s.values[hover])} r={4.5} stroke={s.color} className={styles.chartDotHollow} />
+              : <circle key={s.key} cx={x(hover)} cy={y(s.values[hover])} r={4.5} fill={s.color} className={styles.chartDot} />))}
           </g>
         )}
         <rect
@@ -164,13 +238,19 @@ export const TrendChart: React.FC<{
       {hover !== undefined && (
         <div className={styles.chartTip} style={{ left: tipLeft, top: 8 }} role="status">
           <div className={styles.chartTipTitle}>{longLabels[hover]}</div>
-          {series.map(s => (
+          {series.slice().sort((a, b) => (b.values[hover] || 0) - (a.values[hover] || 0)).map(s => (
             <div key={s.key} className={styles.chartTipRow}>
               <span className={styles.legendKey} style={{ background: s.color }} />
               <span>{s.label}</span>
               <strong>{formatNumber(s.values[hover])}</strong>
             </div>
           ))}
+          {series.length > 1 && (
+            <div className={`${styles.chartTipRow} ${styles.chartTipSum}`}>
+              <span>Summe</span>
+              <strong>{formatNumber(series.reduce((sum, s) => sum + (s.values[hover] || 0), 0))}</strong>
+            </div>
+          )}
         </div>
       )}
     </div>
@@ -190,7 +270,12 @@ export interface IPart {
   onClick?: () => void;
 }
 
-export const SegmentedBar: React.FC<{ parts: IPart[]; label: string }> = ({ parts, label }) => {
+export const SegmentedBar: React.FC<{
+  parts: IPart[];
+  label: string;
+  /** Schmaler Balken (8 px) ohne Beschriftung im Balken – der Anteil steht dann in der Legende. */
+  thin?: boolean;
+}> = ({ parts, label, thin }) => {
   const [ref, width] = useWidth(320);
   const [hover, setHover] = React.useState<string | undefined>(undefined);
   const total = parts.reduce((s, p) => s + p.value, 0);
@@ -199,16 +284,18 @@ export const SegmentedBar: React.FC<{ parts: IPart[]; label: string }> = ({ part
   const avail = Math.max(0, width - gap * Math.max(0, visible.length - 1));
   return (
     <div className={styles.segWrap} ref={ref}>
-      <div className={styles.segBar} role="img" aria-label={`${label}: ${parts.map(p => `${p.label} ${formatNumber(p.value)}`).join(', ')}`}>
+      <div className={`${styles.segBar} ${thin ? styles.segBarThin : ''}`} role="img"
+        aria-label={`${label}: ${parts.map(p => `${p.label} ${formatNumber(p.value)}`).join(', ')}`}>
         {visible.map(p => {
-          const w = total ? (p.value / total) * avail : 0;
+          const w = total ? Math.max(thin ? 3 : 0, (p.value / total) * avail) : 0;
           const share = total ? Math.round((p.value / total) * 100) : 0;
+          const inside = !thin && w >= 46;
           return (
             <button
               key={p.key}
               type="button"
               className={`${styles.segPart} ${hover && hover !== p.key ? styles.segDim : ''}`}
-              style={{ width: w, padding: w >= 46 ? '0 8px' : 0, background: p.color, color: p.darkText ? '#0b0b0b' : '#ffffff' }}
+              style={{ width: w, padding: inside ? '0 8px' : 0, background: p.color, color: p.darkText ? '#0b0b0b' : '#ffffff' }}
               onMouseEnter={() => setHover(p.key)}
               onMouseLeave={() => setHover(undefined)}
               onFocus={() => setHover(p.key)}
@@ -217,7 +304,7 @@ export const SegmentedBar: React.FC<{ parts: IPart[]; label: string }> = ({ part
               title={`${p.label}: ${formatNumber(p.value)} (${share} %)`}
               aria-label={`${p.label}: ${formatNumber(p.value)} (${share} %)`}
             >
-              {w >= 46 ? `${share} %` : ''}
+              {inside ? `${share} %` : ''}
             </button>
           );
         })}
@@ -236,6 +323,7 @@ export const SegmentedBar: React.FC<{ parts: IPart[]; label: string }> = ({ part
               <span className={styles.legendKey} style={{ background: p.color }} />
               <span className={styles.segLegendLabel}>{p.label}</span>
               <span className={styles.segLegendValue}>{formatNumber(p.value)}</span>
+              {thin && <span className={styles.segLegendShare}>{shareText(p.value, total)}</span>}
             </button>
           </li>
         ))}
