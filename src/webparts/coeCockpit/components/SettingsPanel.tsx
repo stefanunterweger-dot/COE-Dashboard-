@@ -12,8 +12,8 @@ import { parseAddresses } from '../models/notification';
 import { isValidEnvironmentUrl } from '../utils/format';
 import { TemplateEditor } from './TemplateEditor';
 import { isCustomized } from '../models/mailTemplates';
-import { DesignSettings } from './DesignSettings';
-import { DESIGN_PRESETS } from '../models/design';
+import { IReadonlyTheme } from '@microsoft/sp-component-base';
+import { DesignSettings, designStatus } from './DesignSettings';
 
 /**
  * „Webpart-Einstellungen“: übersichtlicher Ersatz für den langen SharePoint-Eigenschaftenbereich.
@@ -31,6 +31,8 @@ export interface ISettingsPanelProps {
   accent: string;
   /** Akzentfarbe des SharePoint-Themes (Design-Vorschau ohne eigene Farbe) */
   siteAccent?: string;
+  /** SharePoint-Theme der Seite (genaue Vorschau der Design-Vorlagen); ohne Angabe abgeleitet */
+  siteTheme?: IReadonlyTheme;
   onDismiss: () => void;
 }
 
@@ -99,10 +101,7 @@ export const SettingsPanel: React.FC<ISettingsPanelProps> = props => {
 
   const sections: { key: SectionKey; label: string; icon: string; tone: Tone; hint: string }[] = [
     { key: 'connection', label: 'Verbindung', icon: 'PlugConnected', tone: urlOk ? 'ok' : 'error', hint: urlOk ? 'CoE-Umgebung eingetragen' : 'URL fehlt' },
-    {
-      key: 'design', label: 'Design', icon: 'Color', tone: 'ok',
-      hint: `${(DESIGN_PRESETS.filter(x => x.key === v.design.preset)[0] || { name: 'Angepasst' }).name}${v.design.logoUrl ? ' · mit Logo' : ''}`
-    },
+    { key: 'design', label: 'Design', icon: 'Color', tone: 'ok', hint: designStatus(v.design, v.density).label },
     { key: 'views', label: 'Ansichten', icon: 'ViewDashboard', tone: 'ok', hint: 'Übersicht, Sicherheit, Copilot-Credits' },
     { key: 'default', label: 'Default Environment', icon: 'Home', tone: v.showDefaultEnvironment ? 'ok' : 'off', hint: v.showDefaultEnvironment ? 'eingeblendet' : 'ausgeblendet' },
     { key: 'dev', label: 'Betroffen ab 15.12.', icon: 'Warning', tone: v.showDevEnvironments ? 'ok' : 'off', hint: v.showDevEnvironments ? 'eingeblendet' : 'ausgeblendet' },
@@ -123,7 +122,7 @@ export const SettingsPanel: React.FC<ISettingsPanelProps> = props => {
 
   const intro: { [k in SectionKey]: string } = {
     connection: 'Aus dieser Dataverse-Umgebung mit dem CoE Starter Kit liest das Cockpit alle Daten – mit den Rechten der angemeldeten Person.',
-    design: 'Aussehen des Cockpits: Vorlage wählen und nach Belieben anpassen – Logo, Farben, Kopfbereich, Navigation, Hintergrundbild, Karten, Ecken und Schrift.',
+    design: 'Aussehen des Cockpits für alle Besucher dieser Seite: Vorlage wählen und bei Bedarf anpassen. Jede Änderung ist sofort im Cockpit dahinter sichtbar.',
     views: 'Welche Ansichten in der Navigation erscheinen.',
     default: 'Eigener Bereich für das Default Environment: Apps und Flows aus dem CoE, Solutions live aus dem Environment.',
     dev: 'Nicht verwaltete Developer-Environments, die Microsoft ab 15.12.2026 sperrt und ab 15.01.2027 löscht.',
@@ -141,8 +140,14 @@ export const SettingsPanel: React.FC<ISettingsPanelProps> = props => {
         return (
           <DesignSettings
             design={v.design}
+            density={v.density}
+            showKpis={v.showKpis}
             themeAccent={props.siteAccent || props.accent}
-            onChange={d => set({ design: d })}
+            siteTheme={props.siteTheme}
+            liveVars={props.themeVars}
+            title={v.title}
+            subtitle={v.subtitle}
+            onChange={c => set(c)}
             onUploadImage={s.onUploadImage}
             onListImages={s.onListImages}
           />
@@ -377,15 +382,13 @@ export const SettingsPanel: React.FC<ISettingsPanelProps> = props => {
               </div>
             </div>
             <div className={styles.setCard}>
-              <Row label="Kennzahlen anzeigen" description="Kacheln über der Tabelle">
+              <Row label="Kennzahlen anzeigen" description="Über der Tabelle – als Leiste oder Kacheln (Design → Navigation & Tabellen)">
                 <Toggle checked={v.showKpis} onChange={(_e, c) => set({ showKpis: !!c })} />
               </Row>
               <Row label="SharePoint-App-Leiste links ausblenden" description="Die Leiste am linken Rand (z. B. „Discover, Publish, Build, OneDrive“) – nur auf der Seite mit dem Cockpit. Microsoft bietet dafür keinen offiziellen Schalter; ausgeblendet wird sie per Stil.">
                 <Toggle checked={v.hideAppBar} onChange={(_e, c) => set({ hideAppBar: !!c })} />
               </Row>
-              <div className={styles.setGrid3}>
-                <Dropdown label="Zeilenhöhe" options={[{ key: 'compact', text: 'Kompakt (32 px)' }, { key: 'standard', text: 'Standard (40 px)' }, { key: 'comfortable', text: 'Komfortabel (44 px)' }]} selectedKey={v.density}
-                  onChange={(_e, o) => set({ density: (o ? o.key : 'comfortable') as 'compact' | 'standard' | 'comfortable' })} />
+              <div className={styles.setGrid2}>
                 <Dropdown label="Einträge pro Seite" options={[10, 25, 50, 100].map(n => ({ key: n, text: String(n) }))} selectedKey={v.pageSize}
                   onChange={(_e, o) => set({ pageSize: o ? Number(o.key) : 25 })} />
                 <Dropdown
@@ -395,6 +398,10 @@ export const SettingsPanel: React.FC<ISettingsPanelProps> = props => {
                   selectedKey={v.maxRecords}
                   onChange={(_e, o) => set({ maxRecords: o ? Number(o.key) : 20000 })}
                 />
+              </div>
+              <div className={styles.setStatus}>
+                <Icon iconName="Info" /> Die Zeilenhöhe der Tabellen steht jetzt unter „Design“ → „Navigation &amp; Tabellen“.
+                <button type="button" className={styles.setInlineLink} onClick={() => setSection('design')}>Zum Design</button>
               </div>
             </div>
           </>
