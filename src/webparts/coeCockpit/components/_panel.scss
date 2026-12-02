@@ -19,13 +19,15 @@
   background: var(--coe-bg);
 }
 
-// Pfad „Tabelle › Titel“ + Link kopieren (Schließen sitzt rechts daneben, 32 px)
+// Pfad „Tabelle › Titel“ + Link kopieren. Rechts daneben liegt „Schließen“: 32 px Knopf + 14 px Fluent-Außenabstand + 12 px zum
+// Panelrand = 58 px; abzüglich Innenabstand des Kopfes (20 px, schmal 14 px) plus 4 px Luft → 48 px. Mit 28 px lag „Link kopieren“
+// 10–16 px unter „Schließen“, ein Tipp auf die Mitte schloss das Panel.
 .panelCrumbRow {
   display: flex;
   align-items: center;
   gap: 6px;
   min-height: 32px;
-  padding-right: 28px;
+  padding-right: 48px;
 }
 
 .panelCrumb {

@@ -932,7 +932,8 @@ export const DesignSettings: React.FC<IDesignSettingsProps> = props => {
 
   return (
     <div className={`${styles.ds} ${ws === 'theme' ? styles.dsWsTheme : ws === 'dark' ? styles.dsWsDark : styles.dsWsLight}`}>
-      <nav ref={jumpRef} className={styles.dsJump} style={{ top: jumpTop }} aria-label="Abschnitte des Designs">
+      {/* data-sticky-top: SettingsPanel rechnet die Höhe in den oberen Scroll-Abstand ein (Sprungziel und Tastaturfokus bleiben sichtbar) */}
+      <nav ref={jumpRef} className={styles.dsJump} style={{ top: jumpTop }} aria-label="Abschnitte des Designs" data-sticky-top="1">
         {JUMPS.map(j => <button key={j.id} type="button" className={styles.dsJumpItem} onClick={() => jump(j.id)}>{j.text}</button>)}
       </nav>
 

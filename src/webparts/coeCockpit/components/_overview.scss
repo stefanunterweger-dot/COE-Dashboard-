@@ -154,20 +154,30 @@
   }
 }
 
-// Theme-Arbeitsfläche: Bedienfarbe; Leitstand hell: Rahmenfarbe (Nacht bleibt bei der Bedienfarbe – sonst dunkel auf dunkel)
+// Theme-Arbeitsfläche: Bedienfarbe; Leitstand hell: dunkle Fläche (Nacht bleibt bei der Bedienfarbe – sonst dunkel auf dunkel)
 .segSwitchOn {
   font-weight: 600;
   color: var(--coe-on-accent, #ffffff);
   background: var(--coe-accent);
+
+  // Fokusrahmen innen (außen schneidet .segSwitch ab) in der Schrift der Fläche – geprüft gegen die Fläche;
+  // in der Bedienfarbe läge er auf der Bedienfarbe (1 : 1) bzw. auf dem dunklen Rahmen (2,6 : 1)
+  &:focus-visible {
+    outline-color: currentColor;
+  }
 }
 
+// Leitstand hell: Textfarbe als Fläche, Hintergrundfarbe als Schrift – beide gegeneinander geprüft (≥ 4,5 : 1), dunkel wie der Rahmen
+// des Standard-Leitstands. Die frei wählbare Rahmenfarbe ist ungeprüft: hell oder mittel war Weiß darauf unlesbar (1,0–3,2 : 1).
 .dWsLight .segSwitchOn {
-  color: #ffffff;
-  background: var(--coe-chrome, var(--coe-accent));
+  color: var(--coe-bg, #ffffff);
+  background: var(--coe-text);
 }
 
 .ovTableToggle {
   flex: 0 0 auto;
+  // allein in der zweiten Kopfzeile (schmale Karte) rechtsbündig; in einer Zeile mit dem Titel ohne Wirkung
+  margin-left: auto;
   font-weight: 600;
 
   i {
@@ -232,8 +242,15 @@
   border: 0;
 }
 
+// Kartenkopf: reicht der Platz nicht, rutschen Umschalter und Aktionen in die nächste Zeile – der Titel behält mindestens 100 px
+// (sonst schrumpfte er auf 0 px, brach Wort für Wort um und lag unter dem Zeitraum-Umschalter; „Als Tabelle“ ragte aus der Karte).
+// 100 px: Köpfe, die bisher passten, bleiben unverändert.
+.ovCardHead {
+  flex-wrap: wrap;
+}
+
 .ovCardHeadText {
-  flex: 1 1 auto;
+  flex: 1 1 100px;
   min-width: 0;
 }
 
@@ -1221,6 +1238,13 @@
     border-top: 1px solid var(--coe-border-soft, var(--coe-border));
     border-left: 0;
   }
+}
+
+// Webpart < 1024 px: Diagramm und Handlungsbedarf untereinander (Lagebild und Banner-Übersicht) – nebeneinander blieben
+// dem Diagramm 250–350 px, zu wenig für Titel, Zeitraum-Umschalter und „Als Tabelle“
+.wM .ovRow,
+.wM .ovLagebild .ovRow {
+  grid-template-columns: minmax(0, 1fr);
 }
 
 // Kacheln in zwei Reihen, wenn die Kachelreihe zu schmal ist (gemessen, siehe OverviewView: tilesSplit) –

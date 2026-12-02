@@ -1640,8 +1640,10 @@
   background: var(--coe-danger-bg);
 }
 
+// Symbol und Countdown auf der Gefahrfarbe: Schrift in der Hintergrundfarbe – hell: Weiß auf Dunkelrot, dunkel: dunkel auf
+// Hellrot (die Gefahrfarbe ist als Schrift auf dem Hintergrund ausgelegt, umgekehrt gilt derselbe Kontrast; Weiß auf #ff8a80 nur 2,3 : 1)
 .devBannerIcon {
-  color: #fff;
+  color: var(--coe-bg, #fff);
   background: var(--coe-danger);
 }
 
@@ -1664,7 +1666,7 @@
   font-size: 13px;
   font-weight: 600;
   white-space: nowrap;
-  color: #fff;
+  color: var(--coe-bg, #fff);
   background: var(--coe-danger);
 }
 
@@ -4259,10 +4261,20 @@ button.solItem {
   background: var(--coe-success-bg);
 }
 
+// Aktiver Zeitraum im Banner: weißer Chip, Schrift in der Bannerfarbe (für weiße Schrift ausgelegt, umgekehrt also auch lesbar) –
+// die Bedienfarbe ist in dunklen Abschnitten hell (2,3–2,5 : 1 auf Weiß)
 .loDayActive {
-  color: var(--coe-accent) !important;
+  color: var(--coe-hero-start, var(--coe-accent)) !important;
   background: #fff !important;
   font-weight: 600;
+}
+
+// Helle bzw. dunkle Karte statt Banner (Lagebild): Bedienfarbe als Fläche mit ihrer geprüften Schrift – hebt sich hell wie dunkel
+// klar von den übrigen Chips ab
+.dHeroLight .loDayActive {
+  color: var(--coe-on-accent, #fff) !important;
+  background: var(--coe-accent) !important;
+  border-color: var(--coe-accent) !important;
 }
 
 .loPrices {
@@ -4477,6 +4489,44 @@ button.solItem {
 
 a.ovHeroChip {
   text-decoration: none;
+}
+
+// ===================== Tenant-Einstellungen =====================
+// Die Tabelle passt sich der Karte an: Bezeichnung und Beschreibung brechen um (statt einzeilig bis 340 px), Wert und Knopf bleiben
+// einzeilig. Vorher war sie immer 727 px breit: bei ≤ 1000 px lagen die Knöpfe außerhalb des Webparts, und der Tastaturfokus schob
+// das ganze Webpart seitlich weg.
+.tenantTable .td {
+  max-width: none;
+  white-space: normal;
+}
+
+.tenantTable .tenantValue {
+  white-space: nowrap;
+}
+
+.tenantTable .tenantAction {
+  text-align: right;
+  white-space: nowrap;
+}
+
+// Webpart < 1024 px (auch schmal, dort gilt zusätzlich wM): Bezeichnung über die ganze Breite, Wert und Knopf darunter in einer Zeile
+.wM .tenantTable {
+  tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+  }
+
+  .td:first-child {
+    grid-column: 1 / -1;
+    padding-bottom: 4px;
+    border-bottom: 0;
+  }
+
+  .tenantValue,
+  .tenantAction {
+    padding-top: 0;
+  }
 }
 
 // ===================== DLP-Auswirkungsanalyse =====================

@@ -77,6 +77,60 @@ const Row: React.FC<{ label: string; description?: React.ReactNode }> = p => (
   </div>
 );
 
+/**
+ * Klebende Leisten des Panels – oben die Befehlszeile mit „Schließen“ (im Design zusätzlich die Sprungleiste, data-sticky-top),
+ * unten der Fuß mit „Fertig“ – liegen über dem Rand des Scrollbereichs. Der Browser scrollt ein fokussiertes Feld aber nur in den
+ * Scrollbereich; es lag dann ganz unter einer Leiste (WCAG 2.4.11). Deshalb scroll-padding oben/unten aus den gemessenen Höhen:
+ * gilt für den Tastaturfokus und für scrollIntoView (Sprungleiste). Die Höhen ändern sich mit der Breite (Umbruch) → ResizeObserver.
+ * Liegt im Inhalt des Panels, weil Fluent den Inhalt erst nach dem Öffnen einhängt; neu gemessen bei jedem Bereichswechsel.
+ */
+const StickyScrollPadding: React.FC<{ section: string }> = p => {
+  const ref = React.useRef<HTMLSpanElement>(null);
+  React.useEffect(() => {
+    const el = ref.current;
+    const sc = el && el.closest ? el.closest('.ms-Panel-scrollableContent') as HTMLElement | null : null;
+    if (!sc) {
+      return undefined;
+    }
+    const bars = (): HTMLElement[] => Array.prototype.slice.call(sc.querySelectorAll('.ms-Panel-commands, .ms-Panel-footer, [data-sticky-top]'));
+    const update = (): void => {
+      let top = 0;
+      let bottom = 0;
+      bars().forEach(b => {
+        // Fluent lässt Kopf und Fuß erst ab 480 px Fensterhöhe kleben – sonst zählen sie nicht
+        if (getComputedStyle(b).position !== 'sticky') {
+          return;
+        }
+        const h = b.getBoundingClientRect().height;
+        if (b.classList.contains('ms-Panel-footer')) {
+          bottom += h;
+        } else {
+          top += h;
+        }
+      });
+      // 8 px Luft, damit auch der Fokusrahmen (2 px + Abstand) frei bleibt
+      sc.style.scrollPaddingTop = top ? `${Math.ceil(top) + 8}px` : '';
+      sc.style.scrollPaddingBottom = bottom ? `${Math.ceil(bottom) + 8}px` : '';
+    };
+    update();
+    const RO = (window as unknown as { ResizeObserver?: new (cb: () => void) => { observe: (e: Element) => void; disconnect: () => void } }).ResizeObserver;
+    const ro = RO ? new RO(update) : undefined;
+    if (ro) {
+      bars().forEach(b => ro.observe(b));
+    }
+    window.addEventListener('resize', update);
+    return () => {
+      if (ro) {
+        ro.disconnect();
+      }
+      window.removeEventListener('resize', update);
+      sc.style.scrollPaddingTop = '';
+      sc.style.scrollPaddingBottom = '';
+    };
+  }, [p.section]);
+  return <span ref={ref} hidden={true} />;
+};
+
 const Check: React.FC<{ ok: boolean | undefined; warn?: boolean }> = p => (
   <span className={`${styles.setCheck} ${p.ok ? styles.setCheckOk : p.warn ? styles.setCheckWarn : styles.setCheckErr}`}>
     <Icon iconName={p.ok ? 'CompletedSolid' : p.warn ? 'WarningSolid' : 'StatusErrorFull'} />
@@ -441,6 +495,7 @@ export const SettingsPanel: React.FC<ISettingsPanelProps> = props => {
       )}
     >
       <div style={props.themeVars} className={`${styles.scope} ${styles.setShell}`}>
+        <StickyScrollPadding section={section} />
         <nav className={styles.setNav} aria-label="Bereiche">
           {sections.map(x => (
             <button

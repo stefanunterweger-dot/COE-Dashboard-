@@ -77,7 +77,7 @@ function readSpan(): 12 | 24 {
 /** Feste Farbzuordnung je Kategorie – die Farbe folgt dem Wert, nicht dem Rang. */
 const APP_TYPE_SLOT: { [k: string]: number } = { 'Canvas': 1, 'Model Driven': 2, 'Custom Page': 3, 'SharePointFormApp': 4, 'Component Library': 5 };
 const ENV_TYPE_SLOT: { [k: string]: number } = { 'Production': 1, 'Sandbox': 2, 'Developer': 3, 'Default': 4, 'Trial': 5, 'Teams': 6 };
-const FLOW_STATE: { [k: string]: { color: string; label: string; darkText?: boolean } } = {
+const FLOW_STATE: { [k: string]: { color: string; label: string } } = {
   'Started': { color: 'var(--coe-status-good)', label: 'Aktiv' },
   'Stopped': { color: 'var(--coe-status-neutral)', label: 'Angehalten' },
   'Suspended': { color: 'var(--coe-status-critical)', label: 'Gesperrt' }
@@ -148,8 +148,7 @@ function toParts(
   const head = dist.slice(0, dist.length > max ? max - 1 : max);
   const rest = dist.slice(head.length);
   const parts: IPart[] = head.map(d => ({
-    key: d.label, label: display(d.label), value: d.value, color: color(d.label),
-    darkText: color(d.label) === 'var(--coe-series-4)', onClick: () => onClick(d.label)
+    key: d.label, label: display(d.label), value: d.value, color: color(d.label), onClick: () => onClick(d.label)
   }));
   if (rest.length) {
     parts.push({ key: '_other', label: `Andere (${rest.length})`, value: rest.reduce((s, r) => s + r.value, 0), color: 'var(--coe-status-neutral)' });

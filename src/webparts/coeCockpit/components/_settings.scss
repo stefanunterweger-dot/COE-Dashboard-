@@ -129,10 +129,10 @@
 }
 
 // Abschnitte
+// Sprungziel: den Abstand zu Panel-Kopf und Sprungleiste liefert scroll-padding-top des Scrollbereichs (gemessen in SettingsPanel)
 .dsCard {
   gap: 16px;
   padding: 16px 20px 20px;
-  scroll-margin-top: 48px;
   border-radius: var(--coe-r-10, 10px);
   box-shadow: var(--coe-card-elev, none);
 }

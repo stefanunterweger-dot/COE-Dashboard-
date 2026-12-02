@@ -149,7 +149,8 @@ export const TenantSettingsView: React.FC<ITenantSettingsViewProps> = props => {
       {settings && groups.map(g => (
         <section key={g} className={styles.ovCard} data-tenant-group={g}>
           <div className={styles.ulHead}><b>{g}</b></div>
-          <table className={styles.table}>
+          {/* tenantTable: passt sich der Kartenbreite an (Text bricht um, schmal stehen Wert und Knopf unter der Bezeichnung) */}
+          <table className={`${styles.table} ${styles.tenantTable}`}>
             <tbody>
               {SETTINGS.filter(s => s.group === g).map(s => {
                 const v = valueAt(settings, s.path);
@@ -157,11 +158,11 @@ export const TenantSettingsView: React.FC<ITenantSettingsViewProps> = props => {
                 return (
                   <tr key={s.path} data-tenant-setting={s.path}>
                     <td className={styles.td}><b>{s.label}</b><div className={styles.muted}>{s.hint}</div></td>
-                    <td className={styles.td} style={{ whiteSpace: 'nowrap' }}>
+                    <td className={`${styles.td} ${styles.tenantValue}`}>
                       {v === undefined ? <span className={styles.muted}>unbekannt</span>
                         : <Pill tone={good === undefined ? 'neutral' : good ? 'success' : 'warning'} title={good === false ? 'Empfohlen ist die andere Einstellung.' : undefined}>{v ? s.on : s.off}</Pill>}
                     </td>
-                    <td className={styles.td} style={{ textAlign: 'right' }}>
+                    <td className={`${styles.td} ${styles.tenantAction}`}>
                       {props.canAct && v !== undefined && (
                         <DefaultButton text={`→ ${v ? s.off : s.on}`} onClick={() => { setResult(undefined); setReason(''); setEdit({ s, next: !v }); }} />
                       )}

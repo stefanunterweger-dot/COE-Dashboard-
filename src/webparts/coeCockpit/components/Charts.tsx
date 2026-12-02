@@ -1,6 +1,7 @@
 import * as React from 'react';
 import styles from './CoeCockpit.module.scss';
 import { formatNumber } from '../utils/format';
+import { BLACK, readableOn, WHITE } from '../models/color';
 
 /*
  * Schlanke SVG-Diagramme ohne Fremdbibliothek.
@@ -265,9 +266,21 @@ export interface IPart {
   label: string;
   value: number;
   color: string;
-  /** Dunkle statt weißer Beschriftung im Block (helle Füllungen) */
-  darkText?: boolean;
   onClick?: () => void;
+}
+
+/**
+ * Schrift für eine gemessene Fläche („rgb(…)“): Weiß oder Schwarz, je nachdem, was mehr Kontrast hat – eine der beiden erreicht
+ * auf jeder deckenden Farbe mindestens 4,58 : 1. Durchscheinende oder unlesbare Werte: undefined.
+ */
+function inkOn(cssColor: string): string | undefined {
+  const m = /rgba?\(([^)]+)\)/.exec(cssColor || '');
+  const v = m ? m[1].split(/[\s,/]+/).filter(x => !!x).map(Number) : [];
+  if (v.length < 3 || (v.length > 3 && v[3] < 1)) {
+    return undefined;
+  }
+  const hex = `#${v.slice(0, 3).map(n => (n < 16 ? '0' : '') + Math.round(n).toString(16)).join('')}`;
+  return readableOn(hex, BLACK, WHITE);
 }
 
 export const SegmentedBar: React.FC<{
@@ -278,24 +291,51 @@ export const SegmentedBar: React.FC<{
 }> = ({ parts, label, thin }) => {
   const [ref, width] = useWidth(320);
   const [hover, setHover] = React.useState<string | undefined>(undefined);
+  // Schrift der Anteile im Balken je Segment nach Kontrast (fest Weiß ergab auf Grün, Grau, Türkis nur 2,5–4,1 : 1). Die Farben
+  // kommen als CSS-Variablen aus dem Design – deshalb die gezeichnete Farbe lesen, vor dem Anzeigen und nach jeder Änderung.
+  const barRef = React.useRef<HTMLDivElement>(null);
+  const [inks, setInks] = React.useState<{ [key: string]: string }>({});
+  React.useLayoutEffect(() => {
+    const bar = barRef.current;
+    if (!bar || thin) {
+      return;
+    }
+    const next: { [key: string]: string } = {};
+    for (let i = 0; i < bar.children.length; i++) {
+      const el = bar.children[i] as HTMLElement;
+      const key = el.getAttribute('data-part');
+      const ink = inkOn(getComputedStyle(el).backgroundColor);
+      if (key !== null && ink) {
+        next[key] = ink;
+      }
+    }
+    // nur bei Änderung neu setzen (läuft nach jedem Zeichnen, z. B. nach einem Wechsel des Designs)
+    const sig = (o: { [key: string]: string }): string => Object.keys(o).map(k => `${k}=${o[k]}`).join('|');
+    if (sig(next) !== sig(inks)) {
+      setInks(next);
+    }
+  });
   const total = parts.reduce((s, p) => s + p.value, 0);
   const visible = parts.filter(p => p.value > 0);
   const gap = 2;
   const avail = Math.max(0, width - gap * Math.max(0, visible.length - 1));
   return (
     <div className={styles.segWrap} ref={ref}>
-      <div className={`${styles.segBar} ${thin ? styles.segBarThin : ''}`} role="img"
+      <div ref={barRef} className={`${styles.segBar} ${thin ? styles.segBarThin : ''}`} role="img"
         aria-label={`${label}: ${parts.map(p => `${p.label} ${formatNumber(p.value)}`).join(', ')}`}>
         {visible.map(p => {
           const w = total ? Math.max(thin ? 3 : 0, (p.value / total) * avail) : 0;
           const share = total ? Math.round((p.value / total) * 100) : 0;
-          const inside = !thin && w >= 46;
+          // Anteil nur mit gemessener, lesbarer Schriftfarbe (vor der ersten Messung ohne Beschriftung)
+          const ink = inks[p.key];
+          const inside = !thin && w >= 46 && !!ink;
           return (
             <button
               key={p.key}
               type="button"
+              data-part={p.key}
               className={`${styles.segPart} ${hover && hover !== p.key ? styles.segDim : ''}`}
-              style={{ width: w, padding: inside ? '0 8px' : 0, background: p.color, color: p.darkText ? '#0b0b0b' : '#ffffff' }}
+              style={{ width: w, padding: inside ? '0 8px' : 0, background: p.color, color: ink }}
               onMouseEnter={() => setHover(p.key)}
               onMouseLeave={() => setHover(undefined)}
               onFocus={() => setHover(p.key)}
