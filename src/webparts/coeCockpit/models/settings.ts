@@ -12,7 +12,7 @@ export interface ISettingsValues {
   showKpis: boolean;
   /** SharePoint-App-Leiste links ausblenden */
   hideAppBar: boolean;
-  density: 'comfortable' | 'compact';
+  density: 'compact' | 'standard' | 'comfortable';
   pageSize: number;
   maxRecords: number;
   showDefaultEnvironment: boolean;

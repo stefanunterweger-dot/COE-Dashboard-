@@ -2,7 +2,7 @@ import * as React from 'react';
 import { IReadonlyTheme } from '@microsoft/sp-component-base';
 import { createTheme } from '@fluentui/react';
 import { withAlpha } from '../utils/format';
-import { accentPalette, designVars, IDesignResult, IDesignSettings, normalizeDesign } from '../models/design';
+import { accentPalette, accentPaletteDark, designVars, IDesignResult, IDesignSettings, normalizeDesign, readableOn } from '../models/design';
 
 type Dict = { [key: string]: string | undefined };
 
@@ -81,7 +81,7 @@ export function buildThemeVars(theme: IReadonlyTheme | undefined): React.CSSProp
   return vars as unknown as React.CSSProperties;
 }
 
-/** Ergebnis von Theme + Design: Fluent-Theme (mit eigener Akzentfarbe), CSS-Variablen und Darstellungs-Merkmale. */
+/** Ergebnis von Theme + Design: Fluent-Theme (mit Design-Farben), CSS-Variablen und Darstellungs-Merkmale. */
 export interface IDesignTheme {
   theme: IReadonlyTheme | undefined;
   vars: React.CSSProperties;
@@ -90,21 +90,36 @@ export interface IDesignTheme {
 }
 
 /**
- * Wendet die Design-Einstellungen an: eigene Akzentfarbe ins Fluent-Theme (Schaltflächen, Umschalter …),
- * danach die CSS-Variablen des Webparts und die Design-Variablen (Kopf, Navigation, Hintergrund, Karten, Form, Schrift).
+ * Wendet die Design-Einstellungen an.
+ * Arbeitsfläche Hell/Nacht: Fluent-Theme komplett aus den abgeleiteten Farben (Panels, Dropdowns, Dialoge passen dazu).
+ * Arbeitsfläche „Wie SharePoint“: Theme der Website; eine eigene Bedienfarbe wird eingesetzt (auch in dunklen Abschnitten lesbar).
  */
 export function buildDesignTheme(theme: IReadonlyTheme | undefined, raw: Partial<IDesignSettings> | undefined): IDesignTheme {
   const design = normalizeDesign(raw);
+  const base = (theme || {}) as { palette?: Dict; isInverted?: boolean; fonts?: unknown; semanticColors?: Dict };
+  const inverted = !!base.isInverted;
+  const siteAccent = (base.palette && base.palette.themePrimary) || '#0f6cbd';
   let eff = theme;
-  if (design.accent) {
-    const base = (theme || {}) as { palette?: Dict; isInverted?: boolean; fonts?: unknown };
+  if (design.workspace === 'theme' && design.accent) {
+    const bgColor = (base.semanticColors && base.semanticColors.bodyBackground) || (base.palette && base.palette.white) || (inverted ? '#1f1f1f' : '#ffffff');
+    const palette = inverted ? accentPaletteDark(design.accent, bgColor) : accentPalette(design.accent);
+    const onPrimary = readableOn(palette.themePrimary);
     eff = createTheme({
-      palette: { ...(base.palette || {}), ...accentPalette(design.accent) },
-      isInverted: !!base.isInverted,
+      palette: { ...(base.palette || {}), ...palette },
+      semanticColors: { primaryButtonText: onPrimary, primaryButtonTextHovered: onPrimary, primaryButtonTextPressed: onPrimary },
+      isInverted: inverted,
       fonts: base.fonts as never
     }) as unknown as IReadonlyTheme;
   }
-  const baseVars = buildThemeVars(eff) as unknown as { [k: string]: string };
-  const look = designVars(design, baseVars['--coe-accent'], baseVars['--coe-bg'], !!(eff && eff.isInverted));
-  return { theme: eff, vars: { ...baseVars, ...look.vars } as unknown as React.CSSProperties, design, look };
+  const themeVarsBase = buildThemeVars(eff) as unknown as { [k: string]: string };
+  const look = designVars(design, { themeAccent: siteAccent, themeVars: themeVarsBase, inverted });
+  if (look.fluent) {
+    eff = createTheme({
+      palette: look.fluent.palette,
+      semanticColors: look.fluent.semanticColors,
+      isInverted: look.fluent.isInverted,
+      fonts: base.fonts as never
+    }) as unknown as IReadonlyTheme;
+  }
+  return { theme: eff, vars: { ...themeVarsBase, ...look.vars } as unknown as React.CSSProperties, design, look };
 }

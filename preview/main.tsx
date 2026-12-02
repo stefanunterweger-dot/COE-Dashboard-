@@ -118,7 +118,7 @@ const App: React.FC = () => {
     subtitle: 'Power Platform Center of Excellence',
     environmentUrl: `https://${COE_HOST}`,
     showKpis: true,
-    density: 'comfortable' as 'compact' | 'comfortable',
+    density: 'comfortable' as 'compact' | 'standard' | 'comfortable',
     pageSize: 25,
     maxRecords: 20000,
     showDefaultEnvironment: true,
@@ -155,7 +155,7 @@ const App: React.FC = () => {
     showMyRoles: true,
     mailTemplates: {} as IMailTemplateOverrides,
     // ?design=oebb (Vorlage) – sonst Standard
-    design: applyPreset(DEFAULT_DESIGN, (/[?&]design=([a-zA-Z]+)/.exec(window.location.search) || ['', 'sharepoint'])[1]) as IDesignSettings
+    design: ((m: RegExpExecArray | null) => (m ? applyPreset(DEFAULT_DESIGN, m[1]) : normalizeDesign(undefined)))(/[?&]design=([a-zA-Z]+)/.exec(window.location.search)) as IDesignSettings
   });
   // Test-Zugriff: Design von außen setzen (Screenshots, Tests)
   (window as unknown as { __coeSetDesign?: (d: Partial<IDesignSettings>) => void }).__coeSetDesign = d => setP(prev => ({ ...prev, design: normalizeDesign({ ...prev.design, ...d }) }));
@@ -360,8 +360,8 @@ const App: React.FC = () => {
         <TextField label="Untertitel" value={p.subtitle} onChange={(_e, v) => set({ subtitle: v || '' })} />
         <Toggle label="Kennzahlen anzeigen" checked={p.showKpis} onChange={(_e, v) => set({ showKpis: !!v })} styles={{ root: { marginTop: 12 } }} />
         <Dropdown label="Zeilenhöhe" selectedKey={p.density}
-          options={[{ key: 'comfortable', text: 'Normal' }, { key: 'compact', text: 'Kompakt' }]}
-          onChange={(_e, o) => set({ density: (o ? o.key : 'comfortable') as 'compact' | 'comfortable' })} />
+          options={[{ key: 'comfortable', text: 'Komfortabel' }, { key: 'standard', text: 'Standard' }, { key: 'compact', text: 'Kompakt' }]}
+          onChange={(_e, o) => set({ density: (o ? o.key : 'comfortable') as 'compact' | 'standard' | 'comfortable' })} />
         <Dropdown label="Einträge pro Seite" selectedKey={p.pageSize}
           options={[10, 25, 50, 100].map(n => ({ key: n, text: String(n) }))}
           onChange={(_e, o) => set({ pageSize: o ? Number(o.key) : 25 })} />

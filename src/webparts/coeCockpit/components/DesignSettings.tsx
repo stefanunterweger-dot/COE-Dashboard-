@@ -29,7 +29,7 @@ export interface IDesignSettingsProps {
 // ---------------------------------------------------------------------------------------------------------------
 export const DesignMini: React.FC<{ design: IDesignSettings; themeAccent: string; large?: boolean }> = p => {
   const accent = p.design.accent || p.themeAccent;
-  const look = designVars(p.design, accent, '#ffffff', false);
+  const look = designVars(p.design, { themeAccent: accent, themeVars: {}, inverted: false });
   const vars = {
     ...look.vars,
     '--coe-accent': accent,
@@ -365,7 +365,7 @@ export const DesignSettings: React.FC<IDesignSettingsProps> = props => {
         <div className={styles.setGrid2}>
           <Choice label="Höhe" value={d.headerSize} onChange={x => set({ headerSize: x })}
             options={[{ key: 'compact', text: 'Kompakt' }, { key: 'normal', text: 'Normal' }, { key: 'banner', text: 'Banner' }]} />
-          <Toggle label="Linie in Akzentfarbe unter dem Kopf" checked={d.accentLine} onChange={(_e, c) => set({ accentLine: !!c })} />
+          <Toggle label="Signallinie unter dem Kopf" checked={d.accentLine !== 'none'} onChange={(_e, c) => set({ accentLine: c ? 'full' : 'none' })} />
         </div>
       </div>
 

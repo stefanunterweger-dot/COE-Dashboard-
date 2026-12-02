@@ -42,7 +42,7 @@ export interface ICoeCockpitWebPartProps {
   pageSize: number;
   maxRecords: number;
   showKpis: boolean;
-  density: 'compact' | 'comfortable';
+  density: 'compact' | 'standard' | 'comfortable';
   showDefaultEnvironment: boolean;
   /** Leer = automatisch erkennen (Umgebungstyp „Default“). */
   defaultEnvironmentId: string;
@@ -148,7 +148,7 @@ export default class CoeCockpitWebPart extends BaseClientSideWebPart<ICoeCockpit
       pageSize: this.properties.pageSize || 25,
       maxRecords: this.properties.maxRecords || 20000,
       showKpis: this.properties.showKpis !== false,
-      density: this.properties.density || 'comfortable',
+      density: this.properties.density === 'compact' || this.properties.density === 'standard' ? this.properties.density : 'comfortable',
       showDefaultEnvironment: this.properties.showDefaultEnvironment !== false,
       defaultEnvironmentId: (this.properties.defaultEnvironmentId || '').trim(),
       defaultEnvironmentDataverseUrl: normalizeDataverseUrl(this.properties.defaultEnvironmentDataverseUrl) || '',
@@ -232,7 +232,7 @@ export default class CoeCockpitWebPart extends BaseClientSideWebPart<ICoeCockpit
         environmentUrl: (p.environmentUrl || '').trim(),
         showOverview: p.showOverview !== false,
         showKpis: p.showKpis !== false,
-        density: p.density === 'compact' ? 'compact' : 'comfortable',
+        density: p.density === 'compact' || p.density === 'standard' ? p.density : 'comfortable',
         pageSize: p.pageSize || 25,
         maxRecords: p.maxRecords || 20000,
         showDefaultEnvironment: p.showDefaultEnvironment !== false,
@@ -794,6 +794,7 @@ export default class CoeCockpitWebPart extends BaseClientSideWebPart<ICoeCockpit
                   label: strings.DensityLabel,
                   options: [
                     { key: 'comfortable', text: strings.DensityComfortable },
+                    { key: 'standard', text: 'Standard (40 px)' },
                     { key: 'compact', text: strings.DensityCompact }
                   ]
                 }),

@@ -5578,3 +5578,9 @@ a.ovHeroChip {
     opacity: 0.8;
   }
 }
+
+// ---------- Bereiche des Leitstand-Designs (eigene Teildateien) ----------
+@import './tables';
+@import './overview';
+@import './panel';
+@import './settings';

@@ -70,6 +70,7 @@ import {
 import { describeFilter, IColumnFilter, isFilterActive, matchesFilter } from '../utils/filters';
 import { buildDesignTheme } from './themeVars';
 import { IDesignSettings } from '../models/design';
+import { DesignContext, DesignDensity, IDesignContext } from './DesignContext';
 import { DataTable } from './DataTable';
 import { IKpiState, KpiStrip } from './KpiStrip';
 import { RecordPanel } from './RecordPanel';
@@ -84,7 +85,7 @@ export interface ICoeCockpitProps {
   pageSize: number;
   maxRecords: number;
   showKpis: boolean;
-  density: 'compact' | 'comfortable';
+  density: 'compact' | 'standard' | 'comfortable';
   theme: IReadonlyTheme | undefined;
   /** Design aus den Webpart-Einstellungen (Logo, Farben, Hintergründe, Form) */
   design?: Partial<IDesignSettings>;
@@ -373,7 +374,39 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
   const [sort, setSort] = React.useState<ISortConfig | undefined>(undefined);
   const [page, setPage] = React.useState<number>(0);
   const [pageSize, setPageSize] = React.useState<number>(props.pageSize || 25);
-  const [compact, setCompact] = React.useState<boolean>(props.density === 'compact');
+  /** Zeilenhöhe: Vorgabe der Seite, je Person überschreibbar (im Browser gemerkt) */
+  const densityKey = `coe-cockpit:density:${props.instanceId}`;
+  const [densityOverride, setDensityOverride] = React.useState<DesignDensity | undefined>(() => {
+    try {
+      const v = window.localStorage.getItem(densityKey);
+      return v === 'compact' || v === 'standard' || v === 'comfortable' ? v : undefined;
+    } catch {
+      return undefined;
+    }
+  });
+  const density: DesignDensity = densityOverride || props.density || 'comfortable';
+  const compact = density === 'compact';
+  const chooseDensity = (v: DesignDensity | undefined): void => {
+    setDensityOverride(v);
+    try {
+      if (v) {
+        window.localStorage.setItem(densityKey, v);
+      } else {
+        window.localStorage.removeItem(densityKey);
+      }
+    } catch {
+      // ohne Browser-Speicher gilt die Vorgabe der Seite
+    }
+  };
+  /** Darstellung für Tabellen, Zellen, Kennzahlen und Übersicht (Farben kommen über CSS-Variablen) */
+  const designCtx = React.useMemo<IDesignContext>(() => ({
+    statusStyle: design.statusStyle,
+    zebra: design.zebra,
+    density,
+    kpiLayout: design.kpiLayout,
+    overviewHero: design.overviewHero,
+    workspace: look.workspace
+  }), [design.statusStyle, design.zebra, density, design.kpiLayout, design.overviewHero, look.workspace]);
   /** Geöffnete Datensätze (Detailansicht); mehrere = durchgeklickt, „Zurück“ führt zum vorherigen. */
   const [panelStack, setPanelStack] = React.useState<{ table: ITableConfig; record: IRecord; meta?: IEntityMeta }[]>([]);
   const panel = panelStack.length ? panelStack[panelStack.length - 1] : undefined;
@@ -682,7 +715,6 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
       }
     };
   }, [props.hideAppBar]);
-  React.useEffect(() => { setCompact(props.density === 'compact'); }, [props.density]);
   React.useEffect(() => { if (props.editorRequest > 0) { setEditorOpen(true); } }, [props.editorRequest]);
   React.useEffect(() => { if ((props.settingsRequest || 0) > 0 && props.settings) { setSettingsOpen(true); } }, [props.settingsRequest]);
 
@@ -1920,8 +1952,22 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
             </button>
           )}
           <span className={styles.grow} />
-          <TooltipHost content={compact ? 'Normale Zeilenhöhe' : 'Kompakte Zeilenhöhe'}>
-            <IconButton iconProps={{ iconName: compact ? 'DoubleChevronDown' : 'DoubleChevronUp' }} ariaLabel="Zeilenhöhe" onClick={() => setCompact(!compact)} />
+          <TooltipHost content={`Zeilenhöhe: ${density === 'compact' ? 'Kompakt' : density === 'standard' ? 'Standard' : 'Komfortabel'}${densityOverride ? ' – nur für Sie' : ''}`}>
+            <IconButton
+              iconProps={{ iconName: 'LineSpacing' }}
+              ariaLabel="Zeilenhöhe"
+              onRenderMenuIcon={() => null}
+              menuProps={{
+                shouldFocusOnMount: true,
+                items: [
+                  { key: 'compact', text: 'Kompakt (32 px)', canCheck: true, checked: density === 'compact', onClick: () => chooseDensity('compact') },
+                  { key: 'standard', text: 'Standard (40 px)', canCheck: true, checked: density === 'standard', onClick: () => chooseDensity('standard') },
+                  { key: 'comfortable', text: 'Komfortabel (44 px)', canCheck: true, checked: density === 'comfortable', onClick: () => chooseDensity('comfortable') },
+                  { key: 'div', itemType: 1 },
+                  { key: 'page', text: 'Standard der Seite verwenden', disabled: !densityOverride, onClick: () => chooseDensity(undefined) }
+                ]
+              }}
+            />
           </TooltipHost>
           <TooltipHost content="Spalten ein-/ausblenden">
             <IconButton iconProps={{ iconName: 'ColumnOptions' }} ariaLabel="Spalten" menuProps={{ items: columnMenu, shouldFocusOnMount: true }} onRenderMenuIcon={() => null} />
@@ -2384,6 +2430,7 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
 
   return (
     <ThemeProvider theme={designTheme.theme as unknown as PartialTheme} applyTo="none">
+      <DesignContext.Provider value={designCtx}>
       <section
         ref={rootRef}
         className={[
@@ -2684,6 +2731,7 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
           />
         )}
       </section>
+    </DesignContext.Provider>
     </ThemeProvider>
   );
 };

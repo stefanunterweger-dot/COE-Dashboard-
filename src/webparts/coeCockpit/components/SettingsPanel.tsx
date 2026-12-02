@@ -384,8 +384,8 @@ export const SettingsPanel: React.FC<ISettingsPanelProps> = props => {
                 <Toggle checked={v.hideAppBar} onChange={(_e, c) => set({ hideAppBar: !!c })} />
               </Row>
               <div className={styles.setGrid3}>
-                <Dropdown label="Zeilenhöhe" options={[{ key: 'comfortable', text: 'Normal' }, { key: 'compact', text: 'Kompakt' }]} selectedKey={v.density}
-                  onChange={(_e, o) => set({ density: o && o.key === 'compact' ? 'compact' : 'comfortable' })} />
+                <Dropdown label="Zeilenhöhe" options={[{ key: 'compact', text: 'Kompakt (32 px)' }, { key: 'standard', text: 'Standard (40 px)' }, { key: 'comfortable', text: 'Komfortabel (44 px)' }]} selectedKey={v.density}
+                  onChange={(_e, o) => set({ density: (o ? o.key : 'comfortable') as 'compact' | 'standard' | 'comfortable' })} />
                 <Dropdown label="Einträge pro Seite" options={[10, 25, 50, 100].map(n => ({ key: n, text: String(n) }))} selectedKey={v.pageSize}
                   onChange={(_e, o) => set({ pageSize: o ? Number(o.key) : 25 })} />
                 <Dropdown
