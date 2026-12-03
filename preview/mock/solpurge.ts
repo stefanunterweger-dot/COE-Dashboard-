@@ -1,7 +1,9 @@
 /* Simulierte Ziel-Environments für „Solution gesamt löschen“ (1.24.0): Systemtabellen (Solutions, Komponenten, Metadaten),
    Funktionen (Rollenprüfung, RetrieveDependenciesFor…, RetrieveTotalRecordCount, UninstallSolutionAsync, asyncoperations)
    und Beispiel-Kandidaten im CoE. Keine Zufallszahlen – alle IDs und Daten sind fest, die übrigen Beispieldaten bleiben unverändert.
-   Testhilfe: window.__solPurgeMock.touch('<uniquename>') ändert die Version (Hash der Vorschau), window.__solPurgeMock.calls protokolliert. */
+   Testhilfe: window.__solPurgeMock.touch('<uniquename>') ändert die Version (Hash der Vorschau), window.__solPurgeMock.calls protokolliert,
+   window.__solPurgeMock.scenario('<name>', an?) schaltet Prüffälle zu bzw. ab (siehe SCENARIOS unten).
+   DELETEs beachten Abhängigkeiten (RetrieveDependenciesForDelete): Steht eine abhängige Komponente noch, lehnt die Simulation mit 400 ab. */
 import type { IAttr, IDatabase, ITableDef } from './data';
 import type { IMockResponse } from './odata';
 
@@ -16,7 +18,8 @@ const ENVSOL = (n: number): string => fid('5011b000', n); // Solution-ID im Envi
 const CMP = (n: number): string => fid('5011c000', n);    // Komponenten (Datensätze)
 const MKR = (n: number): string => fid('5011d000', n);    // Maker
 const RES = (n: number): string => fid('5011e000', n);    // Apps/Flows (CoE-ID = ID im Environment)
-const META_ID = (n: number): string => fid('5011f000', n); // Metadaten (Tabellen, Spalten)
+const META_ID = (n: number): string => fid('5011f000', n); // Metadaten (Tabellen, Spalten, Beziehungen)
+const SU = (n: number): string => fid('5011ba00', n);     // Benutzer im Environment (systemuser)
 /** deterministische Zahl aus einem Text (für Datumsangaben der übrigen Beispiel-Solutions) */
 const hashNum = (s: string): number => {
   let h = 5381;
@@ -55,16 +58,32 @@ export function solPurgeEnvTables(d: IDatabase): void {
       d.tables[t.logicalName] = t;
     }
   };
-  ensureAttrs(d.tables.solutioncomponent, [A('rootcomponentbehavior', 'Integer', 'Verhalten der Stammkomponente'), A('ismetadata', 'Boolean', 'Ist Metadaten')]);
+  // reines Environment (keine statische Vorschau-Datenbank mit eigener Solution-Tabelle) – nur dort eine eigene Benutzertabelle anlegen,
+  // damit Lookups der übrigen Vorschau-Datenbanken (z. B. Pipelines) weiter ihre Benutzer finden
+  const pureEnv = !d.tables.solution;
+  ensureAttrs(d.tables.solutioncomponent, [A('rootcomponentbehavior', 'Integer', 'Verhalten der Stammkomponente'), A('ismetadata', 'Boolean', 'Ist Metadaten'),
+    A('rootsolutioncomponentid', 'Uniqueidentifier', 'Stammkomponente')]);
   ['workflow', 'canvasapp', 'appmodule'].forEach(n => ensureAttrs(d.tables[n], [A('ismanaged', 'Boolean', 'Verwaltet')]));
-  ensureAttrs(d.tables.appmodule, [A('uniquename', 'String', 'Eindeutiger Name')]);
+  ensureAttrs(d.tables.appmodule, [A('uniquename', 'String', 'Eindeutiger Name'), A('appmoduleidunique', 'Uniqueidentifier', 'Eindeutige App-ID')]);
   add(table('solution', 'solutions', 'Lösung', 'solutionid', 'friendlyname', [
     A('friendlyname', 'String', 'Anzeigename'), A('uniquename', 'String', 'Name'), A('version', 'String', 'Version'), A('ismanaged', 'Boolean', 'Paket-Typ'),
     A('isvisible', 'Boolean', 'Ist sichtbar'), A('publisherid', 'Lookup', 'Herausgeber', 'publisher'), A('installedon', 'DateTime', 'Installiert am'),
     A('description', 'Memo', 'Beschreibung')
   ]));
-  // auch die vorhandene Solution-Tabelle (Default-Environment) kennt Patches
-  ensureAttrs(d.tables.solution, [A('parentsolutionid', 'Lookup', 'Übergeordnete Lösung', 'solution')]);
+  // auch die vorhandene Solution-Tabelle (Default-Environment) kennt Patches und den Ersteller
+  ensureAttrs(d.tables.solution, [A('parentsolutionid', 'Lookup', 'Übergeordnete Lösung', 'solution'), A('createdby', 'Lookup', 'Erstellt von', 'systemuser')]);
+  if (d.tables.systemuser) {
+    ensureAttrs(d.tables.systemuser, SYSTEMUSER_ATTRS());
+  } else if (pureEnv) {
+    add(table('systemuser', 'systemusers', 'Benutzer', 'systemuserid', 'fullname', SYSTEMUSER_ATTRS()));
+  }
+  add(table('systemuserroles', 'systemuserrolescollection', 'Rollenzuweisung (Benutzer)', 'systemuserroleid', 'systemuserroleid', [
+    A('systemuserid', 'Uniqueidentifier', 'Benutzer'), A('roleid', 'Uniqueidentifier', 'Rolle')
+  ]));
+  add(table('teamroles', 'teamrolescollection', 'Rollenzuweisung (Team)', 'teamroleid', 'teamroleid', [A('teamid', 'Uniqueidentifier', 'Team'), A('roleid', 'Uniqueidentifier', 'Rolle')]));
+  add(table('appmodulecomponent', 'appmodulecomponents', 'App-Komponente', 'appmodulecomponentid', 'objectid', [
+    A('appmoduleidunique', 'Lookup', 'App', 'appmodule'), A('componenttype', 'Integer', 'Komponententyp'), A('objectid', 'Uniqueidentifier', 'Objekt-ID')
+  ]));
   add(table('publisher', 'publishers', 'Herausgeber', 'publisherid', 'friendlyname', [A('friendlyname', 'String', 'Anzeigename'), A('uniquename', 'String', 'Name')]));
   add(table('msdyn_solutioncomponentsummary', 'msdyn_solutioncomponentsummaries', 'Lösungskomponentenübersicht', 'msdyn_solutioncomponentsummaryid', 'msdyn_displayname', [
     A('msdyn_solutionid', 'Uniqueidentifier', 'Lösung'), A('msdyn_objectid', 'Uniqueidentifier', 'Objekt-ID'), A('msdyn_componenttypename', 'String', 'Typ'),
@@ -76,6 +95,7 @@ export function solPurgeEnvTables(d: IDatabase): void {
   add(table('environmentvariablevalue', 'environmentvariablevalues', 'Umgebungsvariablenwert', 'environmentvariablevalueid', 'schemaname', [
     A('schemaname', 'String', 'Schemaname'), A('ismanaged', 'Boolean', 'Verwaltet')
   ]));
+  ensureAttrs(d.tables.environmentvariablevalue, [A('environmentvariabledefinitionid', 'Lookup', 'Umgebungsvariable', 'environmentvariabledefinition')]);
   add(table('webresource', 'webresourceset', 'Webressource', 'webresourceid', 'name', [
     A('name', 'String', 'Name'), A('displayname', 'String', 'Anzeigename'), A('ismanaged', 'Boolean', 'Verwaltet')
   ]));
@@ -86,8 +106,14 @@ export function solPurgeEnvTables(d: IDatabase): void {
   ]));
   add(table('sitemap', 'sitemaps', 'Siteübersicht', 'sitemapid', 'sitemapname', [A('sitemapname', 'String', 'Name'), A('ismanaged', 'Boolean', 'Verwaltet')]));
   add(table('role', 'roles', 'Sicherheitsrolle', 'roleid', 'name', [A('name', 'String', 'Name'), A('ismanaged', 'Boolean', 'Verwaltet')]));
+  ensureAttrs(d.tables.role, [A('parentrootroleid', 'Lookup', 'Stammrolle', 'role')]);
   ensureConnRefTable(d);
 }
+
+const SYSTEMUSER_ATTRS = (): IAttr[] => [
+  A('fullname', 'String', 'Vollständiger Name'), A('applicationid', 'Uniqueidentifier', 'Anwendungs-ID'), A('isdisabled', 'Boolean', 'Deaktiviert'),
+  A('azureactivedirectoryobjectid', 'Uniqueidentifier', 'Entra-Objekt-ID'), A('accessmode', 'Integer', 'Zugriffsmodus')
+];
 
 const CONNREF_ATTRS = (): IAttr[] => [
   A('connectionreferencelogicalname', 'String', 'Logischer Name'), A('connectionreferencedisplayname', 'String', 'Anzeigename'),
@@ -136,11 +162,14 @@ export function solPurgeEnvSolution(d: IDatabase, sol: Row, envSolId: string): v
 }
 
 // ---------- Metadaten und Funktionen je Environment ----------
-interface IMetaAttr { id: string; logical: string; label: string; custom: boolean; managed: boolean }
+interface IMetaAttr { id: string; logical: string; label: string; custom: boolean; managed: boolean; type?: string }
+/** Beziehung: 1:N = a hat die Nachschlagespalte (ReferencingEntity), b ist das Ziel; N:N = a/b (Entity1/Entity2) */
+interface IMetaRel { id: string; schema: string; kind: '1n' | 'nn'; a: string; b: string; custom: boolean; managed: boolean }
 interface IMetaTable { id: string; logical: string; set: string; label: string; custom: boolean; managed: boolean; attrs: IMetaAttr[] }
 interface IDep { id: string; type: number }
 interface IEnvMeta {
   tables: IMetaTable[];
+  rels: IMetaRel[];
   /** RetrieveDependenciesForDelete: Objekt-ID → abhängige Komponenten */
   deps: { [objectId: string]: IDep[] };
   /** RetrieveDependenciesForUninstall: uniquename → abhängige Komponenten */
@@ -153,9 +182,13 @@ const META: { [host: string]: IEnvMeta } = {};
 let DBS: IDatabase[] = [];
 const OPS: { [id: string]: { host: string; uniq: string; polls: number } } = {};
 let opCount = 0;
+/** Testfall: DELETE dieser Objekt-IDs mit diesem Status ablehnen (z. B. 400 = Abhängigkeit) */
+const FAIL_DELETE: { [id: string]: number } = {};
+/** Unterkomponenten einer Tabelle (gehen mit ihr) – zählen beim Löschen der Tabelle nicht als Abhängigkeit */
+const SUB_TYPES = [2, 14, 24, 26, 59, 60];
 
 interface ISolPurgeWindow {
-  __solPurgeMock?: { calls: string[]; touch: (uniq: string) => boolean };
+  __solPurgeMock?: { calls: string[]; touch: (uniq: string) => boolean; scenario: (name: string, on?: boolean) => boolean; scenarios: string[] };
   __coeDeletes?: string[];
   __coeAdminCalls?: { method: string; url: string; body: unknown }[];
   __coeDenyHosts?: string[];
@@ -205,6 +238,10 @@ export function seedSolPurgeFixtures(s: ISolPurgeSeed): void {
   const mOrph = maker(1, 'Gerhard Altmann', 'gerhard.altmann@contoso.com', true, true, false);
   const mDis = maker(2, 'Ines Wallner', 'ines.wallner@contoso.com', false, false, false);
   const mSpn = maker(3, 'Kampagnen-Automation (Dienstprinzipal)', '', true, true, true);
+  // Benutzer im Environment (createdby der Solutions): gelöschte bzw. deaktivierte Maker sind dort deaktiviert
+  const suOf: { [makerId: string]: string } = {
+    [String(mOrph.admin_makerid)]: SU(1), [String(mDis.admin_makerid)]: SU(2), [String(mSpn.admin_makerid)]: SU(3), [String(valid.admin_makerid)]: SU(5)
+  };
 
   const app = (n: number, e: Row, name: string, owner: Row, launched: number | null, modified: number): Row => {
     const a: Row = {
@@ -232,6 +269,8 @@ export function seedSolPurgeFixtures(s: ISolPurgeSeed): void {
     n: number; uniq: string; name: string; e: Row; managed?: boolean; publisher?: string; creator?: Row; owner?: Row; former?: string;
     modified: number; apps?: Row[]; flows?: Row[]; version?: string; envRow?: boolean;
   }
+  /** Ersteller im Environment: der Maker bzw. – bei „Ersteller im CoE nicht erfasst“ – der frühere Ersteller (Walter Kern) */
+  const createdByOf = (x: ISolSpec): string | null => (x.creator ? suOf[String(x.creator.admin_makerid)] || null : x.former === 'Walter Kern' ? SU(4) : null);
   const coeSol = (x: ISolSpec): Row => {
     const row: Row = {
       admin_solutionid: SOL(x.n), admin_name: x.uniq, admin_solutiondisplayname: x.name, _admin_solutionenvironment_value: x.e.admin_environmentid,
@@ -249,7 +288,7 @@ export function seedSolPurgeFixtures(s: ISolPurgeSeed): void {
       d.tables.solution.rows.push({
         solutionid: ENVSOL(x.n), uniquename: x.uniq, friendlyname: x.name, version: x.version || (x.managed ? '3.2.0.1' : '1.0.0.3'), ismanaged: !!x.managed,
         isvisible: true, _publisherid_value: publisherId(d, x.publisher || 'Contoso IT'), _parentsolutionid_value: null, installedon: ago(x.modified + 120),
-        description: null, statecode: 0, createdon: ago(x.modified + 120), modifiedon: ago(x.modified)
+        description: null, statecode: 0, createdon: ago(x.modified + 120), modifiedon: ago(x.modified), _createdby_value: createdByOf(x)
       });
     }
     return row;
@@ -263,6 +302,7 @@ export function seedSolPurgeFixtures(s: ISolPurgeSeed): void {
   const f4 = flow(14, envC, 'Urlaubsantrag – Erinnerung', mOrph, 'Stopped', 380);
   const f6 = flow(16, envA, 'Fuhrpark – Fahrtenbuch', mOrph, 'Started', 400);
   const f11 = flow(21, envA, 'Altdaten – Export', mOrph, 'Stopped', 700);
+  const f12 = flow(22, envB, 'Eventplaner – Anmeldung', mDis, 'Stopped', 470);
 
   coeSol({ n: 1, uniq: 'ContosoReisekosten', name: 'Reisekosten', e: envA, creator: mOrph, modified: 410, apps: [a1], flows: [f1] });
   coeSol({ n: 2, uniq: 'ContosoLagerbestand', name: 'Lagerbestand', e: envA, creator: mDis, modified: 520, flows: [f2] });
@@ -275,6 +315,8 @@ export function seedSolPurgeFixtures(s: ISolPurgeSeed): void {
   coeSol({ n: 9, uniq: 'Crd7c1e5', name: 'Common Data Services Default Solution', e: envA, publisher: 'CDS Default Publisher', creator: mOrph, modified: 30 });
   coeSol({ n: 10, uniq: 'msdynce_Sales', name: 'Dynamics 365 Sales', e: envB, managed: true, publisher: 'Microsoft Dynamics 365', creator: mDis, modified: 200 });
   coeSol({ n: 11, uniq: 'ContosoLangzeitarchiv', name: 'Altdaten-Archiv', e: envA, creator: mOrph, modified: 700, flows: [f11] });
+  // verwaltet, Ersteller deaktiviert (echter Benutzer) → Deinstallation; eigene Tabelle mit rootcomponentbehavior 1 (nicht 0)
+  const sol12 = coeSol({ n: 12, uniq: 'ContosoEventplaner', name: 'Eventplaner', e: envB, managed: true, publisher: 'Contoso Marketing', creator: mDis, modified: 480, flows: [f12] });
 
   // ----- Environment A (Einkauf Sandbox): Reisekosten (löschbar), Lagerbestand (von außen verwendet), Altdaten (Hash-Test) -----
   const dA = s.envDb(hostOf(envA));
@@ -285,10 +327,13 @@ export function seedSolPurgeFixtures(s: ISolPurgeSeed): void {
       d.tables.solutioncomponentdefinition.rows.push({ solutioncomponentdefinitionid: fid('5011ac00', CONNREF_TYPE), solutioncomponenttype: CONNREF_TYPE, primaryentityname: 'connectionreference' });
     }
   });
-  const comp = (d: IDatabase, sol: string, type: number, objectid: string, behavior: number, summary?: { type: string; name: string; entity?: string }): void => {
+  let compNo = 0;
+  /** Komponente einer Solution (liefert solutioncomponentid); root = solutioncomponentid der Stammkomponente (z. B. Tabelle einer Spalte) */
+  const comp = (d: IDatabase, sol: string, type: number, objectid: string, behavior: number, summary?: { type: string; name: string; entity?: string }, root?: string): string => {
+    const id = fid('5011cc00', ++compNo + hashNum(d.host) % 1000 * 1000);
     d.tables.solutioncomponent.rows.push({
-      solutioncomponentid: fid('5011cc00', d.tables.solutioncomponent.rows.length + 1 + hashNum(d.host) % 1000 * 1000), _solutionid_value: sol,
-      componenttype: type, objectid, rootcomponentbehavior: behavior, ismetadata: [1, 2, 3, 9, 10].indexOf(type) >= 0
+      solutioncomponentid: id, _solutionid_value: sol, componenttype: type, objectid, rootcomponentbehavior: behavior,
+      ismetadata: [1, 2, 3, 9, 10].indexOf(type) >= 0, rootsolutioncomponentid: root || null
     });
     if (summary && d.tables.msdyn_solutioncomponentsummary) {
       d.tables.msdyn_solutioncomponentsummary.rows.push({
@@ -296,8 +341,49 @@ export function seedSolPurgeFixtures(s: ISolPurgeSeed): void {
         msdyn_componenttypename: summary.type, msdyn_displayname: summary.name, msdyn_name: summary.name, msdyn_primaryentityname: summary.entity || null
       });
     }
+    return id;
+  };
+  /** Komponente (und Übersichtszeile) wieder entfernen – für das Abschalten eines Prüffalls */
+  const uncomp = (d: IDatabase, sol: string, objectid: string): void => {
+    const sc = d.tables.solutioncomponent.rows;
+    for (let i = sc.length - 1; i >= 0; i--) {
+      if (String(sc[i]._solutionid_value).toLowerCase() === sol.toLowerCase() && String(sc[i].objectid).toLowerCase() === objectid.toLowerCase()) {
+        sc.splice(i, 1);
+      }
+    }
+    const sm = d.tables.msdyn_solutioncomponentsummary ? d.tables.msdyn_solutioncomponentsummary.rows : [];
+    for (let i = sm.length - 1; i >= 0; i--) {
+      if (String(sm[i].msdyn_solutionid).toLowerCase() === sol.toLowerCase() && String(sm[i].msdyn_objectid).toLowerCase() === objectid.toLowerCase()) {
+        sm.splice(i, 1);
+      }
+    }
+  };
+  const dropRow = (d: IDatabase, logical: string, idField: string, id: string): void => {
+    const rows = d.tables[logical] ? d.tables[logical].rows : [];
+    for (let i = rows.length - 1; i >= 0; i--) {
+      if (String(rows[i][idField]).toLowerCase() === id.toLowerCase()) {
+        rows.splice(i, 1);
+      }
+    }
   };
   const push = (d: IDatabase, logical: string, row: Row): void => { d.tables[logical].rows.push({ statecode: 0, createdon: ago(900), modifiedon: ago(600), ...row }); };
+  // Benutzer je Environment: gelöschte/deaktivierte Maker deaktiviert, Dienstprinzipal als Anwendungsbenutzer, SYSTEM ohne Entra-Objekt
+  [dA, dB, dC].forEach(d => {
+    if (!d.tables.systemuser) {
+      return;
+    }
+    const user = (n: number, fullname: string, disabled: boolean, extra?: Row): void => {
+      if (!d.tables.systemuser.rows.some(r => String(r.systemuserid) === SU(n))) {
+        push(d, 'systemuser', { systemuserid: SU(n), fullname, applicationid: null, isdisabled: disabled, azureactivedirectoryobjectid: fid('5011bb00', n), accessmode: 0, ...extra });
+      }
+    };
+    user(1, 'Gerhard Altmann', true);
+    user(2, 'Ines Wallner', true);
+    user(3, '# Kampagnen-Automation', false, { applicationid: fid('5011bc00', 3), accessmode: 4 });
+    user(4, 'Walter Kern', true);
+    user(5, String(valid.admin_displayname || 'Lena Brunner'), false);
+    user(6, 'SYSTEM', false, { azureactivedirectoryobjectid: null, accessmode: 3 });
+  });
 
   // Default-Solution (neutral) und eine weitere nicht verwaltete Solution „Contoso Gemeinsam“
   push(dA, 'solution', { solutionid: DEFAULT_SOLUTION_ID, uniquename: 'Default', friendlyname: 'Default Solution', version: '1.0', ismanaged: false, isvisible: false, _publisherid_value: publisherId(dA, 'Default Publisher'), _parentsolutionid_value: null });
@@ -311,12 +397,15 @@ export function seedSolPurgeFixtures(s: ISolPurgeSeed): void {
   push(dA, 'canvasapp', { canvasappid: a1.admin_appid, displayname: a1.admin_displayname, name: 'cr8a1_reisekostenapp_8f2a1', ismanaged: false });
   comp(dA, s1, 300, String(a1.admin_appid), 0, { type: 'Canvas App', name: String(a1.admin_displayname) });
   comp(dA, DEFAULT_SOLUTION_ID, 300, String(a1.admin_appid), 0);
-  comp(dA, s1, 1, META_ID(1), 0, { type: 'Entity', name: 'Reiseantrag', entity: 'cr8a1_reiseantrag' });
+  const rootReise = comp(dA, s1, 1, META_ID(1), 0, { type: 'Entity', name: 'Reiseantrag', entity: 'cr8a1_reiseantrag' });
   push(dA, 'systemform', { formid: CMP(20), name: 'Reiseantrag (Hauptformular)', objecttypecode: 'cr8a1_reiseantrag', ismanaged: false });
-  comp(dA, s1, 60, CMP(20), 0, { type: 'System Form', name: 'Reiseantrag (Hauptformular)', entity: 'cr8a1_reiseantrag' });
+  comp(dA, s1, 60, CMP(20), 0, { type: 'System Form', name: 'Reiseantrag (Hauptformular)', entity: 'cr8a1_reiseantrag' }, rootReise);
   push(dA, 'savedquery', { savedqueryid: CMP(21), name: 'Aktive Reiseanträge', returnedtypecode: 'cr8a1_reiseantrag', ismanaged: false });
-  comp(dA, s1, 1, META_ID(10), 2, { type: 'Entity', name: 'Konto', entity: 'account' });
-  comp(dA, s1, 2, META_ID(11), 0, { type: 'Attribute', name: 'Reisebudget', entity: 'account' });
+  const rootKonto = comp(dA, s1, 1, META_ID(10), 2, { type: 'Entity', name: 'Konto', entity: 'account' });
+  // Spalte an der Systemtabelle „Konto“ – gehört zur bleibenden Tabelle, wird nie einzeln gelöscht
+  comp(dA, s1, 2, META_ID(11), 0, { type: 'Attribute', name: 'Reisebudget', entity: 'account' }, rootKonto);
+  // Beziehung mit Nachschlagespalte an der eigenen Tabelle (Reiseantrag → Konto) – geht vor der Tabelle
+  comp(dA, s1, 10, META_ID(21), 0, { type: 'Relationship', name: 'cr8a1_reiseantrag_account' });
   ensureConnRefTable(dA);
   const connRef: Row = {
     connectionreferenceid: CMP(30), connectionreferencelogicalname: 'cr8a1_sharedoffice365_5011c', connectionreferencedisplayname: 'Office 365 Outlook (Reisekosten)',
@@ -326,7 +415,7 @@ export function seedSolPurgeFixtures(s: ISolPurgeSeed): void {
   comp(dA, s1, CONNREF_TYPE, CMP(30), 0, { type: 'Connection Reference', name: 'Office 365 Outlook (Reisekosten)' });
   push(dA, 'environmentvariabledefinition', { environmentvariabledefinitionid: CMP(40), schemaname: 'cr8a1_GenehmigerEmail', displayname: 'Genehmiger-E-Mail', ismanaged: false });
   comp(dA, s1, 380, CMP(40), 0, { type: 'Environment Variable Definition', name: 'Genehmiger-E-Mail' });
-  push(dA, 'environmentvariablevalue', { environmentvariablevalueid: CMP(41), schemaname: 'cr8a1_GenehmigerEmail', ismanaged: false });
+  push(dA, 'environmentvariablevalue', { environmentvariablevalueid: CMP(41), schemaname: 'cr8a1_GenehmigerEmail', ismanaged: false, _environmentvariabledefinitionid_value: CMP(40) });
   comp(dA, s1, 381, CMP(41), 0, { type: 'Environment Variable Value', name: 'cr8a1_GenehmigerEmail' });
   push(dA, 'webresource', { webresourceid: CMP(50), name: 'cr8a1_/img/logo.png', displayname: 'Logo Reisekosten', ismanaged: false });
   comp(dA, s1, 61, CMP(50), 0, { type: 'Web Resource', name: 'Logo Reisekosten' });
@@ -359,6 +448,14 @@ export function seedSolPurgeFixtures(s: ISolPurgeSeed): void {
   const s8 = ENVSOL(8);
   push(dB, 'workflow', { workflowid: CMP(80), name: 'Schulungseinladung', category: 5, statecode: 0, ismanaged: false, modifiedon: ago(600) });
   comp(dB, s8, 29, CMP(80), 0, { type: 'Workflow', name: 'Schulungseinladung' });
+  // Eventplaner (verwaltet): Flow (aus), eigene Tabelle mit 5 alten Datensätzen (rootcomponentbehavior 1), Ansicht
+  const s12 = ENVSOL(12);
+  push(dB, 'workflow', { workflowid: f12.admin_flowid, name: f12.admin_displayname, category: 5, statecode: 0, ismanaged: true, modifiedon: ago(470) });
+  comp(dB, s12, 29, String(f12.admin_flowid), 0, { type: 'Workflow', name: String(f12.admin_displayname) });
+  comp(dB, s12, 1, META_ID(40), 1, { type: 'Entity', name: 'Veranstaltung', entity: 'evt_veranstaltung' });
+  comp(dB, s12, 26, CMP(90), 0, { type: 'Saved Query', name: 'Aktive Veranstaltungen', entity: 'evt_veranstaltung' });
+  dB.tables.evt_veranstaltung = table('evt_veranstaltung', 'evt_veranstaltungs', 'Veranstaltung', 'evt_veranstaltungid', 'evt_name', [A('evt_name', 'String', 'Name')],
+    Array.from({ length: 5 }, (_x, i) => ({ evt_veranstaltungid: fid('5011ca00', i + 1), evt_name: `Sommerfest ${2021 + i}`, statecode: 0, createdon: ago(900), modifiedon: ago(420 + i * 15) })));
 
   // ----- Environment C (HR Test): ohne Rolle „Systemadministrator“, bis „Mich als Systemadministrator hinzufügen“ -----
   const s4 = ENVSOL(4);
@@ -378,12 +475,15 @@ export function seedSolPurgeFixtures(s: ISolPurgeSeed): void {
         { id: META_ID(11), logical: 'cr8a1_reisebudget', label: 'Reisebudget', custom: true, managed: false }
       ] }
     ],
+    rels: [
+      { id: META_ID(21), schema: 'cr8a1_reiseantrag_account', kind: '1n', a: 'cr8a1_reiseantrag', b: 'account', custom: true, managed: false }
+    ],
     deps: {
       // Verbindungsreferenz und Umgebungsvariable werden vom Flow derselben Solution verwendet (innerhalb der Löschmenge)
       [CMP(30)]: [{ id: String(f1.admin_flowid), type: 29 }],
       [CMP(40)]: [{ id: String(f1.admin_flowid), type: 29 }],
-      // Formular gehört zur eigenen Tabelle (geht mit ihr)
-      [META_ID(1)]: [{ id: CMP(20), type: 60 }],
+      // Formular gehört zur eigenen Tabelle (geht mit ihr); die Beziehung muss vor der Tabelle weg
+      [META_ID(1)]: [{ id: CMP(20), type: 60 }, { id: META_ID(21), type: 10 }],
       // Umgebungsvariable „Lagerort“: von einem Flow außerhalb der Solution verwendet
       [CMP(60)]: [{ id: CMP(61), type: 29 }]
     },
@@ -395,14 +495,206 @@ export function seedSolPurgeFixtures(s: ISolPurgeSeed): void {
       { id: META_ID(30), logical: 'mkt_kampagne', set: 'mkt_kampagnes', label: 'Kampagne', custom: true, managed: true, attrs: [
         { id: META_ID(31), logical: 'mkt_kampagneid', label: 'Kampagne', custom: true, managed: true },
         { id: META_ID(32), logical: 'mkt_name', label: 'Name', custom: true, managed: true }
+      ] },
+      { id: META_ID(40), logical: 'evt_veranstaltung', set: 'evt_veranstaltungs', label: 'Veranstaltung', custom: true, managed: true, attrs: [
+        { id: META_ID(44), logical: 'evt_veranstaltungid', label: 'Veranstaltung', custom: true, managed: true },
+        { id: META_ID(45), logical: 'evt_name', label: 'Name', custom: true, managed: true }
+      ] },
+      { id: META_ID(43), logical: 'account', set: 'accounts', label: 'Konto', custom: false, managed: true, attrs: [
+        { id: META_ID(46), logical: 'accountid', label: 'Konto', custom: false, managed: true },
+        { id: META_ID(47), logical: 'name', label: 'Kontoname', custom: false, managed: true },
+        { id: META_ID(41), logical: 'evt_eventbudget', label: 'Eventbudget', custom: true, managed: true, type: 'Money' }
       ] }
     ],
+    rels: [],
     deps: {},
     uninstallDeps: {},
     connrefs: []
   };
-  META[dC.host.toLowerCase()] = { tables: [], deps: {}, uninstallDeps: {}, noRoleUntil: String(envC.admin_environmentname), connrefs: [] };
+  META[dC.host.toLowerCase()] = { tables: [], rels: [], deps: {}, uninstallDeps: {}, noRoleUntil: String(envC.admin_environmentname), connrefs: [] };
   ensureFixtureRows(dA.host);
+  const metaA = META[dA.host.toLowerCase()];
+
+  // ---------- Prüffälle (window.__solPurgeMock.scenario(name, an)) – jeweils ab- und wieder zuschaltbar ----------
+  const solRow = (d: IDatabase, id: string): Row | undefined => (d.tables.solution ? d.tables.solution.rows.filter(r => String(r.solutionid).toLowerCase() === id.toLowerCase())[0] : undefined);
+  const coeRow = (n: number): Row | undefined => s.solutions.filter(r => String(r.admin_solutionid) === SOL(n))[0];
+  const userRow = (d: IDatabase, n: number): Row | undefined => (d.tables.systemuser ? d.tables.systemuser.rows.filter(r => String(r.systemuserid) === SU(n))[0] : undefined);
+  const saved: { [key: string]: unknown } = {};
+  const remember = (key: string, value: unknown): void => { if (!(key in saved)) { saved[key] = value; } };
+  const restore = (key: string): unknown => { const v = saved[key]; delete saved[key]; return v; };
+  const SCENARIOS: { [name: string]: (on: boolean) => void } = {
+    /** Sicherheitsrolle „Archiv-Leser“ (mit Kopie im Geschäftsbereich) in „Altdaten-Archiv“ */
+    role: on => {
+      dropRow(dA, 'role', 'roleid', CMP(100));
+      dropRow(dA, 'role', 'roleid', CMP(101));
+      uncomp(dA, s11, CMP(100));
+      if (on) {
+        push(dA, 'role', { roleid: CMP(100), name: 'Archiv-Leser', ismanaged: false, _parentrootroleid_value: CMP(100) });
+        push(dA, 'role', { roleid: CMP(101), name: 'Archiv-Leser', ismanaged: false, _parentrootroleid_value: CMP(100) });
+        comp(dA, s11, 20, CMP(100), 0, { type: 'Role', name: 'Archiv-Leser' });
+      }
+    },
+    /** … der Kopie im Geschäftsbereich ist ein Benutzer zugewiesen */
+    roleAssigned: on => {
+      dropRow(dA, 'systemuserroles', 'systemuserroleid', CMP(102));
+      if (on) {
+        push(dA, 'systemuserroles', { systemuserroleid: CMP(102), systemuserid: SU(5), roleid: CMP(101) });
+      }
+    },
+    /** Plug-in-Assembly in der verwalteten Solution „Eventplaner“ */
+    managedPlugin: on => {
+      uncomp(dB, s12, CMP(110));
+      if (on) {
+        comp(dB, s12, 91, CMP(110), 0, { type: 'Plugin Assembly', name: 'Contoso.Eventplaner.Plugins' });
+      }
+    },
+    /** Ersteller von „Reisekosten“ (Gerhard Altmann) ist im Environment noch aktiv */
+    creatorActive: on => { const u = userRow(dA, 1); if (u) { u.isdisabled = !on; } },
+    /** Ersteller von „Altdaten-Archiv“ im Environment: Anwendungsbenutzer bzw. SYSTEM */
+    creatorAppUser: on => { const r = solRow(dA, s11); if (r) { r._createdby_value = on ? SU(3) : SU(1); } },
+    creatorSystem: on => { const r = solRow(dA, s11); if (r) { r._createdby_value = on ? SU(6) : SU(1); } },
+    /** „Altdaten-Archiv“: Ersteller im CoE nicht erfasst, im Environment eine aktive, gültige Person */
+    noCreator: on => {
+      const c = coeRow(11);
+      const r = solRow(dA, s11);
+      if (c && r) {
+        c._admin_solutioncreator_value = on ? null : mOrph.admin_makerid;
+        c.admin_solutioncreatordisplayname = 'Gerhard Altmann';
+        r._createdby_value = on ? SU(5) : SU(1);
+      }
+    },
+    /** Tabelle „Reiseantrag“ liegt auch in der „Common Data Services Default Solution“ */
+    cdsDefault: on => { uncomp(dA, ENVSOL(9), META_ID(1)); if (on) { comp(dA, ENVSOL(9), 1, META_ID(1), 0); } },
+    /** Beziehung mit Nachschlagespalte an der bleibenden Tabelle „Konto“ (Ziel: Reiseantrag) */
+    relationship: on => {
+      uncomp(dA, s1, META_ID(20));
+      metaA.rels = metaA.rels.filter(r => r.id !== META_ID(20));
+      if (on) {
+        metaA.rels.push({ id: META_ID(20), schema: 'cr8a1_account_reiseantrag', kind: '1n', a: 'account', b: 'cr8a1_reiseantrag', custom: true, managed: false });
+        comp(dA, s1, 10, META_ID(20), 0, { type: 'Relationship', name: 'cr8a1_account_reiseantrag' });
+      }
+    },
+    /** Umgebungsvariable „Genehmiger-E-Mail“ liegt auch in „Contoso Gemeinsam“ – ihr Wert muss bleiben */
+    envValueKept: on => { uncomp(dA, ENVSOL(50), CMP(40)); if (on) { comp(dA, ENVSOL(50), 380, CMP(40), 0); } },
+    /** „Altdaten-Archiv“: untergeordneter Flow, den der Hauptflow aufruft – steht in der Komponentenliste vor dem Hauptflow */
+    flowChain: on => {
+      dropRow(dA, 'workflow', 'workflowid', CMP(130));
+      uncomp(dA, s11, CMP(130));
+      delete metaA.deps[CMP(130)];
+      if (on) {
+        push(dA, 'workflow', { workflowid: CMP(130), name: 'Altdaten – Teilablauf', category: 5, statecode: 0, ismanaged: false, modifiedon: ago(700) });
+        comp(dA, s11, 29, CMP(130), 0, { type: 'Workflow', name: 'Altdaten – Teilablauf' });
+        const sc = dA.tables.solutioncomponent.rows;
+        const child = sc.pop() as Row;
+        const parentIdx = sc.map(r => String(r.objectid).toLowerCase()).indexOf(String(f11.admin_flowid).toLowerCase());
+        sc.splice(parentIdx < 0 ? sc.length : parentIdx, 0, child);
+        metaA.deps[CMP(130)] = [{ id: String(f11.admin_flowid), type: 29 }];
+      }
+    },
+    /** DELETE des Hauptflows von „Altdaten-Archiv“ wird abgelehnt (400 – z. B. Abhängigkeit) */
+    failDelete: on => { const id = String(f11.admin_flowid).toLowerCase(); if (on) { FAIL_DELETE[id] = 400; } else { delete FAIL_DELETE[id]; } },
+    /** „Schulungsplanung“ ist im Environment bereits gelöscht */
+    gone: on => {
+      const t = dB.tables.solution;
+      const r = solRow(dB, s8);
+      if (on && r) {
+        remember('gone', r);
+        t.rows.splice(t.rows.indexOf(r), 1);
+      } else if (!on && saved.gone) {
+        t.rows.push(restore('gone') as Row);
+      }
+    },
+    /** Spalte „Eventbudget“ an der Systemtabelle „Konto“ in „Eventplaner“ (3 Datensätze mit Wert, alt) */
+    managedColumn: on => {
+      uncomp(dB, s12, META_ID(41));
+      delete dB.tables.account;
+      if (on) {
+        comp(dB, s12, 2, META_ID(41), 0, { type: 'Attribute', name: 'Eventbudget', entity: 'account' });
+        dB.tables.account = table('account', 'accounts', 'Konto', 'accountid', 'name', [A('name', 'String', 'Kontoname'), A('evt_eventbudget', 'Money', 'Eventbudget')],
+          Array.from({ length: 4 }, (_x, i) => ({ accountid: fid('5011c900', i + 1), name: `Kunde ${i + 1}`, evt_eventbudget: i < 3 ? 1000 * (i + 1) : null, statecode: 0, createdon: ago(900), modifiedon: ago(500 + i) })));
+      }
+    },
+    /** … ein Konto mit Eventbudget wurde vor 10 Tagen geändert */
+    managedColumnRecent: on => {
+      const t = dB.tables.account;
+      if (t && t.rows[0]) {
+        t.rows[0].modifiedon = on ? ago(10) : ago(500);
+      }
+    },
+    /** Model-driven App „Reiseverwaltung“ in „Reisekosten“ – arbeitet auf „Reiseantrag“ und „Konto“ (modelAppOwn: nur „Reiseantrag“) */
+    modelApp: on => {
+      dropRow(dA, 'appmodule', 'appmoduleid', CMP(140));
+      dropRow(dA, 'appmodulecomponent', 'appmodulecomponentid', CMP(142));
+      dropRow(dA, 'appmodulecomponent', 'appmodulecomponentid', CMP(143));
+      uncomp(dA, s1, CMP(140));
+      if (on) {
+        push(dA, 'appmodule', { appmoduleid: CMP(140), name: 'Reiseverwaltung', uniquename: 'cr8a1_Reiseverwaltung', appmoduleidunique: CMP(141), ismanaged: false });
+        comp(dA, s1, 80, CMP(140), 0, { type: 'Model-driven App', name: 'Reiseverwaltung' });
+        push(dA, 'appmodulecomponent', { appmodulecomponentid: CMP(142), _appmoduleidunique_value: CMP(141), componenttype: 1, objectid: META_ID(1) });
+        push(dA, 'appmodulecomponent', { appmodulecomponentid: CMP(143), _appmoduleidunique_value: CMP(141), componenttype: 1, objectid: META_ID(10) });
+      }
+    },
+    modelAppOwn: on => {
+      dropRow(dA, 'appmodulecomponent', 'appmodulecomponentid', CMP(143));
+      if (!on && dA.tables.appmodule.rows.some(r => String(r.appmoduleid) === CMP(140))) {
+        push(dA, 'appmodulecomponent', { appmodulecomponentid: CMP(143), _appmoduleidunique_value: CMP(141), componenttype: 1, objectid: META_ID(10) });
+      }
+    },
+    /** Audit-Log-Synchronisierung veraltet: alle App-Starts im CoE 30 Tage älter */
+    auditStale: on => {
+      if (on) {
+        remember('auditStale', s.apps.map(a => a.admin_applastlaunchedon));
+        s.apps.forEach(a => { if (a.admin_applastlaunchedon) { a.admin_applastlaunchedon = new Date(Date.parse(String(a.admin_applastlaunchedon)) - 30 * DAY).toISOString().replace(/\.\d{3}Z$/, 'Z'); } });
+      } else if (saved.auditStale) {
+        const old = restore('auditStale') as unknown[];
+        s.apps.forEach((a, i) => { a.admin_applastlaunchedon = old[i]; });
+      }
+    },
+    /** App-Starts erst seit 60 Tagen erfasst (ältere Starts fehlen) */
+    auditRecentStart: on => {
+      if (on) {
+        remember('auditRecentStart', s.apps.map(a => a.admin_applastlaunchedon));
+        s.apps.forEach(a => { if (a.admin_applastlaunchedon && Date.parse(String(a.admin_applastlaunchedon)) < NOW - 60 * DAY) { a.admin_applastlaunchedon = null; } });
+      } else if (saved.auditRecentStart) {
+        const old = restore('auditRecentStart') as unknown[];
+        s.apps.forEach((a, i) => { a.admin_applastlaunchedon = old[i]; });
+      }
+    },
+    /** „Eventplaner“ laut CoE ohne Apps und Flows */
+    managedNoContent: on => { sol12.__nav_admin_PPSolution_Flow = on ? [] : [f12.admin_flowid]; },
+    /** CoE-Zeile einer Solution in einem Environment, das das CoE nicht (mehr) kennt */
+    envMissing: on => {
+      const i = s.solutions.map(r => String(r.admin_solutionid)).indexOf(SOL(13));
+      if (i >= 0) {
+        s.solutions.splice(i, 1);
+      }
+      if (on) {
+        s.solutions.push({
+          admin_solutionid: SOL(13), admin_name: 'ContosoMigration', admin_solutiondisplayname: 'Migrationshilfe', _admin_solutionenvironment_value: fid('5011ae00', 1),
+          _admin_solutioncreator_value: mOrph.admin_makerid, _admin_solutionowner_value: null, admin_solutioncreatordisplayname: 'Gerhard Altmann',
+          admin_solutionpublisher: 'Contoso IT', admin_solutionismanaged: false, admin_solutiondeleted: false, admin_solutionenvtguid: ENVSOL(13),
+          admin_solutionenvtobjectguidstring: `${fid('5011ae00', 1)}_${ENVSOL(13)}`, admin_solutionmodifiedon: ago(500), admin_solutioninstalledon: ago(620),
+          admin_solutioncreatedon: ago(620), statecode: 0, createdon: ago(620), modifiedon: ago(3), __nav_admin_PPSolution_Apps: [], __nav_admin_PPSolution_Flow: []
+        });
+      }
+    },
+    /** „Lagerbestand“ (Maker deaktiviert) ohne Änderungs-/Installationsdatum im CoE (Verwaiste Ressourcen: „unbekannt“ statt „nie“) */
+    orphanNoDate: on => {
+      const c = coeRow(2);
+      if (!c) {
+        return;
+      }
+      if (on) {
+        remember('orphanNoDate', [c.admin_solutionmodifiedon, c.admin_solutioninstalledon]);
+        c.admin_solutionmodifiedon = null;
+        c.admin_solutioninstalledon = null;
+      } else if (saved.orphanNoDate) {
+        const old = restore('orphanNoDate') as unknown[];
+        c.admin_solutionmodifiedon = old[0];
+        c.admin_solutioninstalledon = old[1];
+      }
+    }
+  };
 
   w.__solPurgeMock = {
     calls: [],
@@ -418,7 +710,16 @@ export function seedSolPurgeFixtures(s: ISolPurgeSeed): void {
         }
       }));
       return hit;
-    }
+    },
+    scenario: (name: string, on: boolean = true): boolean => {
+      const fn = SCENARIOS[name];
+      if (!fn) {
+        return false;
+      }
+      fn(on);
+      return true;
+    },
+    scenarios: Object.keys(SCENARIOS)
   };
 }
 
@@ -499,6 +800,7 @@ export function mockSolPurge(method: string, url: string, body?: string): Promis
     return later(denied.indexOf(host) >= 0 ? respond(403, { error: { code: '0x80040220', message: 'Principal user is missing prvReadSolution privilege.' } }) : r);
   };
   const tables = meta ? meta.tables : [];
+  const rels = meta ? meta.rels : [];
   const tableById = (id: string): IMetaTable | undefined => tables.filter(t => t.id.toLowerCase() === id.toLowerCase())[0];
   const tableByName = (n: string): IMetaTable | undefined => tables.filter(t => t.logical === n.toLowerCase())[0];
   const p1 = u.searchParams.get('@p1') || '';
@@ -536,7 +838,7 @@ export function mockSolPurge(method: string, url: string, body?: string): Promis
     if (m) {
       const t = tableByName(m[1]);
       const a = t ? t.attrs.filter(x => x.id.toLowerCase() === m![2].toLowerCase())[0] : undefined;
-      return answer(a ? respond(200, { MetadataId: a.id, LogicalName: a.logical, IsCustomAttribute: a.custom, IsManaged: a.managed, DisplayName: label(a.label) })
+      return answer(a ? respond(200, { MetadataId: a.id, LogicalName: a.logical, IsCustomAttribute: a.custom, IsManaged: a.managed, DisplayName: label(a.label), AttributeType: a.type || 'String' })
         : notFound(`Attribute With Id = ${m[2]}`));
     }
     m = /^EntityDefinitions\(LogicalName='([^']+)'\)$/i.exec(path);
@@ -544,9 +846,20 @@ export function mockSolPurge(method: string, url: string, body?: string): Promis
       const t = tableByName(m[1])!;
       return answer(respond(200, { MetadataId: t.id, LogicalName: t.logical, EntitySetName: t.set, IsCustomEntity: t.custom, IsManaged: t.managed, DisplayName: label(t.label) }));
     }
-    m = /^(RelationshipDefinitions|GlobalOptionSetDefinitions)\(([0-9a-f-]{36})\)$/i.exec(path);
+    m = /^RelationshipDefinitions\(([0-9a-f-]{36})\)$/i.exec(path);
     if (m) {
-      return answer(notFound(`${m[1]} With Id = ${m[2]}`));
+      const r = rels.filter(x => x.id.toLowerCase() === m![1].toLowerCase())[0];
+      if (!r) {
+        return answer(notFound(`RelationshipDefinitions With Id = ${m[1]}`));
+      }
+      const base: Row = { MetadataId: r.id, SchemaName: r.schema, IsCustomRelationship: r.custom, IsManaged: r.managed };
+      return answer(respond(200, r.kind === 'nn'
+        ? { ...base, '@odata.type': '#Microsoft.Dynamics.CRM.ManyToManyRelationshipMetadata', RelationshipType: 'ManyToManyRelationship', Entity1LogicalName: r.a, Entity2LogicalName: r.b }
+        : { ...base, '@odata.type': '#Microsoft.Dynamics.CRM.OneToManyRelationshipMetadata', RelationshipType: 'OneToManyRelationship', ReferencingEntity: r.a, ReferencedEntity: r.b }));
+    }
+    m = /^GlobalOptionSetDefinitions\(([0-9a-f-]{36})\)$/i.exec(path);
+    if (m) {
+      return answer(notFound(`GlobalOptionSetDefinitions With Id = ${m[1]}`));
     }
     m = /^asyncoperations\(([0-9a-f-]{36})\)$/i.exec(path);
     if (m) {
@@ -576,6 +889,19 @@ export function mockSolPurge(method: string, url: string, body?: string): Promis
   }
 
   if (method === 'DELETE') {
+    // Abhängigkeiten wie Dataverse: steht eine abhängige Komponente noch, wird das Löschen abgelehnt
+    const rec = /^([a-z_][a-z0-9_]*)\(([0-9a-f-]{36})\)$/i.exec(path);
+    if (rec && meta) {
+      const id = rec[2].toLowerCase();
+      if (FAIL_DELETE[id]) {
+        return answer(respond(FAIL_DELETE[id], { error: { code: '0x8004f01f', message: 'Die Komponente kann nicht gelöscht werden – sie wird von einer anderen Komponente verwendet (Vorschau).' } }));
+      }
+      const table = /^EntityDefinitions$/i.test(rec[1]);
+      const blocking = (meta.deps[id] || []).filter(x => !(table && SUB_TYPES.indexOf(x.type) >= 0) && exists(d, meta, x.id));
+      if (blocking.length) {
+        return answer(respond(400, { error: { code: '0x8004f01f', message: `The ${rec[1]}(${id}) component cannot be deleted because it is referenced by ${blocking.length} other component(s): ${blocking.map(x => x.id).join(', ')}.` } }));
+      }
+    }
     let m = /^EntityDefinitions\(([0-9a-f-]{36})\)\/Attributes\(([0-9a-f-]{36})\)$/i.exec(path);
     if (m) {
       const t = tableById(m[1]);
@@ -595,15 +921,46 @@ export function mockSolPurge(method: string, url: string, body?: string): Promis
       }
       tables.splice(tables.indexOf(t), 1);
       delete d.tables[t.logical];
+      // Formulare und Ansichten der Tabelle gehen mit ihr
+      [['systemform', 'objecttypecode'], ['savedquery', 'returnedtypecode']].forEach(([n, f]) => {
+        const rows = d.tables[n] ? d.tables[n].rows : [];
+        for (let i = rows.length - 1; i >= 0; i--) {
+          if (String(rows[i][f]).toLowerCase() === t.logical) {
+            rows.splice(i, 1);
+          }
+        }
+      });
       (w.__coeDeletes = w.__coeDeletes || []).push(path);
       return answer(respond(204));
     }
-    m = /^(RelationshipDefinitions|GlobalOptionSetDefinitions)\(([0-9a-f-]{36})\)$/i.exec(path);
+    m = /^RelationshipDefinitions\(([0-9a-f-]{36})\)$/i.exec(path);
     if (m) {
-      return answer(notFound(`${m[1]} With Id = ${m[2]}`));
+      const r = rels.filter(x => x.id.toLowerCase() === m![1].toLowerCase())[0];
+      if (!r || !meta) {
+        return answer(notFound(`RelationshipDefinitions With Id = ${m[1]}`));
+      }
+      meta.rels = meta.rels.filter(x => x !== r);
+      (w.__coeDeletes = w.__coeDeletes || []).push(path);
+      return answer(respond(204));
+    }
+    m = /^GlobalOptionSetDefinitions\(([0-9a-f-]{36})\)$/i.exec(path);
+    if (m) {
+      return answer(notFound(`GlobalOptionSetDefinitions With Id = ${m[1]}`));
     }
   }
   return undefined;
+}
+
+/** Gibt es die Komponente (Datensatz, Tabelle, Spalte, Beziehung) im Environment noch? */
+function exists(d: IDatabase, meta: IEnvMeta, id: string): boolean {
+  const lid = id.toLowerCase();
+  if (meta.tables.some(t => t.id.toLowerCase() === lid || t.attrs.some(a => a.id.toLowerCase() === lid)) || meta.rels.some(r => r.id.toLowerCase() === lid)) {
+    return true;
+  }
+  return Object.keys(d.tables).some(k => {
+    const t = d.tables[k];
+    return t.rows.some(r => String(r[t.primaryId]).toLowerCase() === lid);
+  });
 }
 
 /** Nach erfolgreicher Deinstallation: Solution, ihre Komponenten und verwaltete Tabellen entfernen */
