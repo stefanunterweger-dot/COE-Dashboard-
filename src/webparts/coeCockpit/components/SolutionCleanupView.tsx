@@ -17,7 +17,7 @@ import { hasOpenRequest, IActionItem, IActionRequest, logResourceId } from '../m
 import {
   creatorLabel, evaluateUsage, ISolCandidate, ISolCleanupData, IUsageResult, loadSolutionCandidates, REASON_LABEL, REASON_SHORT, SOL_REASONS, SolReason, SolUsage, USAGE_LABEL
 } from '../models/solutionCleanup';
-import { executePurge, IPurgeContext, IPurgeOutcome, IPurgePlan, planSummary, previewPurge } from '../models/solutionPurge';
+import { dataLossText, executePurge, IPurgeContext, IPurgeOutcome, IPurgePlan, planSummary, previewPurge } from '../models/solutionPurge';
 import { ActionService } from '../services/ActionService';
 import { DataverseService } from '../services/DataverseService';
 import { DirectActionService } from '../services/DirectActionService';
@@ -53,6 +53,8 @@ export interface ISolutionCleanupViewProps {
   onOpen: (logicalName: string, id: string) => void;
   /** Zurück zu „Alle Solutions“ */
   onBack: () => void;
+  /** Nach Löschungen: CoE-Daten im Cockpit neu laden (Solutions-Tabelle, Kennzahlen) – lädt über reloadKey auch diese Ansicht neu */
+  onDataChanged?: () => void;
 }
 
 const PAGE = 300;
@@ -101,7 +103,7 @@ export const SolutionCleanupView: React.FC<ISolutionCleanupViewProps> = props =>
   /** Nutzung je Solution (rechnet bei geänderter Einstellung „Monate ohne Nutzung“ ohne Neuladen neu) */
   const usage = React.useMemo(() => {
     const m: { [id: string]: IUsageResult } = {};
-    items.forEach(i => { m[i.coeId] = evaluateUsage(i, props.inactiveMonths, data ? data.launchesTracked : undefined); });
+    items.forEach(i => { m[i.coeId] = evaluateUsage(i, props.inactiveMonths, data ? data.launchesTracked : undefined, undefined, data ? data.launchesSince : ''); });
     return m;
   }, [items, props.inactiveMonths, data]);
   const months = props.inactiveMonths;
@@ -170,7 +172,8 @@ export const SolutionCleanupView: React.FC<ISolutionCleanupViewProps> = props =>
     const lines = ['Solution;Name;Environment;Grund;Ersteller;Typ;Zuletzt genutzt;Was;Apps;Flows;Status;Hinweise;Ergebnis'].concat(visible.map(i => {
       const u = usage[i.coeId];
       return [i.displayName, i.uniqueName, i.envName, i.reasons.map(r => REASON_LABEL[r]).join(', '), creatorLabel(i), i.managed ? 'Verwaltet' : 'Nicht verwaltet',
-        u.lastUsed ? formatDate(new Date(u.lastUsed)) : '', u.lastWhat, String(i.apps.length), String(i.flows.length), u.text, i.warnings.join(' '),
+        u.lastUsed ? formatDate(new Date(u.lastUsed)) : '', u.lastWhat, String(i.apps.length), String(i.flows.length), u.text,
+        [i.blocked].concat(i.warnings, u.hint ? [u.hint] : []).filter(Boolean).join(' '),
         done[i.coeId] ? `${done[i.coeId].status}: ${done[i.coeId].text}` : ''].map(esc).join(';');
     }));
     downloadText(`Solutions ohne gültigen Besitzer_${new Date().toISOString().slice(0, 10)}.csv`, '﻿' + lines.join('\r\n'), 'text/csv;charset=utf-8');
@@ -206,6 +209,7 @@ export const SolutionCleanupView: React.FC<ISolutionCleanupViewProps> = props =>
           {creatorLabel(i)}
           {i.creator && i.creator.upn && i.creator.upn !== i.creator.name && <><br /><span className={styles.muted}>{i.creator.upn}</span></>}
           {i.creator && i.creator.servicePrincipal && <><br /><span className={styles.muted}>Dienstprinzipal</span></>}
+          {i.owner && i.owner.servicePrincipal && <><br /><span className={styles.muted}>Besitzer: Dienstprinzipal{i.owner.name ? ` (${i.owner.name})` : ''}</span></>}
         </span>
       )
     },
@@ -229,7 +233,9 @@ export const SolutionCleanupView: React.FC<ISolutionCleanupViewProps> = props =>
         const d = done[i.coeId];
         return (
           <span className={styles.ulChips}>
-            <Pill tone={USAGE_TONE[u.usage]} title={u.text}>{u.usage === 'unused' ? `> ${months} Monate ungenutzt` : USAGE_LABEL[u.usage]}</Pill>
+            <Pill tone={USAGE_TONE[u.usage]} title={u.hint ? `${u.text} – ${u.hint}` : u.text}>{u.usage === 'unused' ? `> ${months} Monate ungenutzt` : USAGE_LABEL[u.usage]}</Pill>
+            {i.blocked && !d && <span data-sol-blocked={i.uniqueName} title={i.blocked}><Pill tone="neutral" title={i.blocked}>nicht bearbeitbar</Pill></span>}
+            {u.hint && <span className={styles.muted} data-sol-hint="1" title={u.hint}><Icon iconName="Info" /></span>}
             {d && <Pill tone={d.status === 'Erledigt' ? 'success' : d.status === 'Abgelehnt' ? 'warning' : 'danger'} title={d.text}>{d.status === 'Erledigt' ? 'Gelöscht' : d.status}</Pill>}
             {!d && openFor(i) && <Pill tone="info">Auftrag läuft</Pill>}
           </span>
@@ -281,9 +287,14 @@ export const SolutionCleanupView: React.FC<ISolutionCleanupViewProps> = props =>
           </div>
           <div className={styles.ccWarnings}>
             <div className={styles.muted}><Icon iconName="Info" /> Die CoE-Daten sind bis zu ~7 Tage alt (Maker-Prüfung wöchentlich). Vor dem Löschen prüft das Cockpit jede Solution live im Environment.</div>
-            {data.hidden > 0 && (
-              <div className={styles.muted} data-sol-hidden={data.hidden}>
-                <Icon iconName="Hide3" /> {formatNumber(data.hidden)} System-, Microsoft- bzw. CoE-Solutions ausgeblendet (nie Kandidaten){data.hiddenNames.length ? `: ${data.hiddenNames.join(', ')}` : ''}.
+            <div className={styles.muted} data-sol-hidden={data.hidden}>
+              <Icon iconName="Hide3" /> System-, Microsoft- bzw. CoE-Solutions sind ausgeblendet (nie Kandidaten – schon in der Abfrage ausgeschlossen)
+              {data.hidden > 0 ? `; zusätzlich ${formatNumber(data.hidden)} erkannt${data.hiddenNames.length ? `: ${data.hiddenNames.join(', ')}` : ''}` : ''}.
+            </div>
+            {data.envMissing > 0 && (
+              <div className={styles.muted} data-sol-envmissing={data.envMissing}>
+                <Icon iconName="Warning" /> {formatNumber(data.envMissing)} {data.envMissing === 1 ? 'Solution liegt' : 'Solutions liegen'} in Environments, die das CoE nicht
+                (mehr) kennt (gelöscht?) – nicht in der Liste und nicht in den Kacheln{data.envMissingNames.length ? `: ${data.envMissingNames.join(', ')}` : ''}.
               </div>
             )}
             {data.ownerOverrides > 0 && (
@@ -291,7 +302,12 @@ export const SolutionCleanupView: React.FC<ISolutionCleanupViewProps> = props =>
                 <Icon iconName="Contact" /> {formatNumber(data.ownerOverrides)} {data.ownerOverrides === 1 ? 'Solution hat' : 'Solutions haben'} einen gültigen eingetragenen Besitzer – keine Kandidaten.
               </div>
             )}
-            {data.truncated && <div className={styles.muted}><Icon iconName="Info" /> Sehr viele Einträge – es wurden nur die ersten {formatNumber(props.maxRecords)} je Grund geladen.</div>}
+            {data.truncated && (
+              <div className={styles.muted} data-sol-truncated="1">
+                <Icon iconName="Info" /> Sehr viele Einträge – es wurden nur die ersten {formatNumber(props.maxRecords)} je Grund geladen (vor dem Ausblenden, stabil sortiert:
+                ältere Solutions zuerst).
+              </div>
+            )}
             {data.warnings.map((w, i) => <div key={i} className={styles.muted}><Icon iconName="Warning" /> {w}</div>)}
           </div>
 
@@ -353,11 +369,14 @@ export const SolutionCleanupView: React.FC<ISolutionCleanupViewProps> = props =>
               </div>
             )}
             <div className={styles.ccFoot}>
-              Kriterien laut CoE: Ersteller unbekannt (leer), Maker gelöscht („Maker is Orphaned“), Maker deaktiviert („Account Enabled“ = Nein) bzw. eingetragener
-              Besitzer ungültig (CoE ab 4.4.8). Ein gültiger eingetragener Besitzer schlägt einen ungültigen Ersteller. Ungenutzt = Solution, Apps (geändert,
-              gestartet) und Flows (geändert) seit mehr als {months} Monaten unverändert; eingeschaltete Flows und nicht erfasste App-Starts gelten als
-              „Nutzung unklar“. Löschen: verwaltete Solutions werden deinstalliert, bei nicht verwalteten löscht das Cockpit nur Inhalt, der ausschließlich zu
-              dieser Solution gehört und von nichts anderem verwendet wird.
+              Kriterien laut CoE: Ersteller im CoE nicht erfasst (leer), Maker gelöscht („Maker is Orphaned“), Maker deaktiviert („Account Enabled“ = Nein) bzw.
+              eingetragener Besitzer ungültig (CoE ab 4.4.8). Ein gültiger eingetragener Besitzer schlägt einen ungültigen Ersteller; Dienstprinzipale
+              (Anwendungsbenutzer) zählen als gültige Besitzer. Ungenutzt = Solution, Apps (geändert, gestartet) und Flows (geändert) seit mehr als {months} Monaten
+              unverändert; eingeschaltete Flows, nicht (aktuell bzw. nicht lange genug) erfasste App-Starts und verwaltete Solutions ohne Apps/Flows laut CoE gelten
+              als „Nutzung unklar“. Vor dem Löschen prüft das Cockpit live, ob der Ersteller im Environment ein echter, deaktivierter Benutzer ist. Löschen:
+              verwaltete Solutions werden deinstalliert, bei nicht verwalteten löscht das Cockpit nur Inhalt, der ausschließlich zu dieser Solution gehört und von
+              nichts anderem verwendet wird; Spalten, Formulare und Ansichten bleibender Tabellen bleiben. Gehen Daten verloren, ist je Solution eine eigene
+              Bestätigung nötig.
             </div>
           </section>
         </>
@@ -367,6 +386,7 @@ export const SolutionCleanupView: React.FC<ISolutionCleanupViewProps> = props =>
           items={batch}
           months={months}
           launchesTracked={data.launchesTracked}
+          launchesSince={data.launchesSince}
           service={props.service}
           factory={props.factory}
           tokenFactory={props.tokenFactory}
@@ -380,7 +400,12 @@ export const SolutionCleanupView: React.FC<ISolutionCleanupViewProps> = props =>
             if (changed) {
               setSelected(prev => { const n = { ...prev }; run.forEach(i => { delete n[i.coeId]; }); return n; });
               props.onActionsChanged();
-              load();
+              if (props.onDataChanged) {
+                // lädt das Cockpit (Solutions-Tabelle, Kennzahlen) und über reloadKey auch diese Ansicht neu
+                props.onDataChanged();
+              } else {
+                load();
+              }
             }
           }}
         />
@@ -390,12 +415,16 @@ export const SolutionCleanupView: React.FC<ISolutionCleanupViewProps> = props =>
 };
 
 interface IPlanRow { item: ISolCandidate; plan?: IPurgePlan; step: string }
+interface IRunResult { item: ISolCandidate; status: string; text: string }
 
 const STATE_LABEL: { [s: string]: string } = { ready: 'Löschbar', blocked: 'Gesperrt', gone: 'Bereits gelöscht', norole: 'Rolle fehlt', error: 'Nicht prüfbar' };
 
-/** Dialog: 1. Live-Vorschau für alle ausgewählten, 2. Begründung + „LÖSCHEN“, 3. Ausführung mit Fortschritt und Ergebnisliste. */
+/**
+ * Dialog: 1. Live-Vorschau für alle ausgewählten, 2. Begründung, Datenverlust je Solution bestätigen, „LÖSCHEN“,
+ * 3. Ausführung mit Fortschritt und Ergebnisliste. Während eines Laufs ändert nichts die Phase (kein zweiter Lauf, Anhalten bleibt möglich).
+ */
 const PurgeDialog: React.FC<{
-  items: ISolCandidate[]; months: number; launchesTracked: boolean | undefined; service: DataverseService; factory: AadHttpClientFactory;
+  items: ISolCandidate[]; months: number; launchesTracked: boolean | undefined; launchesSince: string; service: DataverseService; factory: AadHttpClientFactory;
   tokenFactory?: AadTokenProviderFactory; actions: ActionService; direct: DirectActionService; requestedBy: string;
   onResult: (coeId: string, d: IDone) => void; onClose: (changed: boolean) => void;
 }> = props => {
@@ -406,10 +435,16 @@ const PurgeDialog: React.FC<{
   const [reason, setReason] = React.useState<string>('Ersteller bzw. Besitzer ungültig und seit langem ungenutzt – Solution wird samt Inhalt entfernt.');
   const [confirm, setConfirm] = React.useState<string>('');
   const [current, setCurrent] = React.useState<{ n: number; name: string; text: string }>({ n: 0, name: '', text: '' });
-  const [results, setResults] = React.useState<{ item: ISolCandidate; status: string; text: string }[]>([]);
+  const [results, setResults] = React.useState<IRunResult[]>([]);
   const [selfAdmin, setSelfAdmin] = React.useState<{ [envId: string]: string }>({});
+  /** „Mich als Systemadministrator hinzufügen“ läuft (samt neuer Vorschau) – so lange kein Löschen */
+  const [adminBusy, setAdminBusy] = React.useState<number>(0);
+  /** bestätigter Datenverlust je Solution – gilt nur für den Plan mit diesem Hash */
+  const [lossOk, setLossOk] = React.useState<{ [coeId: string]: string }>({});
   const [changed, setChanged] = React.useState<boolean>(false);
   const stopRef = React.useRef<boolean>(false);
+  /** ein Lauf ist aktiv – keine zweite Ausführung, keine Phasenwechsel durch die Vorschau */
+  const runningRef = React.useRef<boolean>(false);
   /** Dialog geschlossen – laufende Vorschau nicht fortsetzen */
   const closedRef = React.useRef<boolean>(false);
   const services = React.useRef<{ [url: string]: DataverseService }>({});
@@ -417,20 +452,23 @@ const PurgeDialog: React.FC<{
   rowsRef.current = rows;
 
   const ctx: IPurgeContext = {
-    factory: props.factory, coe: props.service, months: props.months, launchesTracked: props.launchesTracked,
+    factory: props.factory, coe: props.service, months: props.months, launchesTracked: props.launchesTracked, launchesSince: props.launchesSince,
     env: url => (services.current[url] = services.current[url] || new DataverseService(props.factory, url))
   };
   const update = (coeId: string, patch: Partial<IPlanRow>): void => {
     setRows(prev => prev.map(r => (r.item.coeId === coeId ? { ...r, ...patch } : r)));
   };
 
-  /** Vorschau nacheinander (je Environment nie zwei gleichzeitig) */
+  /** Vorschau nacheinander (je Environment nie zwei gleichzeitig); während eines Laufs bleibt die Phase unverändert */
   const check = async (only?: (r: IPlanRow) => boolean): Promise<void> => {
+    if (runningRef.current) {
+      return;
+    }
     setPhase('check');
     const list = rowsRef.current.filter(r => !only || only(r));
     let n = 0;
     for (const r of list) {
-      if (closedRef.current) {
+      if (closedRef.current || runningRef.current) {
         return;
       }
       update(r.item.coeId, { plan: undefined, step: 'wird geprüft …' });
@@ -439,17 +477,20 @@ const PurgeDialog: React.FC<{
       n++;
       setChecked(only ? rowsRef.current.length : n);
     }
-    setPhase('confirm');
+    if (!runningRef.current) {
+      setPhase('confirm');
+    }
   };
   React.useEffect(() => {
     refreshActionTokens(props.tokenFactory)
       .then(() => (props.tokenFactory ? checkAdminRole(props.tokenFactory, ['https://graph.microsoft.com', PPAPI_RESOURCE], false).then(st => setRole(st.state), () => setRole('unknown')) : undefined))
       .catch(() => undefined);
-    check().catch(() => setPhase('confirm'));
+    check().catch(() => { if (!runningRef.current) { setPhase('confirm'); } });
   }, []);
 
   const addMe = async (r: IPlanRow): Promise<void> => {
     const c = r.item;
+    setAdminBusy(n => n + 1);
     setSelfAdmin(prev => ({ ...prev, [c.envId]: 'läuft …' }));
     const req: IActionRequest = {
       action: 'envselfadmin', resourceType: 'environment', resourceId: c.envId, coeRecordId: c.envCoeId, resourceName: c.envName, environmentId: c.envId,
@@ -459,73 +500,114 @@ const PurgeDialog: React.FC<{
       const out = await runLoggedAction(req, { actions: props.actions, direct: props.direct, requestedBy: props.requestedBy, tokenFactory: props.tokenFactory });
       setChanged(true);
       setSelfAdmin(prev => ({ ...prev, [c.envId]: out.status === 'Erledigt' ? 'Rolle zugewiesen' : `${out.status}: ${out.result}` }));
-      if (out.status === 'Erledigt') {
+      if (out.status === 'Erledigt' && !runningRef.current && !closedRef.current) {
         await check(x => x.item.envId === c.envId);
       }
     } catch (e) {
       setSelfAdmin(prev => ({ ...prev, [c.envId]: e instanceof Error ? e.message : String(e) }));
+    } finally {
+      setAdminBusy(n => Math.max(0, n - 1));
     }
   };
 
-  const ready = rows.filter(r => r.plan && (r.plan.state === 'ready' || r.plan.state === 'gone'));
+  const lossConfirmed = (r: IPlanRow): boolean => !!r.plan && (!r.plan.dataLoss.length || lossOk[r.item.coeId] === r.plan.hash);
+  /** wird endgültig gelöscht bzw. deinstalliert */
+  const toDelete = rows.filter(r => r.plan && r.plan.state === 'ready');
+  /** bereits gelöscht – nur das CoE-Inventar wird nachgezogen */
+  const goneOnly = rows.filter(r => r.plan && r.plan.state === 'gone');
+  const runnable = toDelete.filter(lossConfirmed);
+  const unconfirmed = toDelete.length - runnable.length;
+  /** Reihenfolge des Laufs: wie in der Liste (übersprungene ohne Protokolleintrag) */
+  const queue = rows.filter(r => r.plan && (r.plan.state === 'ready' || r.plan.state === 'gone'));
+  const runTotal = runnable.length + goneOnly.length;
+
   const run = async (): Promise<void> => {
+    if (runningRef.current) {
+      return;
+    }
+    runningRef.current = true;
     setPhase('running');
     stopRef.current = false;
-    await refreshActionTokens(props.tokenFactory);
-    const out: { item: ISolCandidate; status: string; text: string }[] = [];
-    const todo = ready.slice();
-    for (let i = 0; i < todo.length && !stopRef.current; i++) {
-      const { item, plan } = todo[i];
-      setCurrent({ n: i + 1, name: item.displayName, text: 'Protokolleintrag anlegen …' });
-      const req: IActionRequest = {
-        action: 'solpurge', resourceType: 'solution', resourceId: item.envSolutionId, coeRecordId: item.coeId, resourceName: item.displayName,
-        environmentId: item.envUrl, reason: reason.trim()
-      };
-      let id = 0;
-      try {
-        id = await props.actions.add(req, props.requestedBy, 'In Arbeit', 'Wird direkt im CoE Cockpit ausgeführt (Rechte der angemeldeten Person) …');
-      } catch (e) {
-        out.push({ item, status: 'Fehler', text: `Protokolleintrag nicht möglich – nicht ausgeführt: ${e instanceof Error ? e.message : String(e)}` });
+    const out: IRunResult[] = [];
+    try {
+      await refreshActionTokens(props.tokenFactory);
+      const todo = queue.slice();
+      const confirmed: { [coeId: string]: boolean } = {};
+      todo.forEach(r => { confirmed[r.item.coeId] = lossConfirmed(r); });
+      let n = 0;
+      for (let i = 0; i < todo.length && !stopRef.current; i++) {
+        const { item, plan } = todo[i];
+        if (!plan) {
+          continue;
+        }
+        if (plan.state === 'ready' && !confirmed[item.coeId]) {
+          out.push({ item, status: 'Übersprungen', text: 'Datenverlust nicht bestätigt – nicht gelöscht.' });
+          setResults(out.slice());
+          continue;
+        }
+        n++;
+        setCurrent({ n, name: item.displayName, text: 'Protokolleintrag anlegen …' });
+        const req: IActionRequest = {
+          action: 'solpurge', resourceType: 'solution', resourceId: item.envSolutionId, coeRecordId: item.coeId, resourceName: item.displayName,
+          environmentId: item.envUrl, reason: reason.trim()
+        };
+        let id = 0;
+        try {
+          id = await props.actions.add(req, props.requestedBy, 'In Arbeit', 'Wird direkt im CoE Cockpit ausgeführt (Rechte der angemeldeten Person) …');
+        } catch (e) {
+          out.push({ item, status: 'Fehler', text: `Protokolleintrag nicht möglich – nicht ausgeführt: ${e instanceof Error ? e.message : String(e)}` });
+          setResults(out.slice());
+          continue;
+        }
+        setChanged(true);
+        const step = n;
+        let outcome: IPurgeOutcome;
+        try {
+          outcome = await executePurge(ctx, plan, {
+            reason: reason.trim(), pollMs: ACTION_TIMING.pollMs, onProgress: t => setCurrent({ n: step, name: item.displayName, text: t }),
+            runDeps: { actions: props.actions, direct: props.direct, requestedBy: props.requestedBy, tokenFactory: props.tokenFactory },
+            dataLossConfirmed: plan.dataLoss.length > 0 && confirmed[item.coeId]
+          });
+        } catch (e) {
+          outcome = { status: 'Fehler', text: e instanceof Error ? e.message : String(e), deleted: [], remaining: [], connections: [], coeUpdated: false };
+        }
+        let text = outcome.text;
+        const logged = await props.actions.complete(id, outcome.status, text.slice(0, 4000)).then(() => true, () => false);
+        if (!logged) {
+          text += ' (Aktionsprotokoll nicht abgeschlossen – Eintrag steht noch auf „In Arbeit“)';
+        }
+        out.push({ item, status: outcome.status, text });
+        props.onResult(item.coeId, { status: outcome.status, text });
         setResults(out.slice());
-        continue;
       }
-      setChanged(true);
-      let outcome: IPurgeOutcome;
-      try {
-        outcome = await executePurge(ctx, plan!, {
-          reason: reason.trim(), pollMs: ACTION_TIMING.pollMs, onProgress: t => setCurrent({ n: i + 1, name: item.displayName, text: t }),
-          runDeps: { actions: props.actions, direct: props.direct, requestedBy: props.requestedBy, tokenFactory: props.tokenFactory }
-        });
-      } catch (e) {
-        outcome = { status: 'Fehler', text: e instanceof Error ? e.message : String(e), deleted: [], remaining: [], connections: [], coeUpdated: false };
-      }
-      let text = outcome.text;
-      const logged = await props.actions.complete(id, outcome.status, text.slice(0, 4000)).then(() => true, () => false);
-      if (!logged) {
-        text += ' (Aktionsprotokoll nicht abgeschlossen – Eintrag steht noch auf „In Arbeit“)';
-      }
-      out.push({ item, status: outcome.status, text });
-      props.onResult(item.coeId, { status: outcome.status, text });
-      setResults(out.slice());
+    } finally {
+      runningRef.current = false;
+      setPhase('done');
     }
-    setPhase('done');
   };
 
   const checking = phase === 'check';
   const okCount = results.filter(r => r.status === 'Erledigt').length;
   const confirmOk = confirm.trim().toUpperCase() === 'LÖSCHEN';
-  const canRun = phase === 'confirm' && ready.length > 0 && reason.trim().length >= 5 && confirmOk && role !== 'inactive';
-  const records = ready.reduce((s, r) => s + (r.plan && r.plan.records > 0 ? r.plan.records : 0), 0);
+  const needsConfirm = runnable.length > 0;
+  const canRun = phase === 'confirm' && !runningRef.current && adminBusy === 0 && runTotal > 0 && reason.trim().length >= 5 && (!needsConfirm || confirmOk)
+    && role !== 'inactive';
+  const records = runnable.reduce((s, r) => s + (r.plan && r.plan.records > 0 ? r.plan.records : 0), 0);
+  const runLabel = runnable.length ? `Löschen (${formatNumber(runnable.length)})` : goneOnly.length ? `CoE nachziehen (${formatNumber(goneOnly.length)})` : 'Löschen (0)';
+  const runTitle = adminBusy > 0 ? 'Bitte warten, bis die Systemadministrator-Rolle zugewiesen und neu geprüft ist.'
+    : !runTotal ? (unconfirmed ? 'Datenverlust nicht bestätigt – nichts auszuführen.' : 'Nichts löschbar.')
+      : needsConfirm && !confirmOk ? 'Bitte zur Bestätigung LÖSCHEN eintippen.' : role === 'inactive' ? 'Adminrolle nicht aktiv.' : undefined;
 
   return (
     <Dialog
       hidden={false}
-      onDismiss={() => { if (phase !== 'running') { closedRef.current = true; props.onClose(changed); } }}
+      onDismiss={() => { if (phase !== 'running' && !runningRef.current) { closedRef.current = true; props.onClose(changed); } }}
       minWidth={640}
       maxWidth={820}
       dialogContentProps={{
         type: DialogType.normal, title: 'Solutions gesamt löschen (inkl. Inhalt)',
-        subText: `${formatNumber(props.items.length)} ausgewählt – ${checking ? `Live-Vorschau ${formatNumber(checked)} von ${formatNumber(props.items.length)}` : `${formatNumber(ready.length)} löschbar`}`
+        subText: `${formatNumber(props.items.length)} ausgewählt – ${checking ? `Live-Vorschau ${formatNumber(checked)} von ${formatNumber(props.items.length)}`
+          : `${formatNumber(toDelete.length)} löschbar${goneOnly.length ? `, ${formatNumber(goneOnly.length)} bereits gelöscht` : ''}`}`
       }}
       modalProps={{ isBlocking: true }}
     >
@@ -560,6 +642,19 @@ const PurgeDialog: React.FC<{
                     <div className={styles.muted}>Verbindungen danach prüfen: {p.connections.map(x => x.reference).join(', ')} (gelöscht nur, wenn nirgends sonst verwendet)</div>
                   )}
                   {p && p.state === 'ready' && p.warnings.map((w, k) => <div key={k} className={styles.muted} data-sol-warning="1"><Icon iconName="Warning" /> {w}</div>)}
+                  {p && p.state === 'ready' && p.dataLoss.length > 0 && (
+                    <label data-sol-dataloss={r.item.uniqueName} style={{ display: 'flex', gap: 6, alignItems: 'flex-start', marginTop: 4 }}>
+                      <input type="checkbox" checked={lossOk[r.item.coeId] === p.hash} disabled={phase !== 'confirm' || adminBusy > 0}
+                        onChange={e => {
+                          const on = e.target.checked;
+                          setLossOk(prev => { const n = { ...prev }; if (on) { n[r.item.coeId] = p.hash; } else { delete n[r.item.coeId]; } return n; });
+                        }} />
+                      <span>
+                        <b>Ich bestätige:</b> Daten von {dataLossText(p)} werden endgültig gelöscht. Lesende Nutzung (Power BI, Integrationen, Apps außerhalb
+                        von Solutions) kann das Cockpit nicht prüfen.
+                      </span>
+                    </label>
+                  )}
                   {p && p.state === 'gone' && p.warnings.map((w, k) => <div key={k} className={styles.muted}>{w}</div>)}
                   {p && p.blocks.length > 0 && (
                     <div className={styles.muted} data-sol-blocks="1"><b>gesperrt:</b> {p.blocks.join(' ')}</div>
@@ -567,7 +662,7 @@ const PurgeDialog: React.FC<{
                   {p && p.state === 'norole' && (
                     <div>
                       <DefaultButton text="Mich als Systemadministrator hinzufügen" iconProps={{ iconName: 'AddFriend' }} data-sol-selfadmin="1"
-                        disabled={!!selfAdmin[r.item.envId] || checking} onClick={() => { addMe(r).catch(() => undefined); }} />
+                        disabled={!!selfAdmin[r.item.envId] || checking || phase !== 'confirm'} onClick={() => { addMe(r).catch(() => undefined); }} />
                       {selfAdmin[r.item.envId] && <span className={styles.muted}> {selfAdmin[r.item.envId]}</span>}
                     </div>
                   )}
@@ -576,34 +671,49 @@ const PurgeDialog: React.FC<{
             })}
           </div>
         )}
-        {phase === 'confirm' && ready.length > 0 && (
+        {phase === 'confirm' && runTotal + unconfirmed > 0 && (
           <>
-            <MessageBar messageBarType={MessageBarType.severeWarning} isMultiline={true}>
-              {formatNumber(ready.length)} {ready.length === 1 ? 'Solution wird' : 'Solutions werden'} endgültig gelöscht bzw. deinstalliert – samt Inhalt
-              {records > 0 ? ` und ${records.toLocaleString('de-AT')} Datensätzen in eigenen Tabellen` : ''}. Das lässt sich nicht rückgängig machen;
-              Tabellendaten kommen nur über eine Wiederherstellung des Environments zurück. Unmittelbar vorher prüft das Cockpit jede Solution noch einmal live –
-              hat sich etwas geändert, wird sie nicht gelöscht.
-            </MessageBar>
+            {toDelete.length > 0 && (
+              <MessageBar messageBarType={MessageBarType.severeWarning} isMultiline={true}>
+                <span data-sol-confirm-count={runnable.length}>
+                  {formatNumber(runnable.length)} {runnable.length === 1 ? 'Solution wird' : 'Solutions werden'} endgültig gelöscht bzw. deinstalliert – samt Inhalt
+                  {records > 0 ? ` und ${records.toLocaleString('de-AT')} Datensätzen in eigenen Tabellen` : ''}.
+                </span>
+                {unconfirmed > 0 && <> {formatNumber(unconfirmed)} {unconfirmed === 1 ? 'weitere wird' : 'weitere werden'} übersprungen, solange der Datenverlust nicht bestätigt ist.</>}
+                {' '}Das lässt sich nicht rückgängig machen; Tabellendaten kommen nur über eine Wiederherstellung des Environments zurück. Unmittelbar vorher prüft
+                das Cockpit jede Solution noch einmal live – hat sich etwas geändert, wird sie nicht gelöscht.
+              </MessageBar>
+            )}
+            {goneOnly.length > 0 && (
+              <MessageBar messageBarType={MessageBarType.info} isMultiline={true}>
+                <span data-sol-gone-count={goneOnly.length}>
+                  {formatNumber(goneOnly.length)} bereits gelöscht – nur das CoE-Inventar wird nachgezogen.
+                </span>
+              </MessageBar>
+            )}
             <TextField label="Begründung" required={true} multiline={true} rows={2} value={reason} onChange={(_e, v) => setReason(v || '')} />
-            <TextField label="Zur Bestätigung LÖSCHEN eintippen" required={true} value={confirm} onChange={(_e, v) => setConfirm(v || '')} data-bulk-confirm="1" />
+            {needsConfirm && (
+              <TextField label="Zur Bestätigung LÖSCHEN eintippen" required={true} value={confirm} onChange={(_e, v) => setConfirm(v || '')} data-bulk-confirm="1" />
+            )}
           </>
         )}
-        {phase === 'confirm' && !ready.length && (
+        {phase === 'confirm' && runTotal + unconfirmed === 0 && (
           <MessageBar messageBarType={MessageBarType.info} isMultiline={true}>Keine der ausgewählten Solutions ist nach der Live-Prüfung löschbar.</MessageBar>
         )}
         {(phase === 'running' || phase === 'done') && (
           <ProgressIndicator
-            label={phase === 'running' ? `Solution ${formatNumber(current.n)} von ${formatNumber(ready.length)}: ${current.name}`
+            label={phase === 'running' ? `Solution ${formatNumber(current.n)} von ${formatNumber(runTotal)}: ${current.name}`
               : `Fertig: ${formatNumber(okCount)} erledigt, ${formatNumber(results.length - okCount)} nicht gelöscht`}
             description={phase === 'running' ? current.text : undefined}
-            percentComplete={ready.length ? (phase === 'done' ? 1 : (current.n - 1) / ready.length) : 1}
+            percentComplete={runTotal ? (phase === 'done' ? 1 : Math.max(0, current.n - 1) / runTotal) : 1}
           />
         )}
         {results.length > 0 && (
           <div className={styles.bulkList} data-sol-results="1">
             {results.map(r => (
               <div key={r.item.coeId} data-sol-result={r.item.uniqueName} data-sol-status={r.status}>
-                <b>{r.item.displayName}:</b> <Pill tone={r.status === 'Erledigt' ? 'success' : r.status === 'Abgelehnt' ? 'warning' : 'danger'}>{r.status === 'Erledigt' ? 'Gelöscht' : r.status}</Pill> {r.text}
+                <b>{r.item.displayName}:</b>{' '}
+                <Pill tone={r.status === 'Erledigt' ? 'success' : r.status === 'Abgelehnt' || r.status === 'Übersprungen' ? 'warning' : 'danger'}>{r.status === 'Erledigt' ? 'Gelöscht' : r.status}</Pill> {r.text}
               </div>
             ))}
           </div>
@@ -611,9 +721,8 @@ const PurgeDialog: React.FC<{
       </div>
       <DialogFooter>
         {(phase === 'check' || phase === 'confirm') && (
-          <PrimaryButton text={`Löschen (${formatNumber(ready.length)})`} iconProps={{ iconName: 'Delete' }} disabled={!canRun} data-sol-run="1"
-            onClick={() => { run().catch(() => setPhase('done')); }}
-            title={!ready.length ? 'Nichts löschbar.' : !confirmOk ? 'Bitte zur Bestätigung LÖSCHEN eintippen.' : role === 'inactive' ? 'Adminrolle nicht aktiv.' : undefined} />
+          <PrimaryButton text={runLabel} iconProps={{ iconName: runnable.length || !goneOnly.length ? 'Delete' : 'Sync' }} disabled={!canRun} data-sol-run="1"
+            onClick={() => { run().catch(() => setPhase('done')); }} title={runTitle} />
         )}
         {phase === 'running' && <DefaultButton text="Nach dieser Solution anhalten" iconProps={{ iconName: 'Stop' }} onClick={() => { stopRef.current = true; }} />}
         {phase !== 'running' && <DefaultButton text={phase === 'done' ? 'Schließen' : 'Abbrechen'} onClick={() => { closedRef.current = true; props.onClose(changed); }} />}

@@ -4,16 +4,21 @@ import { adminRequest, DirectActionError, POWERAPPS_RESOURCE } from '../services
 import { IRunDeps, runLoggedAction } from '../services/actionRunner';
 import { IRecord } from './ITableConfig';
 import { connectionDeleteRequest, IConnVerdict, verifyConnections } from './connections';
-import { ACTIVE_SOLUTION_ID, CDS_DEFAULT_NAME, DEFAULT_SOLUTION_ID, ISolCandidate, protectedSolution, usageCutoff } from './solutionCleanup';
+import { ACTIVE_SOLUTION_ID, DEFAULT_SOLUTION_ID, ISolCandidate, protectedSolution, usageCutoff } from './solutionCleanup';
 
 /**
  * „Solution gesamt löschen (inkl. Inhalt)“ – Live-Vorschau und Ausführung im Webpart mit dem delegierten Token der angemeldeten Person
  * (Funktionen wie RetrieveDependenciesForDelete und Metadaten-DELETEs gibt es im Dataverse-Connector eines Flows nicht).
  *
  * Grundsatz: im Zweifel nie löschen. Was sich nicht sicher prüfen lässt, sperrt die ganze Solution („nicht prüfbar“).
- *  - Verwaltet: Deinstallation über UninstallSolutionAsync (Microsoft entfernt die Komponenten samt Daten), nur ohne Abhängigkeiten.
+ *  - Ersteller live: createdby der Solution im Environment muss ein echter Benutzer sein (kein Anwendungsbenutzer, nicht SYSTEM/INTEGRATION)
+ *    und – wenn der Grund der Ersteller ist – im Environment deaktiviert.
+ *  - Verwaltet: Deinstallation über UninstallSolutionAsync (Microsoft entfernt die Komponenten samt Daten), nur ohne Abhängigkeiten und nur mit
+ *    Komponenten, deren Nutzung das Cockpit prüfen kann bzw. die keine eigene Laufzeitnutzung haben.
  *  - Nicht verwaltet: Das Löschen der Solution allein entfernt keinen Inhalt – das Cockpit löscht die Komponenten, die nur zu dieser
  *    Solution gehören, nicht verwaltet sind, einen bekannten Löschweg haben und von nichts außerhalb verwendet werden; danach die Solution.
+ *    Unterkomponenten (Spalten, Formulare, Ansichten …) bleibender Tabellen werden nie einzeln gelöscht.
+ *  - Daten, die verloren gingen (Tabellen, Spalten), stehen als „Datenverlust“ im Plan und brauchen je Solution eine eigene Bestätigung.
  *  - Vorschau-Plan mit Hash; die Ausführung prüft alles neu und bricht ab, wenn sich etwas geändert hat.
  */
 
@@ -27,8 +32,12 @@ const POWERAPPS_ADMIN = 'https://api.powerapps.com/providers/Microsoft.PowerApps
 
 export type PurgeKind = 'flow' | 'canvas' | 'appmodule' | 'sitemap' | 'form' | 'view' | 'chart' | 'envvalue' | 'envdef' | 'connref'
   | 'relationship' | 'column' | 'table' | 'choice' | 'webresource' | 'role';
-/** Löschreihenfolge (abhängige Komponenten zuerst, die Solution selbst zuletzt) */
-export const PURGE_ORDER: PurgeKind[] = ['flow', 'canvas', 'appmodule', 'sitemap', 'form', 'view', 'chart', 'envvalue', 'envdef', 'connref',
+/**
+ * Grundreihenfolge beim Löschen: Abhängige vor ihren Zielen (Model-driven Apps, Sitemaps, Formulare vor Canvas Apps und Flows,
+ * Flows vor Verbindungsreferenzen und Umgebungsvariablen, Spalten und Beziehungen vor Tabellen, die Solution selbst zuletzt).
+ * Bekannte Abhängigkeiten innerhalb der Solution gehen vor (topologisch sortiert); diese Reihenfolge entscheidet nur bei Gleichstand.
+ */
+export const PURGE_ORDER: PurgeKind[] = ['appmodule', 'sitemap', 'form', 'view', 'chart', 'canvas', 'flow', 'envvalue', 'envdef', 'connref',
   'relationship', 'column', 'table', 'choice', 'webresource', 'role'];
 export const KIND_LABEL: { [k in PurgeKind]: [string, string] } = {
   flow: ['Flow', 'Flows'], canvas: ['App', 'Apps'], appmodule: ['Model-driven App', 'Model-driven Apps'], sitemap: ['Sitemap', 'Sitemaps'],
@@ -50,8 +59,14 @@ const TYPE_NAME: { [t: number]: string } = {
 const WORKFLOW_CATEGORY: { [c: number]: string } = {
   0: 'Klassischer Workflow', 1: 'Dialog', 2: 'Geschäftsregel', 3: 'Aktion', 4: 'Geschäftsprozessfluss', 5: 'Cloud-Flow', 6: 'Desktop Flow', 7: 'KI-Flow', 9: 'Flow'
 };
-/** Prozess-Kategorien mit Löschweg: klassischer Workflow, Aktion, Cloud-Flow */
+/** Prozess-Kategorien mit Löschweg und Nutzungsprüfung: klassischer Workflow, Aktion, Cloud-Flow */
 const DELETABLE_CATEGORIES = [0, 3, 5];
+/**
+ * Verwaltete Solutions: Komponententypen, deren Nutzung das Cockpit prüft bzw. die keine eigene Laufzeitnutzung haben
+ * (Metadaten, Oberfläche). Alles andere (Plug-ins, Dienstendpunkte, Connectors, KI-Modelle, Copilot, Power Pages …) sperrt.
+ * Dazu Verbindungsreferenzen (dynamischer Typ); Prozesse (29) nur in DELETABLE_CATEGORIES.
+ */
+const CHECKED_TYPES = [1, 2, 3, 9, 10, 14, 20, 24, 26, 29, 59, 60, 61, 62, 80, 300, 380, 381];
 
 export interface IPurgeComponent {
   kind: PurgeKind;
@@ -70,6 +85,18 @@ export interface IPurgeComponent {
 
 export interface IPurgeKeep { name: string; typeName: string; reason: string }
 export interface IPurgeConnection { name: string; connector: string; reference: string }
+/** Daten, die beim Löschen bzw. Deinstallieren endgültig verloren gehen (Bestätigung je Solution nötig) */
+export interface IPurgeDataLoss {
+  kind: 'table' | 'column';
+  /** Anzeigename (Spalten: „Spalte (Tabelle)“) */
+  name: string;
+  /** logischer Name (Spalten: tabelle.spalte) */
+  logical: string;
+  /** Anzahl der Datensätze (Tabellen) bzw. der Datensätze mit Wert in der Spalte */
+  count: number;
+  /** count ist eine Untergrenze („mindestens“) */
+  atLeast?: boolean;
+}
 
 /** ready = löschbar; blocked = gesperrt (Gründe); gone = nicht mehr vorhanden; norole = Systemadministrator fehlt; error = nicht prüfbar */
 export type PurgeState = 'ready' | 'blocked' | 'gone' | 'norole' | 'error';
@@ -83,8 +110,10 @@ export interface IPurgePlan {
   deletes: IPurgeComponent[];
   keeps: IPurgeKeep[];
   warnings: string[];
-  /** Datensätze in Tabellen, die mitgelöscht werden (-1 = unbekannt) */
+  /** Datensätze in Tabellen, die mitgelöscht werden */
   records: number;
+  /** Daten, die verloren gehen (Anzahl bekannt – unbekannte Anzahl sperrt) */
+  dataLoss: IPurgeDataLoss[];
   connections: IPurgeConnection[];
   hash: string;
   version: string;
@@ -99,21 +128,27 @@ export interface IPurgeContext {
   coe: DataverseService;
   months: number;
   launchesTracked: boolean | undefined;
+  /** Ab wann das CoE App-Starts erfasst (ältester erfasster Start, ISO; '' = unbekannt) */
+  launchesSince?: string;
   /** Dataverse-Dienst je Environment-URL */
   env: (url: string) => DataverseService;
 }
 
-interface IPage { value?: IRecord[]; '@odata.nextLink'?: string }
+interface IPage { value?: IRecord[]; '@odata.nextLink'?: string; '@odata.count'?: number }
 const str = (v: unknown): string => (v === null || v === undefined ? '' : String(v));
 const errText = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 const enc = encodeURIComponent;
 const lit = (s: string): string => s.replace(/'/g, "''");
 const GUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/** logische Namen (Tabellen, Spalten) – nur diese Zeichen gehen in eine Abfrage */
+const LOGICAL_RE = /^[a-z0-9_]+$/i;
 const day = (iso: string): string => (iso ? new Date(iso).toLocaleDateString('de-AT', { day: '2-digit', month: '2-digit', year: 'numeric' }) : '');
 const labelOf = (v: unknown): string => {
   const l = v as { UserLocalizedLabel?: { Label?: string } } | undefined;
   return (l && l.UserLocalizedLabel && l.UserLocalizedLabel.Label) || '';
 };
+const listText = (items: string[], max: number = 8): string => `${items.slice(0, max).join(', ')}${items.length > max ? ` und ${items.length - max} weitere` : ''}`;
+const countLabel = (n: number, atLeast?: boolean): string => `${atLeast ? 'mind. ' : ''}${n.toLocaleString('de-AT')} ${n === 1 ? 'Datensatz' : 'Datensätze'}`;
 
 async function pool<T>(items: T[], size: number, fn: (item: T) => Promise<void>): Promise<void> {
   let next = 0;
@@ -136,6 +171,24 @@ function chunks<T>(items: T[], size: number): T[][] {
     out.push(items.slice(i, i + size));
   }
   return out;
+}
+
+/** Alle Seiten einer Abfrage – Folgeseiten nur vom selben Host (das Token geht nie an einen anderen Host) */
+async function rawAll(svc: DataverseService, path: string, max: number, pageSize: number = 5000): Promise<IRecord[]> {
+  let url: string | undefined = path;
+  let rows: IRecord[] = [];
+  while (url && rows.length < max) {
+    const page: IPage = await svc.raw<IPage>(url, pageSize);
+    rows = rows.concat(page.value || []);
+    url = page['@odata.nextLink'];
+    if (url && url.toLowerCase().indexOf(`${svc.baseUrl.toLowerCase()}/`) !== 0) {
+      throw new Error('Folgeseite verweist auf einen anderen Host');
+    }
+  }
+  if (url) {
+    throw new Error(`mehr als ${max} Einträge`);
+  }
+  return rows;
 }
 
 /** Einfacher, stabiler Hash (djb2) für den Vorschau-Plan */
@@ -179,18 +232,28 @@ export function planSummary(plan: IPurgePlan): string {
   return parts.length ? parts.join(', ') : 'nur der Solution-Container';
 }
 
+/** Text der Datenverlust-Bestätigung: „Tabelle „Reiseantrag“ (42 Datensätze), Spalte „Budget (account)“ (mind. 1 Datensatz)“ */
+export function dataLossText(plan: IPurgePlan): string {
+  return plan.dataLoss.map(d => `${d.kind === 'table' ? 'Tabelle' : 'Spalte'} „${d.name}“ (${countLabel(d.count, d.atLeast)})`).join(', ');
+}
+
 interface IComp {
   type: number;
   objectId: string;
+  /** solutioncomponentid und rootsolutioncomponentid (Unterkomponente → Stammkomponente) */
+  componentId: string;
+  rootId: string;
   behavior: number;
   name: string;
   typeName: string;
   kind?: PurgeKind;
+  /** Unterkomponente einer Tabelle (Spalte, Formular, Ansicht, Diagramm, Schlüssel) – nie einzeln, nur mit der Tabelle löschen */
+  sub?: boolean;
   /** bleibt – Grund */
   keep?: string;
   /** nicht prüfbar – sperrt */
   unreadable?: string;
-  /** Typ ohne Löschweg */
+  /** Typ ohne Löschweg bzw. ohne prüfbare Nutzung */
   unsupported?: boolean;
   managed?: boolean;
   table?: string;
@@ -198,20 +261,29 @@ interface IComp {
   entitySet?: string;
   /** eigene Tabelle (benutzerdefiniert, nicht verwaltet, mit allen Unterkomponenten) */
   ownTable?: boolean;
-  /** Tabelle laut Metadaten benutzerdefiniert */
+  /** Tabelle bzw. Spalte laut Metadaten benutzerdefiniert */
   custom?: boolean;
   on?: boolean;
   modified?: string;
   category?: number;
   connectionId?: string;
   connector?: string;
+  /** Umgebungsvariablen-Wert: ID der Definition */
+  parentId?: string;
+  /** Beziehung: 1:N = [Tabelle mit Nachschlagespalte, Zieltabelle]; N:N = [Tabelle 1, Tabelle 2] */
+  refs?: string[];
+  relType?: '1n' | 'nn';
+  /** Model-driven App: appmoduleidunique */
+  uniqueId?: string;
+  /** Tabelle: Datensätze vorhanden (aus der Datenstands-Abfrage) */
+  hasRows?: boolean;
 }
 
 /** Datensatz-Komponenten: Entity-Set, Schlüssel, Spalten */
 const RECORD_TYPES: { [type: number]: { set: string; pk: string; select: string[]; kind: PurgeKind } } = {
   29: { set: 'workflows', pk: 'workflowid', select: ['name', 'category', 'statecode', 'ismanaged', 'modifiedon'], kind: 'flow' },
   300: { set: 'canvasapps', pk: 'canvasappid', select: ['name', 'displayname', 'ismanaged'], kind: 'canvas' },
-  80: { set: 'appmodules', pk: 'appmoduleid', select: ['name', 'uniquename', 'ismanaged'], kind: 'appmodule' },
+  80: { set: 'appmodules', pk: 'appmoduleid', select: ['name', 'uniquename', 'appmoduleidunique', 'ismanaged'], kind: 'appmodule' },
   62: { set: 'sitemaps', pk: 'sitemapid', select: ['sitemapname', 'ismanaged'], kind: 'sitemap' },
   60: { set: 'systemforms', pk: 'formid', select: ['name', 'objecttypecode', 'ismanaged'], kind: 'form' },
   24: { set: 'systemforms', pk: 'formid', select: ['name', 'objecttypecode', 'ismanaged'], kind: 'form' },
@@ -219,9 +291,11 @@ const RECORD_TYPES: { [type: number]: { set: string; pk: string; select: string[
   59: { set: 'savedqueryvisualizations', pk: 'savedqueryvisualizationid', select: ['name', 'primaryentitytypecode', 'ismanaged'], kind: 'chart' },
   61: { set: 'webresourceset', pk: 'webresourceid', select: ['name', 'displayname', 'ismanaged'], kind: 'webresource' },
   380: { set: 'environmentvariabledefinitions', pk: 'environmentvariabledefinitionid', select: ['schemaname', 'displayname', 'ismanaged'], kind: 'envdef' },
-  381: { set: 'environmentvariablevalues', pk: 'environmentvariablevalueid', select: ['schemaname', 'ismanaged'], kind: 'envvalue' },
+  381: { set: 'environmentvariablevalues', pk: 'environmentvariablevalueid', select: ['schemaname', '_environmentvariabledefinitionid_value', 'ismanaged'], kind: 'envvalue' },
   20: { set: 'roles', pk: 'roleid', select: ['name', 'ismanaged'], kind: 'role' }
 };
+/** Verwaltete Solutions: nur diese Datensatz-Typen lesen (Nutzung, Zuweisungen, Definition der Werte) – den Rest prüft die Deinstallation */
+const MANAGED_RECORD_TYPES = ['29', '300', '80', '20', '381'];
 const CONNREF = { set: 'connectionreferences', pk: 'connectionreferenceid', select: ['connectionreferencelogicalname', 'connectionreferencedisplayname', 'connectionid', 'connectorid', 'ismanaged'] };
 const SET_OF: { [k in PurgeKind]?: string } = {
   flow: 'workflows', canvas: 'canvasapps', appmodule: 'appmodules', sitemap: 'sitemaps', form: 'systemforms', view: 'savedqueries',
@@ -229,23 +303,34 @@ const SET_OF: { [k in PurgeKind]?: string } = {
   relationship: 'RelationshipDefinitions', table: 'EntityDefinitions', choice: 'GlobalOptionSetDefinitions', webresource: 'webresourceset', role: 'roles'
 };
 
+/** Neutrale Container: Default (enthält alles), Active und Basic. Die „Common Data Services Default Solution“ ist eine normale Solution. */
 function isNeutral(sol: IRecord | undefined): boolean {
   if (!sol) {
     return false;
   }
   const id = str(sol.solutionid).toLowerCase();
   const u = str(sol.uniquename).toLowerCase();
-  return id === DEFAULT_SOLUTION_ID || id === ACTIVE_SOLUTION_ID || u === 'default' || u === 'active' || u === 'basic'
-    || str(sol.friendlyname).toLowerCase() === CDS_DEFAULT_NAME.toLowerCase();
+  return id === DEFAULT_SOLUTION_ID || id === ACTIVE_SOLUTION_ID || u === 'default' || u === 'active' || u === 'basic';
+}
+
+/** Mitgliedschaft von Komponenten in anderen Solutions (Blöcke ≤ 50 IDs) – wirft, wenn nicht prüfbar */
+async function otherMemberships(svc: DataverseService, solutionId: string, ids: string[]): Promise<IRecord[]> {
+  let rows: IRecord[] = [];
+  for (const part of chunks(ids, 50)) {
+    const path = `solutioncomponents?$select=objectid,componenttype,_solutionid_value&$filter=${enc(`(${part.map(i => `objectid eq ${i}`).join(' or ')}) and _solutionid_value ne ${solutionId}`)}`
+      + '&$expand=solutionid($select=solutionid,uniquename,friendlyname,ismanaged)';
+    rows = rows.concat(await rawAll(svc, path, 20000));
+  }
+  return rows;
 }
 
 /**
- * Live-Vorschau für eine Solution: Zugriff, Rolle, Sperren, Komponenten, Mitgliedschaft, Verwendung von außen, Datenstand, Warnungen.
- * Wirft nicht – Fehler stehen als „nicht prüfbar“ im Plan (state 'error' bzw. Sperrgrund).
+ * Live-Vorschau für eine Solution: Zugriff, Rolle, Ersteller, Sperren, Komponenten, Mitgliedschaft, Verwendung von außen, Datenstand,
+ * Datenverlust, Warnungen. Wirft nicht – Fehler stehen als „nicht prüfbar“ im Plan (state 'error' bzw. Sperrgrund).
  */
 export async function previewPurge(ctx: IPurgeContext, c: ISolCandidate, onStep?: (text: string) => void): Promise<IPurgePlan> {
   const plan: IPurgePlan = {
-    candidate: c, state: 'ready', blocks: [], deletes: [], keeps: [], warnings: [], records: 0, connections: [], hash: '',
+    candidate: c, state: 'ready', blocks: [], deletes: [], keeps: [], warnings: [], records: 0, dataLoss: [], connections: [], hash: '',
     version: '', modifiedOn: '', componentCount: 0, checkedAt: new Date()
   };
   try {
@@ -258,6 +343,34 @@ export async function previewPurge(ctx: IPurgeContext, c: ISolCandidate, onStep?
     plan.state = 'blocked';
   }
   return plan;
+}
+
+/**
+ * Ersteller der Solution live im Environment (createdby): Anwendungsbenutzer, SYSTEM/INTEGRATION bzw. ohne Entra-Objekt sperren immer;
+ * ist der Grund der Ersteller (unbekannt, gelöscht, deaktiviert), muss er im Environment deaktiviert sein. Liefert die Kennung für den Hash.
+ */
+function creatorCheck(c: ISolCandidate, cb: IRecord | undefined, block: (t: string) => void): string {
+  if (!cb || !str(cb.systemuserid)) {
+    block('Ersteller der Solution im Environment nicht lesbar – Besitz nicht prüfbar.');
+    return 'unbekannt';
+  }
+  const name = str(cb.fullname) || str(cb.systemuserid);
+  const access = cb.accessmode === null || cb.accessmode === undefined || cb.accessmode === '' ? NaN : Number(cb.accessmode);
+  const sig = [cb.systemuserid, cb.applicationid, cb.isdisabled, cb.azureactivedirectoryobjectid, cb.accessmode].map(str).join('|');
+  if (str(cb.applicationid)) {
+    block(`Ersteller „${name}“ ist ein Anwendungsbenutzer (Dienstprinzipal) – zählt als gültiger Besitzer, nicht bearbeitbar.`);
+  } else if (/^(system|integration)$/i.test(name.trim())) {
+    block(`Ersteller SYSTEM/INTEGRATION – Besitz nicht prüfbar („${name}“).`);
+  } else if (!str(cb.azureactivedirectoryobjectid) || [0, 1, 2].indexOf(access) < 0) {
+    block(`Ersteller „${name}“ ist kein interaktiver Entra-Benutzer (z. B. SYSTEM/INTEGRATION, Support) – Besitz nicht prüfbar.`);
+  } else if (c.reasons.some(r => r !== 'ownerinvalid')) {
+    if (cb.isdisabled === false) {
+      block(`Ersteller ist im Environment noch aktiv: ${name} – laut CoE ungültig, live aber nicht deaktiviert.`);
+    } else if (cb.isdisabled !== true) {
+      block(`Status des Erstellers „${name}“ im Environment nicht lesbar – Besitz nicht prüfbar.`);
+    }
+  }
+  return sig;
 }
 
 async function buildPlan(ctx: IPurgeContext, c: ISolCandidate, plan: IPurgePlan, step: (t: string) => void): Promise<void> {
@@ -295,12 +408,12 @@ async function buildPlan(ctx: IPurgeContext, c: ISolCandidate, plan: IPurgePlan,
     return;
   }
 
-  // 2. Solution live
+  // 2. Solution live (mit Ersteller)
   step('Solution prüfen …');
   let sol: IRecord;
   try {
     sol = await svc.raw<IRecord>(`solutions(${c.envSolutionId})?$select=solutionid,uniquename,friendlyname,ismanaged,isvisible,version,modifiedon,_parentsolutionid_value`
-      + '&$expand=publisherid($select=uniquename,friendlyname)');
+      + '&$expand=publisherid($select=uniquename,friendlyname),createdby($select=systemuserid,fullname,applicationid,isdisabled,azureactivedirectoryobjectid,accessmode)');
   } catch (e) {
     if (e instanceof DataverseError && e.status === 404) {
       // Gegenprobe über den Namen: dieselbe Solution mit anderer ID wäre ein Widerspruch zum CoE – dann nichts tun
@@ -343,6 +456,7 @@ async function buildPlan(ctx: IPurgeContext, c: ISolCandidate, plan: IPurgePlan,
   } else if (recent(plan.modifiedOn)) {
     block(`Die Solution wurde am ${day(plan.modifiedOn)} geändert – jünger als ${ctx.months} Monate.`);
   }
+  const creatorSig = creatorCheck(c, (sol.createdby || undefined) as IRecord | undefined, block);
   const [patches, upgrade] = await Promise.all([
     svc.raw<IPage>(`solutions?$select=solutionid,uniquename&$filter=${enc(`_parentsolutionid_value eq ${c.envSolutionId}`)}&$top=5`),
     svc.raw<IPage>(`solutions?$select=solutionid&$filter=${enc(`uniquename eq '${lit(`${uniq}_Upgrade`)}'`)}&$top=1`)
@@ -356,7 +470,7 @@ async function buildPlan(ctx: IPurgeContext, c: ISolCandidate, plan: IPurgePlan,
 
   // 3. Komponenten
   step('Komponenten lesen …');
-  const listed = await svc.queryAll('solutioncomponents', ['solutioncomponentid', 'componenttype', 'objectid', 'rootcomponentbehavior', 'ismetadata'],
+  const listed = await svc.queryAll('solutioncomponents', ['solutioncomponentid', 'componenttype', 'objectid', 'rootcomponentbehavior', 'rootsolutioncomponentid', 'ismetadata'],
     `_solutionid_value eq ${c.envSolutionId}`, MAX_COMPONENTS + 1);
   plan.componentCount = listed.records.length;
   if (listed.truncated || listed.records.length > MAX_COMPONENTS) {
@@ -364,13 +478,14 @@ async function buildPlan(ctx: IPurgeContext, c: ISolCandidate, plan: IPurgePlan,
     return;
   }
   const comps: IComp[] = listed.records.map(r => ({
-    type: Number(r.componenttype), objectId: str(r.objectid).toLowerCase(), behavior: Number(r.rootcomponentbehavior || 0), name: '', typeName: TYPE_NAME[Number(r.componenttype)] || ''
+    type: Number(r.componenttype), objectId: str(r.objectid).toLowerCase(), componentId: str(r.solutioncomponentid).toLowerCase(),
+    rootId: str(r.rootsolutioncomponentid).toLowerCase(), behavior: Number(r.rootcomponentbehavior || 0), name: '', typeName: TYPE_NAME[Number(r.componenttype)] || ''
   })).filter(x => GUID_RE.test(x.objectId));
   if (comps.length < listed.records.length) {
     block('Mindestens eine Komponente hat keine lesbare ID – nicht prüfbar.');
   }
 
-  // Namen/Typnamen und Tabelle (Spalten) aus der Komponentenübersicht – tolerant
+  // Namen/Typnamen und Tabelle (Spalten, Schlüssel) aus der Komponentenübersicht – tolerant
   const summary: { [id: string]: { name: string; typeName: string; table: string } } = {};
   try {
     const rows = await svc.query('msdyn_solutioncomponentsummaries', ['msdyn_objectid', 'msdyn_componenttypename', 'msdyn_displayname', 'msdyn_name', 'msdyn_primaryentityname'],
@@ -381,7 +496,7 @@ async function buildPlan(ctx: IPurgeContext, c: ISolCandidate, plan: IPurgePlan,
       };
     });
   } catch {
-    // ohne Übersicht: Namen aus den Tabellen; Spalten ohne Tabellenangabe sind dann nicht prüfbar
+    // ohne Übersicht: Namen aus den Tabellen; Spalten und Schlüssel ohne Tabellenangabe sind dann nicht prüfbar
   }
   // Dynamische Typnummern (Verbindungsreferenz, Copilot …)
   const dynTypes = comps.map(x => x.type).filter((t, i, a) => t >= 10000 && a.indexOf(t) === i);
@@ -391,14 +506,14 @@ async function buildPlan(ctx: IPurgeContext, c: ISolCandidate, plan: IPurgePlan,
       const defs = await svc.query('solutioncomponentdefinitions', ['solutioncomponenttype', 'primaryentityname'], dynTypes.map(t => `solutioncomponenttype eq ${t}`).join(' or '), 200);
       defs.forEach(d => { dyn[Number(d.solutioncomponenttype)] = str(d.primaryentityname).toLowerCase(); });
     } catch {
-      // unbekannte Typen bleiben unbekannt (sperren, falls exklusiv)
+      // unbekannte Typen bleiben unbekannt (sperren)
     }
   }
   comps.forEach(x => {
     const s = summary[x.objectId];
     x.name = (s && s.name) || '';
     x.typeName = x.typeName || (s && s.typeName) || (x.type >= 10000 && dyn[x.type] ? dyn[x.type] : `Typ ${x.type}`);
-    if (s && s.table) {
+    if (s && s.table && LOGICAL_RE.test(s.table)) {
       x.table = s.table;
     }
   });
@@ -429,8 +544,8 @@ async function buildPlan(ctx: IPurgeContext, c: ISolCandidate, plan: IPurgePlan,
     }
   };
   const recordJobs: Promise<void>[] = [];
-  // verwaltet: nur, was die Nutzung zeigt (Flows, Apps) – den Rest entfernt Microsoft bei der Deinstallation
-  Object.keys(RECORD_TYPES).filter(k => !managed || ['29', '300', '80'].indexOf(k) >= 0).forEach(k => {
+  // verwaltet: nur, was die Nutzung zeigt (Flows, Apps), Rollen (Zuweisungen) und Umgebungsvariablen-Werte (Definition)
+  Object.keys(RECORD_TYPES).filter(k => !managed || MANAGED_RECORD_TYPES.indexOf(k) >= 0).forEach(k => {
     const t = Number(k);
     const cfg = RECORD_TYPES[t];
     const list = byType(x => x.type === t);
@@ -450,11 +565,22 @@ async function buildPlan(ctx: IPurgeContext, c: ISolCandidate, plan: IPurgePlan,
           x.unsupported = true;
         }
       } else if (t === 60 || t === 24) {
-        x.table = str(r.objecttypecode).toLowerCase();
+        const table = str(r.objecttypecode).toLowerCase();
+        // Dashboards (objecttypecode „none“) gehören zu keiner Tabelle
+        if (table !== 'none') {
+          x.table = table;
+          x.sub = true;
+        }
       } else if (t === 26) {
         x.table = str(r.returnedtypecode).toLowerCase();
+        x.sub = true;
       } else if (t === 59) {
         x.table = str(r.primaryentitytypecode).toLowerCase();
+        x.sub = true;
+      } else if (t === 381) {
+        x.parentId = str(r._environmentvariabledefinitionid_value).toLowerCase();
+      } else if (t === 80) {
+        x.uniqueId = str(r.appmoduleidunique).toLowerCase();
       }
     }));
   });
@@ -469,7 +595,7 @@ async function buildPlan(ctx: IPurgeContext, c: ISolCandidate, plan: IPurgePlan,
     }));
   }
   await Promise.all(recordJobs);
-  // Metadaten
+  // Metadaten (verwaltet: Tabellen hier, Spalten erst in managedChecks – nur an bleibenden Tabellen)
   const metaJobs = comps.filter(x => x.type === 1 || (!managed && [2, 3, 10, 9].indexOf(x.type) >= 0));
   await pool(metaJobs, 4, async x => {
     try {
@@ -482,7 +608,7 @@ async function buildPlan(ctx: IPurgeContext, c: ISolCandidate, plan: IPurgePlan,
         x.custom = m.IsCustomEntity === true;
         x.ownTable = x.custom && !x.managed && x.behavior === 0;
         x.kind = 'table';
-        if (!x.ownTable) {
+        if (!x.ownTable && !managed) {
           x.keep = m.IsCustomEntity === true && !x.managed ? 'nur teilweise in der Solution (ohne alle Unterkomponenten)'
             : 'nur Verweis auf eine System- bzw. verwaltete Tabelle';
         }
@@ -497,14 +623,23 @@ async function buildPlan(ctx: IPurgeContext, c: ISolCandidate, plan: IPurgePlan,
         x.name = `${labelOf(m.DisplayName) || str(m.LogicalName)} (${x.table})`;
         x.managed = m.IsManaged === true;
         x.kind = 'column';
+        x.sub = true;
         if (m.IsCustomAttribute !== true || x.managed) {
           x.keep = 'Systemspalte bzw. verwaltete Spalte';
         }
       } else if (x.type === 3 || x.type === 10) {
-        const m = await svc.raw<IRecord>(`RelationshipDefinitions(${x.objectId})?$select=SchemaName,IsCustomRelationship,IsManaged`);
+        // ohne $select: liefert den abgeleiteten Typ samt Tabellen (1:N bzw. N:N)
+        const m = await svc.raw<IRecord>(`RelationshipDefinitions(${x.objectId})`);
         x.name = str(m.SchemaName);
         x.managed = m.IsManaged === true;
         x.kind = 'relationship';
+        if (str(m.Entity1LogicalName) || str(m.Entity2LogicalName)) {
+          x.relType = 'nn';
+          x.refs = [str(m.Entity1LogicalName).toLowerCase(), str(m.Entity2LogicalName).toLowerCase()];
+        } else if (str(m.ReferencingEntity) || str(m.ReferencedEntity)) {
+          x.relType = '1n';
+          x.refs = [str(m.ReferencingEntity).toLowerCase(), str(m.ReferencedEntity).toLowerCase()];
+        }
         if (m.IsCustomRelationship !== true || x.managed) {
           x.keep = 'System- bzw. verwaltete Beziehung';
         }
@@ -522,8 +657,18 @@ async function buildPlan(ctx: IPurgeContext, c: ISolCandidate, plan: IPurgePlan,
     }
   });
   comps.forEach(x => {
-    if (!x.kind && !x.unreadable && !managed) {
-      x.unsupported = true;
+    if (!x.unreadable && !x.unsupported) {
+      if (managed) {
+        // Positivliste: nur geprüfte bzw. passive Typen; dazu Verbindungsreferenzen
+        if (CHECKED_TYPES.indexOf(x.type) < 0 && !(x.type >= 10000 && dyn[x.type] === 'connectionreference')) {
+          x.unsupported = true;
+        }
+      } else if (x.type === 14) {
+        // Tabellenschlüssel: nur mit seiner Tabelle (nie einzeln)
+        x.sub = true;
+      } else if (!x.kind) {
+        x.unsupported = true;
+      }
     }
     if (!x.name) {
       x.name = `${x.objectId.slice(0, 8)}…`;
@@ -532,7 +677,7 @@ async function buildPlan(ctx: IPurgeContext, c: ISolCandidate, plan: IPurgePlan,
 
   if (managed) {
     await managedChecks(ctx, svc, c, plan, comps, recent, block, warn, step);
-    finishHash(plan, comps);
+    finishHash(plan, comps, creatorSig);
     return;
   }
 
@@ -555,28 +700,11 @@ async function buildPlan(ctx: IPurgeContext, c: ISolCandidate, plan: IPurgePlan,
     }
   });
 
-  // 6. Mitgliedschaft in anderen Solutions (Blöcke ≤ 50 IDs)
+  // 6. Mitgliedschaft in anderen Solutions (Default/Active/Basic sind neutral)
   const ids = comps.map(x => x.objectId).concat(Object.keys(subOf)).filter((v, i, a) => a.indexOf(v) === i);
   const elsewhere: { [id: string]: string } = {};
-  for (const part of chunks(ids, 50)) {
-    let rows: IRecord[] = [];
-    try {
-      let url: string | undefined = `solutioncomponents?$select=objectid,componenttype,_solutionid_value&$filter=${enc(`(${part.map(i => `objectid eq ${i}`).join(' or ')}) and _solutionid_value ne ${c.envSolutionId}`)}`
-        + '&$expand=solutionid($select=solutionid,uniquename,friendlyname,ismanaged)';
-      while (url) {
-        const page: IPage = await svc.raw<IPage>(url, 5000);
-        rows = rows.concat(page.value || []);
-        url = page['@odata.nextLink'];
-        // Folgeseiten nur vom selben Host (das Token geht nie an einen anderen Host)
-        if (url && url.toLowerCase().indexOf(`${svc.baseUrl.toLowerCase()}/`) !== 0) {
-          throw new Error('Folgeseite verweist auf einen anderen Host');
-        }
-      }
-    } catch (e) {
-      block(`Mitgliedschaft in anderen Solutions nicht prüfbar: ${errText(e)}`);
-      break;
-    }
-    rows.forEach(r => {
+  try {
+    (await otherMemberships(svc, c.envSolutionId, ids)).forEach(r => {
       const other = r.solutionid as IRecord | undefined;
       if (other && isNeutral(other)) {
         return;
@@ -594,6 +722,8 @@ async function buildPlan(ctx: IPurgeContext, c: ISolCandidate, plan: IPurgePlan,
         elsewhere[parent] = `Teil der Tabelle ist ${reason}`;
       }
     });
+  } catch (e) {
+    block(`Mitgliedschaft in anderen Solutions nicht prüfbar: ${errText(e)}`);
   }
 
   // 7. Einordnen: bleibt / sperrt / wird gelöscht
@@ -615,65 +745,176 @@ async function buildPlan(ctx: IPurgeContext, c: ISolCandidate, plan: IPurgePlan,
     }
   });
   if (unsupported.length) {
-    block(`Enthält Komponenten, die das Cockpit nicht sicher löschen kann (bitte manuell): ${unsupported.slice(0, 8).join(', ')}${unsupported.length > 8 ? ` und ${unsupported.length - 8} weitere` : ''}.`);
+    block(`Enthält Komponenten, die das Cockpit nicht sicher löschen kann (bitte manuell): ${listText(unsupported)}.`);
   }
-  // Formulare/Ansichten/Diagramme und Spalten eigener Tabellen gehen mit der Tabelle
+  // Tabellen, die gelöscht werden; Unterkomponenten gehen nur mit ihrer Tabelle – an bleibenden Tabellen bleiben sie
   const deletedTables: { [logical: string]: boolean } = {};
   del.filter(x => x.kind === 'table').forEach(x => { deletedTables[x.table || ''] = true; });
-  const final = del.filter(x => !((x.kind === 'form' || x.kind === 'view' || x.kind === 'chart' || x.kind === 'column') && x.table && deletedTables[x.table]));
+  const byComponentId: { [id: string]: IComp } = {};
+  comps.forEach(x => { if (x.componentId) { byComponentId[x.componentId] = x; } });
+  const tableName = (logical: string): string => {
+    const t = comps.filter(x => x.type === 1 && x.table === logical)[0];
+    return t ? t.name : logical;
+  };
+  const keepAs = (x: IComp, reason: string): void => { plan.keeps.push({ name: x.name, typeName: x.typeName, reason }); };
+  let final: IComp[] = [];
+  del.forEach(x => {
+    const root = x.rootId ? byComponentId[x.rootId] : undefined;
+    const rootTable = root && root !== x && root.type === 1 ? root.table || '' : '';
+    if (rootTable && !deletedTables[rootTable]) {
+      // Stammkomponente ist eine bleibende Tabelle → nie einzeln löschen
+      keepAs(x, `gehört zur bleibenden Tabelle „${tableName(rootTable)}“`);
+      return;
+    }
+    if (x.sub) {
+      const t = x.table || rootTable;
+      if (!t) {
+        block(`Nicht prüfbar: ${x.typeName} „${x.name}“ ist keiner Tabelle zuordenbar.`);
+      } else if (!deletedTables[t]) {
+        keepAs(x, `gehört zur bleibenden Tabelle „${tableName(t)}“`);
+      }
+      // sonst: geht mit der Tabelle
+      return;
+    }
+    if (x.kind === 'relationship') {
+      const refs = x.refs || [];
+      if (refs.length !== 2 || !refs[0] || !refs[1]) {
+        block(`Nicht prüfbar: Tabellen der Beziehung „${x.name}“ unbekannt.`);
+      } else if (x.relType === 'nn') {
+        if (deletedTables[refs[0]] && deletedTables[refs[1]]) {
+          final.push(x);
+        } else if (deletedTables[refs[0]] || deletedTables[refs[1]]) {
+          const stays = deletedTables[refs[0]] ? refs[1] : refs[0];
+          block(`Beziehung „${x.name}“ verbindet die bleibende Tabelle „${tableName(stays)}“ mit einer zu löschenden Tabelle – deren Zuordnungen gingen verloren (bitte manuell).`);
+        } else {
+          keepAs(x, 'Beziehung zwischen bleibenden Tabellen');
+        }
+      } else if (deletedTables[refs[0]]) {
+        final.push(x);
+      } else if (deletedTables[refs[1]]) {
+        block(`Beziehung „${x.name}“ legt eine Nachschlagespalte an der bleibenden Tabelle „${tableName(refs[0])}“ an (Verweis auf die zu löschende Tabelle „${tableName(refs[1])}“) – bitte manuell.`);
+      } else {
+        keepAs(x, 'Beziehung zwischen bleibenden Tabellen');
+      }
+      return;
+    }
+    final.push(x);
+  });
+  // Umgebungsvariablen-Werte nur zusammen mit ihrer Definition löschen
+  const finalDefs: { [id: string]: boolean } = {};
+  final.filter(x => x.kind === 'envdef').forEach(x => { finalDefs[x.objectId] = true; });
+  final = final.filter(x => {
+    if (x.kind !== 'envvalue') {
+      return true;
+    }
+    if (!x.parentId || !GUID_RE.test(x.parentId)) {
+      block(`Nicht prüfbar: Zugehörige Umgebungsvariable des Werts „${x.name}“ unbekannt.`);
+      return false;
+    }
+    if (!finalDefs[x.parentId]) {
+      const def = comps.filter(d => d.objectId === x.parentId)[0];
+      keepAs(x, `Wert der bleibenden Umgebungsvariable${def ? ` „${def.name}“` : ''}`);
+      return false;
+    }
+    return true;
+  });
 
-  // 8. Nutzung live: Flows, Apps (App-Starts laut CoE), Datenstand eigener Tabellen
+  // 8. Nutzung live: Flows, Apps (App-Starts laut CoE), Datenstand eigener Tabellen, Rollen-Zuweisungen, Model-driven Apps
   step('Nutzung live prüfen …');
-  await usageChecks(ctx, svc, final, recent, block, warn);
-  const modelApps = final.filter(x => x.kind === 'appmodule');
-  if (modelApps.length && !final.some(x => x.kind === 'table')) {
-    block(`Die Nutzung der Model-driven App „${modelApps[0].name}“ ist nicht prüfbar (keine eigene Tabelle mit Datenstand) – bitte manuell.`);
-  } else if (modelApps.length) {
-    warn('Model-driven Apps: Starts werden nicht erfasst – geprüft wurde der Datenstand der eigenen Tabellen.');
-  }
+  await usageChecks(ctx, svc, final, recent, block);
+  await roleChecks(svc, final.filter(x => x.kind === 'role'), block);
+  const deletedTableIds: { [metadataId: string]: boolean } = {};
+  final.filter(x => x.kind === 'table').forEach(x => { deletedTableIds[x.objectId] = true; });
+  await appModuleChecks(svc, final.filter(x => x.kind === 'appmodule'), deletedTableIds, comps, block, warn);
 
-  // 9. Verwendung von außen (RetrieveDependenciesForDelete je Komponente)
+  // 9. Verwendung von außen (RetrieveDependenciesForDelete je Komponente) und Reihenfolge nach Abhängigkeiten innerhalb der Solution
   step('Verwendung von außen prüfen …');
-  const inside: { [id: string]: boolean } = {};
-  final.forEach(x => { inside[x.objectId] = true; });
-  Object.keys(subOf).forEach(id => { if (inside[subOf[id]]) { inside[id] = true; } });
+  const inFinal: { [id: string]: boolean } = {};
+  final.forEach(x => { inFinal[x.objectId] = true; });
+  /** Komponente in der Löschmenge, mit der eine abhängige Komponente gelöscht wird (Unterkomponente → ihre Tabelle) */
+  const carrier = (id: string): string => (inFinal[id] ? id : subOf[id] && inFinal[subOf[id]] ? subOf[id] : '');
   const names: { [id: string]: string } = {};
   comps.forEach(x => { names[x.objectId] = `${x.typeName} „${x.name}“`; });
+  /** [vorher, nachher]: die abhängige Komponente muss vor ihrem Ziel gelöscht werden */
+  const edges: [string, string][] = [];
   await pool(final, 4, async x => {
     try {
       const res = await svc.raw<unknown>(`RetrieveDependenciesForDelete(ObjectId=@p1,ComponentType=@p2)?@p1=${x.objectId}&@p2=${x.type}`);
       dependencyRows(res).forEach(d => {
         const dep = str(d.dependentcomponentobjectid).toLowerCase();
-        if (dep && !inside[dep]) {
+        if (!dep) {
+          return;
+        }
+        const via = carrier(dep);
+        if (!via) {
           const t = Number(d.dependentcomponenttype);
           block(`Wird noch verwendet: ${names[dep] || `${TYPE_NAME[t] || `Typ ${t}`} ${dep.slice(0, 8)}…`} hängt von ${x.typeName} „${x.name}“ ab.`);
+        } else if (via !== x.objectId) {
+          edges.push([via, x.objectId]);
         }
       });
     } catch (e) {
       block(`Verwendung von ${x.typeName} „${x.name}“ nicht prüfbar: ${errText(e)}`);
     }
   });
+  const ordered = orderByDependencies(final, edges);
+  if (!ordered) {
+    block('Zyklische Abhängigkeiten zwischen Komponenten der Solution – keine sichere Löschreihenfolge (bitte manuell).');
+  }
 
-  // 10. Warnungen: Datensätze eigener Tabellen, Spalten an bleibenden Tabellen
-  await recordWarnings(svc, final.filter(x => x.kind === 'table'), plan, warn);
-  final.filter(x => x.kind === 'column').forEach(x => warn(`Spalte ${x.name}: Die Daten dieser Spalte gehen verloren (die Tabelle bleibt).`));
+  // 10. Datenverlust: Datensätze eigener Tabellen (Anzahl unbekannt → sperren)
+  await tableDataLoss(svc, final.filter(x => x.kind === 'table'), plan, block);
 
-  plan.deletes = PURGE_ORDER.reduce((acc, k) => acc.concat(final.filter(x => x.kind === k).map(x => ({
-    kind: k, type: x.type, objectId: x.objectId, name: x.name, table: x.table, tableId: x.tableId, entitySet: x.entitySet, on: x.on
-  }))), [] as IPurgeComponent[]);
+  plan.deletes = (ordered || final).map(x => ({
+    kind: x.kind as PurgeKind, type: x.type, objectId: x.objectId, name: x.name, table: x.table, tableId: x.tableId, entitySet: x.entitySet, on: x.on
+  }));
   plan.connections = final.filter(x => x.kind === 'connref' && !!x.connectionId).map(x => ({ name: x.connectionId || '', connector: x.connector || '', reference: x.name }))
     .filter((v, i, a) => a.map(y => y.name).indexOf(v.name) === i);
-  finishHash(plan, comps);
+  finishHash(plan, comps, creatorSig);
 }
 
-function finishHash(plan: IPurgePlan, comps: IComp[]): void {
-  const key = comps.map(x => `${x.type}:${x.objectId}:${x.kind || '-'}:${x.keep ? 'k' : ''}`).sort().join('|');
-  plan.hash = hashOf(`${key}#${plan.version}#${plan.modifiedOn}#${plan.deletes.map(d => d.objectId).join(',')}#${plan.connections.map(x => x.name).join(',')}`);
+/** Topologische Sortierung (Kahn): Kanten [vorher, nachher]; bei Gleichstand PURGE_ORDER, dann Reihenfolge der Komponenten. Zyklus → undefined. */
+function orderByDependencies(list: IComp[], edges: [string, string][]): IComp[] | undefined {
+  const index: { [id: string]: number } = {};
+  list.forEach((x, i) => { index[x.objectId] = i; });
+  const indeg = list.map(() => 0);
+  const next: number[][] = list.map(() => []);
+  edges.forEach(([a, b]) => {
+    const ia = index[a];
+    const ib = index[b];
+    if (ia === undefined || ib === undefined || ia === ib || next[ia].indexOf(ib) >= 0) {
+      return;
+    }
+    next[ia].push(ib);
+    indeg[ib]++;
+  });
+  const rank = (i: number): number => PURGE_ORDER.indexOf(list[i].kind as PurgeKind) * 100000 + i;
+  const open = list.map((_x, i) => i).filter(i => indeg[i] === 0);
+  const out: IComp[] = [];
+  while (open.length) {
+    open.sort((a, b) => rank(a) - rank(b));
+    const i = open.shift() as number;
+    out.push(list[i]);
+    next[i].forEach(j => {
+      indeg[j]--;
+      if (indeg[j] === 0) {
+        open.push(j);
+      }
+    });
+  }
+  return out.length === list.length ? out : undefined;
 }
 
-/** Nutzung live: eingeschaltete/kürzlich geänderte Flows, App-Starts laut CoE, Datenstand eigener Tabellen */
-async function usageChecks(ctx: IPurgeContext, svc: DataverseService, list: IComp[], recent: (iso: string) => boolean,
-  block: (t: string) => void, warn: (t: string) => void): Promise<void> {
+function finishHash(plan: IPurgePlan, comps: IComp[], creatorSig: string): void {
+  const key = comps.map(x => `${x.type}:${x.objectId}:${x.kind || '-'}:${x.keep ? 'k' : ''}:${x.parentId || ''}:${(x.refs || []).join('>')}`).sort().join('|');
+  const keeps = plan.keeps.map(k => `${k.name}=${k.reason}`).sort().join('|');
+  const loss = plan.dataLoss.map(d => `${d.logical}:${d.count}${d.atLeast ? '+' : ''}`).join(',');
+  plan.hash = hashOf(`${key}#${plan.version}#${plan.modifiedOn}#${plan.deletes.map(d => d.objectId).join(',')}#${plan.connections.map(x => x.name).join(',')}`
+    + `#${creatorSig}#${keeps}#${loss}`);
+}
+
+/** Nutzung live: eingeschaltete/kürzlich geänderte Flows, App-Starts laut CoE, Datenstand der Tabellen, die gelöscht werden */
+async function usageChecks(ctx: IPurgeContext, svc: DataverseService, list: IComp[], recent: (iso: string) => boolean, block: (t: string) => void): Promise<void> {
   list.filter(x => x.kind === 'flow').forEach(x => {
     if (x.on) {
       block(`${x.typeName} „${x.name}“ ist eingeschaltet – Läufe sind nicht prüfbar.`);
@@ -683,8 +924,11 @@ async function usageChecks(ctx: IPurgeContext, svc: DataverseService, list: ICom
   });
   const apps = list.filter(x => x.kind === 'canvas');
   if (apps.length) {
+    const since = ctx.launchesSince || '';
     if (ctx.launchesTracked !== true) {
-      block(`App-Starts werden im CoE nicht erfasst – die Nutzung der App „${apps[0].name}“ ist nicht prüfbar.`);
+      block(`App-Starts werden im CoE nicht (aktuell) erfasst – die Nutzung der App „${apps[0].name}“ ist nicht prüfbar.`);
+    } else if (!since || isNaN(Date.parse(since)) || Date.parse(since) > usageCutoff(ctx.months).getTime()) {
+      block(`App-Starts werden im CoE erst seit ${since ? day(since) : 'unbekannt'} erfasst – die Nutzung der App „${apps[0].name}“ über ${ctx.months} Monate ist nicht prüfbar.`);
     } else {
       for (const part of chunks(apps, 25)) {
         try {
@@ -715,7 +959,9 @@ async function usageChecks(ctx: IPurgeContext, svc: DataverseService, list: ICom
     }
     try {
       const res = await svc.raw<IPage>(`${x.entitySet}?$select=modifiedon&$orderby=modifiedon desc&$top=1`, 1);
-      const last = str(((res.value || [])[0] || {}).modifiedon);
+      const row = (res.value || [])[0];
+      x.hasRows = !!row;
+      const last = str((row || {}).modifiedon);
       if (recent(last)) {
         block(`Tabelle „${x.name}“: Daten am ${day(last)} geändert.`);
       }
@@ -723,46 +969,175 @@ async function usageChecks(ctx: IPurgeContext, svc: DataverseService, list: ICom
       block(`Datenstand der Tabelle „${x.name}“ nicht prüfbar: ${errText(e)}`);
     }
   });
-  if (list.some(x => x.kind === 'appmodule')) {
-    warn('Model-driven Apps werden mit gelöscht.');
-  }
 }
 
-async function recordWarnings(svc: DataverseService, tables: IComp[], plan: IPurgePlan, warn: (t: string) => void): Promise<void> {
+/**
+ * Sicherheitsrollen: Zuweisungen an Benutzer und Teams (Stammrolle und ihre Kopien in den Geschäftsbereichen).
+ * Mindestens eine Zuweisung bzw. nicht prüfbar → sperren.
+ */
+async function roleChecks(svc: DataverseService, roles: IComp[], block: (t: string) => void): Promise<void> {
+  await pool(roles, 3, async x => {
+    try {
+      const copies = (await rawAll(svc, `roles?$select=roleid&$filter=${enc(`roleid eq ${x.objectId} or _parentrootroleid_value eq ${x.objectId}`)}`, 5000))
+        .map(r => str(r.roleid).toLowerCase()).filter(id => GUID_RE.test(id));
+      if (copies.indexOf(x.objectId) < 0) {
+        copies.push(x.objectId);
+      }
+      for (const part of chunks(copies, 25)) {
+        const filter = enc(part.map(id => `roleid eq ${id}`).join(' or '));
+        const [users, teams] = await Promise.all([
+          svc.raw<IPage>(`systemuserrolescollection?$select=systemuserroleid&$filter=${filter}&$top=1`, 1),
+          svc.raw<IPage>(`teamrolescollection?$select=teamroleid&$filter=${filter}&$top=1`, 1)
+        ]);
+        if ((users.value || []).length || (teams.value || []).length) {
+          block(`Sicherheitsrolle „${x.name}“ ist ${(users.value || []).length ? 'Benutzern' : 'Teams'} zugewiesen – sie gäbe ihnen Zugriff; bitte manuell.`);
+          return;
+        }
+      }
+    } catch (e) {
+      block(`Zuweisungen der Sicherheitsrolle „${x.name}“ nicht prüfbar: ${errText(e)}`);
+    }
+  });
+}
+
+/**
+ * Model-driven Apps: Starts erfasst das CoE nicht. Zulassen nur, wenn alle Tabellen der App mitgelöscht werden
+ * (dann zeigt deren Datenstand die Nutzung); sonst bzw. wenn nicht lesbar → sperren.
+ */
+async function appModuleChecks(svc: DataverseService, apps: IComp[], deletedTableIds: { [metadataId: string]: boolean }, comps: IComp[],
+  block: (t: string) => void, warn: (t: string) => void): Promise<void> {
+  const known: { [id: string]: string } = {};
+  comps.filter(x => x.type === 1).forEach(x => { known[x.objectId] = x.name; });
+  await pool(apps, 3, async x => {
+    if (!x.uniqueId || !GUID_RE.test(x.uniqueId)) {
+      block(`Nutzung der Model-driven App „${x.name}“ nicht prüfbar (Kennung der App unbekannt).`);
+      return;
+    }
+    try {
+      const rows = await svc.query('appmodulecomponents', ['objectid', 'componenttype'], `_appmoduleidunique_value eq ${x.uniqueId} and componenttype eq 1`, 1000);
+      const tableIds = rows.map(r => str(r.objectid).toLowerCase()).filter(id => GUID_RE.test(id)).filter((v, i, a) => a.indexOf(v) === i);
+      if (!tableIds.length) {
+        block(`Nutzung der Model-driven App „${x.name}“ nicht prüfbar (keine Tabellen der App lesbar).`);
+        return;
+      }
+      const staying = tableIds.filter(id => !deletedTableIds[id]);
+      if (!staying.length) {
+        warn(`Model-driven App „${x.name}“: Starts erfasst das CoE nicht – geprüft wurde der Datenstand ihrer Tabellen (alle werden mitgelöscht).`);
+        return;
+      }
+      const labels: string[] = [];
+      for (const id of staying.slice(0, 3)) {
+        if (known[id]) {
+          labels.push(known[id]);
+          continue;
+        }
+        const m = await svc.raw<IRecord>(`EntityDefinitions(${id})?$select=LogicalName`).catch(() => undefined);
+        labels.push(m && str(m.LogicalName) ? str(m.LogicalName) : `${id.slice(0, 8)}…`);
+      }
+      block(`Nutzung der Model-driven App „${x.name}“ nicht prüfbar (arbeitet auf der bleibenden Tabelle ${labels.map(l => `„${l}“`).join(', ')}${staying.length > 3 ? ' …' : ''}) – bitte manuell.`);
+    } catch (e) {
+      block(`Nutzung der Model-driven App „${x.name}“ nicht prüfbar: ${errText(e)}`);
+    }
+  });
+}
+
+/** Datenverlust in Tabellen, die gelöscht werden: Anzahl > 0 → Bestätigung; Anzahl unbekannt → sperren */
+async function tableDataLoss(svc: DataverseService, tables: IComp[], plan: IPurgePlan, block: (t: string) => void): Promise<void> {
   if (!tables.length) {
+    return;
+  }
+  const bad = tables.filter(t => !t.table || !LOGICAL_RE.test(t.table));
+  if (bad.length) {
+    block(`Anzahl der Datensätze nicht ermittelbar (${bad.map(t => `„${t.name}“`).join(', ')}) – nicht prüfbar.`);
+    plan.records = -1;
     return;
   }
   try {
     const list = tables.map(t => `'${lit(t.table || '')}'`).join(',');
     const res = await svc.raw<{ EntityRecordCountCollection?: { Keys?: string[]; Values?: number[] } }>(`RetrieveTotalRecordCount(EntityNames=@p1)?@p1=${enc(`[${list}]`)}`);
-    const keys = (res.EntityRecordCountCollection && res.EntityRecordCountCollection.Keys) || [];
+    const keys = ((res.EntityRecordCountCollection && res.EntityRecordCountCollection.Keys) || []).map(k => String(k).toLowerCase());
     const values = (res.EntityRecordCountCollection && res.EntityRecordCountCollection.Values) || [];
     let sum = 0;
     tables.forEach(t => {
-      const i = keys.map(k => String(k).toLowerCase()).indexOf((t.table || '').toLowerCase());
-      const n = i >= 0 ? Number(values[i]) || 0 : 0;
-      sum += n;
-      warn(`Tabelle „${t.name}“: ${n.toLocaleString('de-AT')} Datensätze werden mitgelöscht (nur über eine Environment-Wiederherstellung zurückzuholen).`);
+      const i = keys.indexOf((t.table || '').toLowerCase());
+      const n = i >= 0 ? Number(values[i]) : NaN;
+      if (isNaN(n) || n < 0) {
+        block(`Anzahl der Datensätze der Tabelle „${t.name}“ nicht ermittelbar – nicht prüfbar.`);
+        return;
+      }
+      // Die Zählung ist eine Momentaufnahme – gibt es laut Datenstand Datensätze, zählt mindestens einer
+      const atLeast = n === 0 && t.hasRows === true;
+      const count = atLeast ? 1 : n;
+      if (count > 0) {
+        plan.dataLoss.push({ kind: 'table', name: t.name, logical: t.table || '', count, atLeast });
+        sum += count;
+      }
     });
     plan.records = sum;
-  } catch {
+  } catch (e) {
     plan.records = -1;
-    warn(`Tabellen ${tables.map(t => `„${t.name}“`).join(', ')}: Anzahl der Datensätze nicht ermittelbar – alle Daten werden mitgelöscht.`);
+    block(`Anzahl der Datensätze (${tables.map(t => `„${t.name}“`).join(', ')}) nicht ermittelbar – nicht prüfbar: ${errText(e)}`);
   }
 }
 
-/** Verwaltete Solutions: Nutzung live, Datenstand, Abhängigkeiten für die Deinstallation */
+/** Verwaltete Solutions: Nutzung live, Datenstand, Datenverlust, Abhängigkeiten für die Deinstallation */
 async function managedChecks(ctx: IPurgeContext, svc: DataverseService, c: ISolCandidate, plan: IPurgePlan, comps: IComp[],
   recent: (iso: string) => boolean, block: (t: string) => void, warn: (t: string) => void, step: (t: string) => void): Promise<void> {
-  comps.filter(x => x.unreadable && (x.type === 29 || x.type === 300 || x.type === 80 || x.type === 1)).forEach(x => block(`Nicht prüfbar: ${x.unreadable}.`));
-  // Benutzerdefinierte Tabellen dieser Solution (mit allen Unterkomponenten) – ihre Daten entfernt die Deinstallation
-  const custom = comps.filter(x => x.type === 1 && !x.unreadable && x.behavior === 0 && x.custom === true);
-  step('Nutzung live prüfen …');
-  const used = comps.filter(x => !x.unreadable && (x.kind === 'flow' || x.kind === 'canvas' || x.kind === 'appmodule'));
-  await usageChecks(ctx, svc, used.concat(custom.map(t => ({ ...t, kind: 'table' as PurgeKind }))), recent, block, warn);
-  if (used.some(x => x.kind === 'appmodule') && !custom.length) {
-    block('Die Nutzung der enthaltenen Model-driven App ist nicht prüfbar (keine eigene Tabelle mit Datenstand) – bitte manuell.');
+  // 1. Nicht lesbar bzw. Nutzung nicht prüfbar → sperren (alle Typen)
+  comps.filter(x => x.unreadable).forEach(x => block(`Nicht prüfbar: ${x.unreadable}.`));
+  const unsupported = comps.filter(x => !x.unreadable && x.unsupported).map(x => `${x.typeName} „${x.name}“`);
+  if (unsupported.length) {
+    block(`Enthält Komponenten, deren Nutzung das Cockpit nicht prüfen kann (bitte manuell): ${listText(unsupported)}.`);
   }
+
+  // 2. Was die Deinstallation entfernt: benutzerdefinierte Tabellen, Spalten, Umgebungsvariablen – außer eine andere verwaltete Solution enthält sie
+  step('Mitgliedschaft in anderen verwalteten Solutions prüfen …');
+  const probe = comps.filter(x => !x.unreadable && (x.type === 1 || x.type === 2 || x.type === 380)).map(x => x.objectId);
+  const otherManaged: { [id: string]: string } = {};
+  if (probe.length) {
+    try {
+      (await otherMemberships(svc, c.envSolutionId, probe)).forEach(r => {
+        const other = r.solutionid as IRecord | undefined;
+        if (other && other.ismanaged === true) {
+          otherManaged[str(r.objectid).toLowerCase()] = str(other.friendlyname) || str(other.uniquename);
+        }
+      });
+    } catch (e) {
+      // im Zweifel einbeziehen: alles gilt als entfernt
+      warn(`Mitgliedschaft in anderen verwalteten Solutions nicht prüfbar – alle benutzerdefinierten Tabellen und Spalten gelten als entfernt (${errText(e)}).`);
+    }
+  }
+  const tables = comps.filter(x => x.type === 1 && !x.unreadable && x.custom === true && !otherManaged[x.objectId]);
+  comps.filter(x => x.type === 1 && !x.unreadable && x.custom === true && otherManaged[x.objectId])
+    .forEach(x => plan.keeps.push({ name: x.name, typeName: x.typeName, reason: `auch in der verwalteten Solution „${otherManaged[x.objectId]}“` }));
+  const deletedTables: { [logical: string]: boolean } = {};
+  tables.forEach(t => { deletedTables[t.table || ''] = true; });
+
+  // 3. Benutzerdefinierte Spalten an bleibenden Tabellen: Daten (→ Datenverlust), jüngere Änderungen bzw. nicht prüfbar → sperren
+  step('Spalten an bleibenden Tabellen prüfen …');
+  const columns = await managedColumns(svc, comps.filter(x => x.type === 2 && !x.unreadable), deletedTables, otherManaged, usageCutoff(ctx.months), plan, block);
+
+  // 4. Umgebungsvariablen-Werte: nur zusammen mit ihrer Definition entfernen
+  const defs: { [id: string]: IComp } = {};
+  comps.filter(x => x.type === 380).forEach(x => { defs[x.objectId] = x; });
+  comps.filter(x => x.kind === 'envvalue' && !x.unreadable).forEach(x => {
+    if (!x.parentId || !GUID_RE.test(x.parentId)) {
+      block(`Nicht prüfbar: Zugehörige Umgebungsvariable des Werts „${x.name}“ unbekannt.`);
+    } else if (!defs[x.parentId] || otherManaged[x.parentId]) {
+      block(`Wert „${x.name}“ gehört zu einer Umgebungsvariable, die bleibt – die Deinstallation entfernte ihn trotzdem (bitte manuell).`);
+    }
+  });
+
+  // 5. Nutzung live: Flows, Apps, Datenstand der Tabellen, die entfernt werden; Rollen-Zuweisungen; Model-driven Apps
+  step('Nutzung live prüfen …');
+  const used = comps.filter(x => !x.unreadable && (x.kind === 'flow' || x.kind === 'canvas'));
+  await usageChecks(ctx, svc, used.concat(tables), recent, block);
+  await roleChecks(svc, comps.filter(x => x.kind === 'role' && !x.unreadable), block);
+  const deletedTableIds: { [metadataId: string]: boolean } = {};
+  tables.forEach(t => { deletedTableIds[t.objectId] = true; });
+  await appModuleChecks(svc, comps.filter(x => x.kind === 'appmodule' && !x.unreadable), deletedTableIds, comps, block, warn);
+
+  // 6. Abhängigkeiten für die Deinstallation
   step('Abhängigkeiten für die Deinstallation prüfen …');
   try {
     const res = await svc.raw<unknown>(`RetrieveDependenciesForUninstall(SolutionUniqueName=@p1)?@p1=${enc(`'${lit(c.uniqueName)}'`)}`);
@@ -777,16 +1152,83 @@ async function managedChecks(ctx: IPurgeContext, svc: DataverseService, c: ISolC
   } catch (e) {
     block(`Abhängigkeiten nicht prüfbar: ${errText(e)}`);
   }
-  await recordWarnings(svc, custom, plan, warn);
+
+  // 7. Datenverlust der Tabellen (Anzahl unbekannt → sperren)
+  await tableDataLoss(svc, tables, plan, block);
   warn('Verwaltete Solution: Microsoft deinstalliert sie mit allen Komponenten und Daten (UninstallSolutionAsync).');
   // Anzeige: was die Deinstallation entfernt
-  plan.deletes = comps.filter(x => !x.unreadable && (x.kind === 'flow' || x.kind === 'canvas' || x.kind === 'appmodule' || custom.indexOf(x) >= 0))
-    .map(x => ({ kind: custom.indexOf(x) >= 0 ? 'table' as PurgeKind : x.kind as PurgeKind, type: x.type, objectId: x.objectId, name: x.name, table: x.table, entitySet: x.entitySet }));
+  plan.deletes = comps.filter(x => !x.unreadable && (x.kind === 'flow' || x.kind === 'canvas' || x.kind === 'appmodule' || x.kind === 'role'
+    || tables.indexOf(x) >= 0 || columns.indexOf(x) >= 0))
+    .map(x => ({ kind: x.kind as PurgeKind, type: x.type, objectId: x.objectId, name: x.name, table: x.table, entitySet: x.entitySet }));
   const other = plan.componentCount - plan.deletes.length;
   if (other > 0) {
     // kein „bleibt“-Eintrag: diese Komponenten entfernt die Deinstallation ebenfalls
-    warn(`Außerdem entfernt Microsoft ${other === 1 ? '1 weitere Komponente' : `${other} weitere Komponenten`} dieser Solution, sofern keine andere Solution sie enthält.`);
+    warn(`Außerdem entfernt Microsoft ${other === 1 ? '1 weitere Komponente' : `${other} weitere Komponenten`} dieser Solution (ohne eigene Daten), sofern keine andere Solution sie enthält.`);
   }
+}
+
+/**
+ * Verwaltete Solutions: benutzerdefinierte Spalten an Tabellen, die bleiben (System- bzw. fremde Tabellen) – die Deinstallation entfernt
+ * sie samt Daten. Daten vorhanden → Datenverlust (Bestätigung); Datensätze mit Wert seit dem Stichtag geändert bzw. nicht prüfbar → sperren.
+ * Liefert die Spalten, die entfernt werden (Anzeige).
+ */
+async function managedColumns(svc: DataverseService, list: IComp[], deletedTables: { [logical: string]: boolean }, otherManaged: { [id: string]: string },
+  cutoff: Date, plan: IPurgePlan, block: (t: string) => void): Promise<IComp[]> {
+  const out: IComp[] = [];
+  const sets: { [table: string]: Promise<string> } = {};
+  const setOf = (table: string): Promise<string> => {
+    if (!sets[table]) {
+      sets[table] = svc.raw<IRecord>(`EntityDefinitions(LogicalName='${lit(table)}')?$select=MetadataId,EntitySetName,IsCustomEntity`).then(m => str(m.EntitySetName));
+    }
+    return sets[table];
+  };
+  await pool(list, 3, async x => {
+    if (!x.table) {
+      block(`Nicht prüfbar: Spalte ${x.name} ist keiner Tabelle zuordenbar.`);
+      return;
+    }
+    if (deletedTables[x.table] || otherManaged[x.objectId]) {
+      // geht mit der Tabelle bzw. bleibt (andere verwaltete Solution)
+      return;
+    }
+    let label = `${x.name} (${x.table})`;
+    try {
+      const m = await svc.raw<IRecord>(`EntityDefinitions(LogicalName='${lit(x.table)}')/Attributes(${x.objectId})?$select=LogicalName,IsCustomAttribute,IsManaged,DisplayName,AttributeType`);
+      const logical = str(m.LogicalName).toLowerCase();
+      label = `${labelOf(m.DisplayName) || logical} (${x.table})`;
+      x.name = label;
+      x.kind = 'column';
+      if (m.IsCustomAttribute !== true) {
+        // Systemspalte: bleibt
+        return;
+      }
+      if (!LOGICAL_RE.test(logical)) {
+        throw new Error('logischer Name der Spalte unbekannt');
+      }
+      const set = await setOf(x.table);
+      if (!set || !LOGICAL_RE.test(set)) {
+        throw new Error('Entity-Set der Tabelle unbekannt');
+      }
+      const field = /^(lookup|customer|owner)$/i.test(str(m.AttributeType)) ? `_${logical}_value` : logical;
+      out.push(x);
+      const filled = await svc.raw<IPage>(`${set}?$select=${field}&$filter=${enc(`${field} ne null`)}&$count=true`, 1);
+      const any = (filled.value || []).length > 0;
+      const counted = typeof filled['@odata.count'] === 'number' ? Number(filled['@odata.count']) : NaN;
+      if (!any && !(counted > 0)) {
+        return;
+      }
+      const changed = await svc.raw<IPage>(`${set}?$select=${field}&$filter=${enc(`${field} ne null and modifiedon ge ${cutoff.toISOString()}`)}&$top=1`, 1);
+      if ((changed.value || []).length) {
+        block(`Spalte „${label}“ an der bleibenden Tabelle: Datensätze mit Wert in dieser Spalte wurden seit ${day(cutoff.toISOString())} geändert.`);
+        return;
+      }
+      const n = counted > 0 ? counted : 1;
+      plan.dataLoss.push({ kind: 'column', name: label, logical: `${x.table}.${logical}`, count: n, atLeast: !(counted > 0) || counted >= 5000 });
+    } catch (e) {
+      block(`Spalte „${label}“ an der bleibenden Tabelle – Nutzung nicht prüfbar: ${errText(e)}`);
+    }
+  });
+  return out;
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -811,6 +1253,8 @@ export interface IPurgeRun {
   onProgress: (text: string) => void;
   /** für das Löschen nicht mehr verwendeter Verbindungen (eigener Protokolleintrag je Verbindung) */
   runDeps?: IRunDeps;
+  /** Die Person hat den Datenverlust dieser Solution ausdrücklich bestätigt */
+  dataLossConfirmed?: boolean;
 }
 
 const wait = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms));
@@ -838,6 +1282,11 @@ export async function executePurge(ctx: IPurgeContext, approved: IPurgePlan, run
   if (approved.state !== 'ready' || fresh.hash !== approved.hash) {
     out.status = 'Abgelehnt';
     out.text = 'Nicht gelöscht – die Solution hat sich seit der Vorschau geändert. Bitte die Vorschau neu starten.';
+    return out;
+  }
+  if (fresh.dataLoss.length && !run.dataLossConfirmed) {
+    out.status = 'Abgelehnt';
+    out.text = `Nicht gelöscht – Datenverlust nicht bestätigt: ${dataLossText(fresh)}.`;
     return out;
   }
   const svc = ctx.env(c.envUrl);
@@ -885,6 +1334,7 @@ export async function executePurge(ctx: IPurgeContext, approved: IPurgePlan, run
   const keep = fresh.keeps.map(k => `${k.typeName} „${k.name}“ (${k.reason})`);
   out.text = [
     c.managed ? 'Verwaltete Solution deinstalliert.' : `Gelöscht: ${out.deleted.length ? out.deleted.join(', ') : 'kein Inhalt'}; danach die Solution selbst.`,
+    fresh.dataLoss.length ? `Datenverlust bestätigt: ${dataLossText(fresh)}.` : '',
     keep.length ? `Bleibt: ${keep.slice(0, 15).join(', ')}${keep.length > 15 ? ` und ${keep.length - 15} weitere` : ''}.` : '',
     out.connections.length ? out.connections.join('; ') + '.' : '',
     out.coeUpdated ? 'CoE-Inventar nachgezogen.' : 'CoE-Inventar nicht nachgezogen (keine Schreibrechte) – der nächste CoE-Lauf erkennt die Löschung.'
@@ -949,8 +1399,23 @@ async function uninstall(svc: DataverseService, c: ISolCandidate, plan: IPurgePl
   out.status = 'Erledigt';
 }
 
+/** Vorübergehender Fehler (Drosselung, Serverfehler, Netzwerk) – ein erneuter Start kann dann fortsetzen; eine Ablehnung (z. B. Abhängigkeit) nicht. */
+function transient(e: unknown): boolean {
+  if (e instanceof DataverseError) {
+    return e.status === 429 || e.status >= 500 || e.status === 0;
+  }
+  if (e instanceof DirectActionError) {
+    return e.kind === 'failed' && /^(429|5\d\d):/.test(e.message);
+  }
+  // Netzwerk- bzw. sonstige Fehler ohne Ablehnung durch den Dienst
+  return true;
+}
+
 async function deleteUnmanaged(ctx: IPurgeContext, svc: DataverseService, c: ISolCandidate, plan: IPurgePlan, run: IPurgeRun, out: IPurgeOutcome): Promise<void> {
   const total = plan.deletes.length;
+  const resume = (e: unknown): string => (transient(e)
+    ? 'Ein erneuter Start (mit neuer Live-Vorschau) kann mit dem Rest fortsetzen.'
+    : 'Ein erneuter Start würde voraussichtlich an derselben Stelle scheitern – bitte im Environment prüfen bzw. manuell entfernen.');
   for (let i = 0; i < plan.deletes.length; i++) {
     const d = plan.deletes[i];
     const label = `${KIND_LABEL[d.kind][0]} „${d.name}“`;
@@ -964,13 +1429,17 @@ async function deleteUnmanaged(ctx: IPurgeContext, svc: DataverseService, c: ISo
       } else if (d.kind === 'column') {
         await svc.remove(`EntityDefinitions(${d.tableId})/Attributes`, d.objectId);
       } else {
-        await svc.remove(SET_OF[d.kind] || '', d.objectId);
+        const set = SET_OF[d.kind];
+        if (!set) {
+          throw new Error(`kein Löschweg für ${KIND_LABEL[d.kind][0]}`);
+        }
+        await svc.remove(set, d.objectId);
       }
       out.deleted.push(label);
     } catch (e) {
       out.remaining = plan.deletes.slice(i).map(x => `${KIND_LABEL[x.kind][0]} „${x.name}“`);
       out.text = `Teilweise gelöscht – angehalten bei ${label}: ${errText(e)}. Gelöscht: ${out.deleted.join(', ') || 'nichts'}. `
-        + `Noch vorhanden: ${out.remaining.join(', ')} und die Solution selbst. Erneut starten setzt fort.`;
+        + `Noch vorhanden: ${out.remaining.join(', ')} und die Solution selbst. ${resume(e)}`;
       return;
     }
   }
@@ -979,7 +1448,7 @@ async function deleteUnmanaged(ctx: IPurgeContext, svc: DataverseService, c: ISo
     await svc.remove('solutions', c.envSolutionId);
   } catch (e) {
     out.remaining = ['Solution-Container'];
-    out.text = `Inhalt gelöscht (${out.deleted.join(', ') || 'keiner'}), die Solution selbst aber nicht: ${errText(e)}. Erneut starten setzt fort.`;
+    out.text = `Inhalt gelöscht (${out.deleted.join(', ') || 'keiner'}), die Solution selbst aber nicht: ${errText(e)}. ${resume(e)}`;
     return;
   }
   out.status = 'Erledigt';

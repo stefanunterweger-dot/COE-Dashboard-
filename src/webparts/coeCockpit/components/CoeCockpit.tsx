@@ -1888,6 +1888,7 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
               onActionsChanged={refreshActions}
               onOpen={(logical, id) => openRelated(logical, id)}
               onBack={() => setSolutionCleanup(false)}
+              onDataChanged={() => setReloadTick(t => t + 1)}
             />
           )
         : inDevView ? renderDevEnvironments() : inDefaultView ? renderDefaultEnvironment() : renderBody());

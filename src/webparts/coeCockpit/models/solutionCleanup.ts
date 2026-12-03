@@ -9,7 +9,10 @@ import { ICoeEnv, loadCoeEnvs, normEnv } from './pipelineHosts';
  * unbekannt, gelöscht oder deaktiviert ist bzw. deren eingetragener Besitzer ungültig ist, und wie lange sie laut CoE nicht genutzt wurden.
  * Je Grund eine eigene OData-Abfrage (eq-Bedingungen auf dem Navigationspfad zum Maker – nie „ne“ auf Navigationspfaden),
  * zusammengeführt je Solution. Ein gültiger eingetragener Besitzer schlägt einen ungültigen Ersteller.
- * Die Nutzung ist eine Einschätzung aus dem CoE (bis zu ~7 Tage alt) – vor dem Löschen prüft solutionPurge.ts alles live.
+ * System-, Microsoft- und CoE-Solutions schließt schon die Abfrage aus (sonst verbrauchen sie bei vielen Environments das Kontingent);
+ * die Seiten sind stabil sortiert. Ersteller bzw. Besitzer als Dienstprinzipal sperren (das CoE stuft sie oft fälschlich als ungültig ein).
+ * Die Nutzung ist eine Einschätzung aus dem CoE (bis zu ~7 Tage alt) – vor dem Löschen prüft solutionPurge.ts alles live
+ * (auch den Ersteller im Environment).
  */
 export const SOLUTION_CLEANUP_KEY = 'solutioncleanup';
 
@@ -22,13 +25,13 @@ const CDS_DEFAULT_PUBLISHER = 'CDS Default Publisher';
 export type SolReason = 'nocreator' | 'creatordeleted' | 'creatordisabled' | 'ownerinvalid';
 export const SOL_REASONS: SolReason[] = ['nocreator', 'creatordeleted', 'creatordisabled', 'ownerinvalid'];
 export const REASON_LABEL: { [r in SolReason]: string } = {
-  nocreator: 'Kein Besitzer (Ersteller unbekannt)',
+  nocreator: 'Ersteller im CoE nicht erfasst',
   creatordeleted: 'Maker gelöscht / nicht mehr in Entra',
   creatordisabled: 'Maker deaktiviert',
   ownerinvalid: 'Eingetragener Besitzer ungültig'
 };
 export const REASON_SHORT: { [r in SolReason]: string } = {
-  nocreator: 'Ersteller unbekannt',
+  nocreator: 'Ersteller nicht erfasst',
   creatordeleted: 'Maker gelöscht',
   creatordisabled: 'Maker deaktiviert',
   ownerinvalid: 'Besitzer ungültig'
@@ -92,6 +95,8 @@ export interface IUsageResult {
   lastUsed: string;
   /** was zuletzt geschah, z. B. App „X“ gestartet */
   lastWhat: string;
+  /** Zusatzhinweis (z. B. Model-driven App: Nutzung prüft erst die Live-Vorschau) */
+  hint?: string;
 }
 
 export interface ISolCleanupData {
@@ -103,14 +108,21 @@ export interface ISolCleanupData {
   ownerOverrides: number;
   warnings: string[];
   truncated: boolean;
-  /** werden App-Starts im CoE erfasst? undefined = nicht prüfbar */
+  /** werden App-Starts im CoE (aktuell) erfasst? undefined = nicht prüfbar; false auch bei veralteter Audit-Log-Synchronisierung */
   launchesTracked: boolean | undefined;
+  /** ältester im CoE erfasster App-Start (ISO) – ab dann sind Starts bekannt; '' = unbekannt */
+  launchesSince: string;
+  /** Solutions in Environments, die das CoE nicht (mehr) kennt – nicht in der Liste und nicht in den Kacheln */
+  envMissing: number;
+  envMissingNames: string[];
   /** gibt es die Spalte „Solution Owner“ (CoE ab 4.4.8)? */
   ownerColumn: boolean;
   loadedAt: Date;
 }
 
 const str = (v: unknown): string => (v === null || v === undefined ? '' : String(v));
+/** Ist der jüngste erfasste App-Start älter, gilt die Audit-Log-Synchronisierung des CoE als veraltet */
+export const LAUNCH_STALE_DAYS = 14;
 const GUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** Stichtag: heute minus N Monate */
@@ -221,8 +233,20 @@ export async function loadSolutionCandidates(service: DataverseService, maxRecor
   const makerSel = ['admin_makerid', 'admin_displayname', 'admin_userprincipalname', 'admin_accountenabled', 'admin_makerisorphaned', 'admin_userisserviceprinciple']
     .filter(f => f === 'admin_makerid' || makerHas[f]).join(',');
   const expand = [`admin_SolutionCreator($select=${makerSel})`].concat(ownerColumn ? [`admin_SolutionOwner($select=${makerSel})`] : []).join(',');
-  const base = 'statecode eq 0 and admin_solutiondeleted ne true';
-  const path = (filter: string): string => `admin_solutions?$select=${select.join(',')}&$filter=${encodeURIComponent(`${base} and ${filter}`)}&$expand=${expand}`;
+  // System-, Microsoft- und CoE-Solutions schon in der Abfrage ausschließen (sonst füllen sie bei vielen Environments das Kontingent)
+  const excluded = ['msdyn', 'msft', 'mspp', 'adx', 'CenterofExcellence'].map(p => `not startswith(admin_name,'${p}')`)
+    .concat(['Default', 'Active', 'Basic', 'System', 'crmservicesolution', 'CoECockpitAktionen'].map(n => `admin_name ne '${n}'`));
+  if (solHas.admin_solutionpublisher) {
+    excluded.push("(admin_solutionpublisher eq null or not startswith(admin_solutionpublisher,'Microsoft'))");
+  }
+  if (solHas.admin_solutiondisplayname) {
+    excluded.push(`(admin_solutiondisplayname eq null or admin_solutiondisplayname ne '${CDS_DEFAULT_NAME}')`);
+  }
+  const base = ['statecode eq 0 and admin_solutiondeleted ne true'].concat(excluded).join(' and ');
+  // stabile Seiten: gleiche Reihenfolge bei jedem Laden (ältere Solutions zuerst)
+  const orderBy = (solHas.admin_solutionmodifiedon ? 'admin_solutionmodifiedon asc,' : '') + 'admin_solutionid asc';
+  const path = (filter: string): string => `admin_solutions?$select=${select.join(',')}&$filter=${encodeURIComponent(`${base} and ${filter}`)}`
+    + `&$orderby=${encodeURIComponent(orderBy)}&$expand=${expand}`;
 
   const queries: { reason: SolReason; filter: string; optional: boolean }[] = [
     { reason: 'nocreator', filter: '_admin_solutioncreator_value eq null', optional: false },
@@ -276,10 +300,16 @@ export async function loadSolutionCandidates(service: DataverseService, maxRecor
 
   // Environments (URL, Power-Platform-ID)
   let envs: ICoeEnv[] = [];
+  let envsLoaded = false;
   try {
     envs = await loadCoeEnvs(service);
+    envsLoaded = true;
   } catch (e) {
     warnings.push(`Environments konnten nicht gelesen werden – Löschen ist erst nach dem Neuladen möglich: ${errText(e)}`);
+  }
+  const spnColumn = !!makerHas.admin_userisserviceprinciple;
+  if (!spnColumn) {
+    warnings.push('Die CoE-Spalte „User is Service Principle“ fehlt – Ersteller ohne Benutzerprinzipalnamen (UPN) gelten als möglicher Dienstprinzipal und sind gesperrt.');
   }
   const envBy: { [id: string]: ICoeEnv } = {};
   envs.forEach(e => { envBy[normEnv(e.coeId)] = e; });
@@ -287,6 +317,8 @@ export async function loadSolutionCandidates(service: DataverseService, maxRecor
   let hidden = 0;
   const hiddenNames: string[] = [];
   let ownerOverrides = 0;
+  let envMissing = 0;
+  const envMissingNames: string[] = [];
   const items: ISolCandidate[] = [];
   order.forEach(id => {
     const { row } = byId[id];
@@ -321,18 +353,29 @@ export async function loadSolutionCandidates(service: DataverseService, maxRecor
     }
     const envCoeId = str(row._admin_solutionenvironment_value).toLowerCase();
     const env = envBy[normEnv(envCoeId)];
+    if (!env && envsLoaded) {
+      // Environment gibt es laut CoE nicht (mehr) – nicht als Kandidat zählen, separat ausweisen
+      envMissing++;
+      if (envMissingNames.length < 12 && envMissingNames.indexOf(displayName) < 0) {
+        envMissingNames.push(displayName);
+      }
+      return;
+    }
     const envUrl = env ? str(env.url).replace(/\/+$/, '') : '';
     const solId = envSolutionId(row);
     const warn: string[] = [];
-    if (creator && creator.servicePrincipal) {
-      warn.push('Ersteller ist ein Dienstprinzipal – das CoE stuft diese oft fälschlich als gelöscht bzw. deaktiviert ein (bekannter Fehler im CoE Starter Kit).');
-    }
+    // Dienstprinzipal (Anwendungsbenutzer) zählt als gültiger Besitzer – das CoE stuft ihn oft fälschlich als gelöscht bzw. deaktiviert ein
+    const spn = (m: IMakerRef | undefined): boolean => !!m && (m.servicePrincipal || (!spnColumn && !m.upn));
+    const spnBlocked = spn(creator) || (ownerSet && spn(owner));
     if (!str(row._admin_solutioncreator_value)) {
       const former = str(row.admin_solutioncreatordisplayname);
-      warn.push(former ? `Ersteller im CoE unbekannt (ehemals ${former}) – das CoE trägt fehlende Ersteller nicht nach.` : 'Ersteller im CoE unbekannt – das CoE trägt fehlende Ersteller nicht nach.');
+      warn.push(`Ersteller im CoE nicht erfasst${former ? ` (ehemals ${former})` : ''} – das CoE trägt fehlende Ersteller nicht nach. `
+        + 'Löschbar nur, wenn die Live-Vorschau im Environment einen echten, deaktivierten Benutzer als Ersteller findet.');
     }
     let blocked = '';
-    if (!env) {
+    if (spnBlocked) {
+      blocked = 'Ersteller bzw. Besitzer ist ein Dienstprinzipal/Anwendungsbenutzer – zählt als gültiger Besitzer, nicht bearbeitbar.';
+    } else if (!env) {
       blocked = 'Environment im CoE nicht gefunden (gelöscht?) – nicht bearbeitbar.';
     } else if (!envUrl) {
       blocked = 'Für das Environment ist im CoE keine Dataverse-URL erfasst – nicht bearbeitbar.';
@@ -392,29 +435,43 @@ export async function loadSolutionCandidates(service: DataverseService, maxRecor
     }
   });
 
-  // Werden App-Starts im CoE überhaupt erfasst? (sonst hieße „kein Start“ nichts)
+  // Werden App-Starts im CoE (aktuell) erfasst? Jüngster Start zeigt, ob die Audit-Log-Synchronisierung läuft, ältester, ab wann Starts bekannt sind
   let launchesTracked: boolean | undefined;
+  let launchesSince = '';
   try {
-    const probe = await service.raw<IPage>(`admin_apps?$select=admin_appid&$filter=${encodeURIComponent('admin_applastlaunchedon ne null')}&$top=1`, 1);
-    launchesTracked = (probe.value || []).length > 0;
+    const probe = (dir: string): Promise<IPage> => service.raw<IPage>(`admin_apps?$select=admin_applastlaunchedon&$filter=${encodeURIComponent('admin_applastlaunchedon ne null')}`
+      + `&$orderby=${encodeURIComponent(`admin_applastlaunchedon ${dir}`)}&$top=1`, 1);
+    const [newest, oldest] = await Promise.all([probe('desc'), probe('asc')]);
+    const last = str(((newest.value || [])[0] || {}).admin_applastlaunchedon);
+    launchesSince = str(((oldest.value || [])[0] || {}).admin_applastlaunchedon);
+    if (!last || isNaN(Date.parse(last))) {
+      launchesTracked = false;
+      warnings.push('Das CoE erfasst keine App-Starts (Audit-Log-Synchronisierung aus?) – Solutions mit Apps gelten als „Nutzung unklar“.');
+    } else if (Date.now() - Date.parse(last) > LAUNCH_STALE_DAYS * 86400000) {
+      launchesTracked = false;
+      warnings.push(`Audit-Log-Sync veraltet: Der jüngste im CoE erfasste App-Start ist vom ${new Date(last).toLocaleDateString('de-AT', { day: '2-digit', month: '2-digit', year: 'numeric' })} `
+        + `(älter als ${LAUNCH_STALE_DAYS} Tage) – Solutions mit Apps gelten als „Nutzung unklar“.`);
+    } else {
+      launchesTracked = true;
+    }
   } catch (e) {
     launchesTracked = undefined;
     warnings.push(`Ob das CoE App-Starts erfasst, ist nicht prüfbar – Solutions mit Apps gelten als „Nutzung unklar“: ${errText(e)}`);
   }
-  if (launchesTracked === false) {
-    warnings.push('Das CoE erfasst keine App-Starts (Audit-Log-Synchronisierung aus?) – Solutions mit Apps gelten als „Nutzung unklar“.');
-  }
-  return { items, hidden, hiddenNames, ownerOverrides, warnings, truncated, launchesTracked, ownerColumn, loadedAt: new Date() };
+  return {
+    items, hidden, hiddenNames, ownerOverrides, warnings, truncated, launchesTracked, launchesSince, envMissing, envMissingNames, ownerColumn, loadedAt: new Date()
+  };
 }
 
 const later = (a: string, b: string): boolean => !!a && (!b || Date.parse(a) > Date.parse(b));
 
 /**
  * Nutzung einschätzen (aus dem CoE): zuletzt genutzt = jüngstes von Solution geändert/installiert, App geändert/gestartet, Flow geändert.
- * Kürzlich genutzt schlägt alles; sonst „unklar“, wenn ein Flow eingeschaltet ist, App-Starts nicht erfasst werden, der Inhalt nicht
- * lesbar ist oder kein Datum vorliegt; sonst „ungenutzt“.
+ * Kürzlich genutzt schlägt alles; sonst „unklar“, wenn ein Flow eingeschaltet ist, App-Starts nicht (aktuell bzw. nicht lange genug)
+ * erfasst werden, der Inhalt nicht lesbar ist, eine verwaltete Solution laut CoE weder Apps noch Flows enthält oder kein Datum vorliegt;
+ * sonst „ungenutzt“. Model-driven Apps: Starts erfasst das CoE nicht – ihre Nutzung prüft die Live-Vorschau über ihre Tabellen (Hinweis).
  */
-export function evaluateUsage(c: ISolCandidate, months: number, launchesTracked: boolean | undefined, now: Date = new Date()): IUsageResult {
+export function evaluateUsage(c: ISolCandidate, months: number, launchesTracked: boolean | undefined, now: Date = new Date(), launchesSince: string = ''): IUsageResult {
   const cut = usageCutoff(months, now).getTime();
   let last = '';
   let what = '';
@@ -434,25 +491,33 @@ export function evaluateUsage(c: ISolCandidate, months: number, launchesTracked:
     consider(a.launched, `App „${a.name}“ gestartet`);
   });
   c.flows.forEach(f => consider(f.modified, `Flow „${f.name}“ geändert`));
-  const day = last ? new Date(last).toLocaleDateString('de-AT', { day: '2-digit', month: '2-digit', year: 'numeric' }) : '';
+  const fmt = (iso: string): string => new Date(iso).toLocaleDateString('de-AT', { day: '2-digit', month: '2-digit', year: 'numeric' });
+  const day = last ? fmt(last) : '';
+  const hint = c.apps.some(a => a.modelDriven) ? 'Nutzung der Model-driven App wird in der Live-Vorschau über ihre Tabellen geprüft.' : undefined;
   if (last && Date.parse(last) >= cut) {
-    return { usage: 'recent', text: `Zuletzt genutzt am ${day} (${what})`, lastUsed: last, lastWhat: what };
+    return { usage: 'recent', text: `Zuletzt genutzt am ${day} (${what})`, lastUsed: last, lastWhat: what, hint };
   }
+  const canvas = c.apps.some(a => !a.modelDriven);
+  const sinceOk = !!launchesSince && !isNaN(Date.parse(launchesSince)) && Date.parse(launchesSince) <= cut;
   const on = c.flows.filter(f => /^started$/i.test(f.state))[0];
   let unclear = '';
   if (c.contentProblem) {
     unclear = c.contentProblem;
   } else if (on) {
     unclear = `Flow „${on.name}“ ist eingeschaltet – Läufe erfasst das CoE nicht.`;
-  } else if (c.apps.some(a => !a.modelDriven) && launchesTracked !== true) {
-    unclear = 'App-Starts werden im CoE nicht erfasst.';
+  } else if (canvas && launchesTracked !== true) {
+    unclear = 'App-Starts werden im CoE nicht (aktuell) erfasst.';
+  } else if (canvas && !sinceOk) {
+    unclear = `App-Starts erst seit ${launchesSince && !isNaN(Date.parse(launchesSince)) ? fmt(launchesSince) : 'unbekannt'} erfasst – kürzer als ${months} Monate.`;
+  } else if (c.managed && !c.apps.length && !c.flows.length) {
+    unclear = 'Inhalt ohne Apps/Flows laut CoE – Nutzung nicht ableitbar.';
   } else if (!last) {
     unclear = 'Kein Änderungsdatum im CoE.';
   }
   if (unclear) {
-    return { usage: 'unclear', text: `Nutzung unklar: ${unclear}`, lastUsed: last, lastWhat: what };
+    return { usage: 'unclear', text: `Nutzung unklar: ${unclear}`, lastUsed: last, lastWhat: what, hint };
   }
-  return { usage: 'unused', text: `Seit > ${months} Monaten ungenutzt (zuletzt ${day}: ${what})`, lastUsed: last, lastWhat: what };
+  return { usage: 'unused', text: `Seit > ${months} Monaten ungenutzt (zuletzt ${day}: ${what})`, lastUsed: last, lastWhat: what, hint };
 }
 
 /** Anzeige des Erstellers: Name/UPN bzw. „ehemals …“ / „unbekannt“ */

@@ -141,10 +141,13 @@ export const OrphansView: React.FC<IOrphansViewProps> = props => {
     });
   };
 
+  /** Ohne Datum: Apps „nie“ gestartet; bei Flows und Solutions fehlt nur die Angabe im CoE („unbekannt“ – nicht „nie genutzt“) */
+  const noDate = (i: IOrphan): string => (i.type === 'app' ? 'nie' : 'unbekannt');
+
   const exportCsv = (): void => {
     const esc = (v: string): string => (/[;"\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
     const lines = ['Typ;Name;Environment;Ehemaliger Besitzer;Zuletzt;In Solution;Status;Ergebnis'].concat(visible.map(i => [
-      TYPE_LABEL[i.type], i.name, i.environment, i.ownerName, i.last ? formatDate(new Date(i.last)) : '',
+      TYPE_LABEL[i.type], i.name, i.environment, i.ownerName, i.last ? formatDate(new Date(i.last)) : noDate(i),
       i.inSolution === undefined ? '' : i.inSolution ? 'Ja' : 'Nein', i.state, done[i.key] ? done[i.key].text : ''
     ].map(esc).join(';')));
     downloadText(`Verwaiste Ressourcen_${new Date().toISOString().slice(0, 10)}.csv`, '﻿' + lines.join('\r\n'), 'text/csv;charset=utf-8');
@@ -165,7 +168,7 @@ export const OrphansView: React.FC<IOrphansViewProps> = props => {
     },
     { key: 'env', label: 'Environment', sort: i => i.environment.toLowerCase(), render: i => i.environment || <span className={styles.muted}>–</span> },
     { key: 'owner', label: 'Ehemaliger Besitzer', sort: i => i.ownerName.toLowerCase(), render: i => i.ownerName },
-    { key: 'last', label: 'Zuletzt gestartet / geändert', sort: i => i.last, render: i => (i.last ? formatDate(new Date(i.last)) : <span className={styles.muted}>nie</span>) },
+    { key: 'last', label: 'Zuletzt gestartet / geändert', sort: i => i.last, render: i => (i.last ? formatDate(new Date(i.last)) : <span className={styles.muted} data-orph-nodate={noDate(i)}>{noDate(i)}</span>) },
     {
       key: 'flags', label: 'Hinweis', sort: i => `${i.inSolution ? 1 : 0}${i.state}`,
       render: i => (
