@@ -18,13 +18,16 @@
    Alle anderen Environments: keine Verbindungen.
 
    Test-Schalter: window.__coeConnLateUse = ['<Name>'] – der Flow „Umfrage auswerten“ (HR Produktion) verwendet ab sofort diese Verbindungen;
-   window.__coeConnDeleteDeny = 'forbidden' – Löschen einer Verbindung antwortet mit 403. */
+   window.__coeConnDeleteDeny = 'forbidden' – Löschen einer Verbindung antwortet mit 403;
+   window.__coeConnPurgeCase = 'free' | 'used' – Einkauf Sandbox wird prüfbar und enthält die Verbindung der Verbindungsreferenz
+   „Office 365 Outlook (Reisekosten)“ (solpurge.ts); bei 'used' verwendet die App „Bestellanforderung“ den Connector ebenfalls. */
 import { COE_HOST, DATABASES, IDatabase, ITableDef } from './data';
 import { IMockResponse } from './odata';
 
 interface IConnWindow {
   __coeConnLateUse?: string[];
   __coeConnDeleteDeny?: '' | 'forbidden';
+  __coeConnPurgeCase?: '' | 'free' | 'used';
 }
 const w = window as unknown as IConnWindow;
 
@@ -62,6 +65,9 @@ interface IScenario {
 const conn = (name: string, connector: string, display: string, by: string, created: number, modified: number, error?: string): IMockConn => ({
   name, connector, display, by, upn: `${by.toLowerCase().replace(/ä/g, 'ae').replace(/ö/g, 'oe').replace(/ü/g, 'ue').replace(/\s+/g, '.')}@contoso.com`, created, modified, error
 });
+
+/** Verbindung hinter der Verbindungsreferenz der Solution „Reisekosten“ (preview/mock/solpurge.ts) */
+const MOCK_CONN_PURGE = 'a5d1c0de9a7b4c1e8f0012345678abcd';
 
 /** Namen der Verbindungen (stabil – Tests greifen darauf zu) */
 export const MOCK_CONN = {
@@ -184,8 +190,14 @@ const SCENARIOS: { [envDisplayName: string]: IScenario } = {
     conns: () => [
       conn('shared-sharepoint-5a6b7c8d-ek01', 'shared_sharepoint', 'einkauf@contoso.com', 'Markus Egger', 600, 600),
       conn('shared-sqlserver-9e0f1a2b-ek02', 'shared_sqlserver', 'sql-einkauf HRDB', 'Markus Egger', 600, 600)
-    ],
-    apps: [{ name: 'd4e5f6a7-0000-4000-8000-00000000ek01', display: 'Bestellanforderung' }],
+    ].concat(w.__coeConnPurgeCase ? [conn(MOCK_CONN_PURGE, 'shared_office365', 'reisekosten@contoso.com', 'Gerhard Altmann', 900, 900)] : []),
+    apps: [{
+      name: 'd4e5f6a7-0000-4000-8000-00000000ek01', display: 'Bestellanforderung',
+      // Testfall „Solution gesamt löschen“: App mit Verbindungsangaben (Environment prüfbar); 'used' → App nutzt auch Office 365 Outlook
+      get refs(): string[] | undefined {
+        return !w.__coeConnPurgeCase ? undefined : w.__coeConnPurgeCase === 'used' ? ['shared_sharepoint', 'shared_office365'] : ['shared_sharepoint'];
+      }
+    }],
     flows: []
   },
   'Contoso (default)': {
@@ -530,21 +542,42 @@ function refTable(rows: Record<string, unknown>[]): ITableDef {
   };
 }
 
+/** Environments, deren Verbindungsreferenzen schon angelegt sind (je Host nur einmal – Tests dürfen Zeilen danach löschen) */
+const seededHosts: { [host: string]: boolean } = {};
+
 function seedHost(d: IDatabase): void {
-  if (d.tables.connectionreference) {
+  const host = d.host.toLowerCase();
+  if (seededHosts[host]) {
     return;
   }
-  const env = Object.keys(envs()).map(k => envs()[k]).filter(e => e.host === d.host.toLowerCase() && !!e.scenario && !e.scenario.privilege)[0];
+  seededHosts[host] = true;
+  const env = Object.keys(envs()).map(k => envs()[k]).filter(e => e.host === host && !!e.scenario && !e.scenario.privilege)[0];
   if (!env || !env.scenario) {
     return;
   }
-  d.tables.connectionreference = refTable((env.scenario.dvRefs || []).map((r, i) => ({
+  const rows = (env.scenario.dvRefs || []).map((r, i) => ({
     connectionreferenceid: `7c0e${String(i).padStart(4, '0')}-0000-4000-8000-${d.host.length.toString(16).padStart(12, '0')}`,
     connectionreferencelogicalname: r.logical,
     connectionreferencedisplayname: r.logical,
     connectionid: r.connection,
     connectorid: `${API}${r.connector}`
-  })));
+  }));
+  const existing = d.tables.connectionreference;
+  if (!existing) {
+    d.tables.connectionreference = refTable(rows);
+    return;
+  }
+  // Tabelle gibt es schon (z. B. aus den Mocks „Solution gesamt löschen“): fehlende Spalten und Zeilen ergänzen statt überspringen
+  refTable([]).attrs.forEach(a => {
+    if (!existing.attrs.some(x => x.name === a.name)) {
+      existing.attrs.push(a);
+    }
+  });
+  rows.forEach(r => {
+    if (!existing.rows.some(x => String(x.connectionreferenceid).toLowerCase() === r.connectionreferenceid.toLowerCase())) {
+      existing.rows.push(r);
+    }
+  });
 }
 
 /**

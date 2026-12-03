@@ -422,7 +422,10 @@ export function seedSolPurgeFixtures(s: ISolPurgeSeed): void {
   };
 }
 
-/** Verbindungsreferenzen der Beispiele sicherstellen (auch wenn eine andere Vorschau-Datei die Tabelle später ersetzt) */
+/** Bereits eingefügte Verbindungsreferenzen (Host|ID) – einmal eingefügt, nie wieder: sonst „lebt“ eine gelöschte Referenz wieder auf */
+const fixtureRowsDone: { [key: string]: boolean } = {};
+
+/** Verbindungsreferenzen der Beispiele sicherstellen (auch wenn eine andere Vorschau-Datei die Tabelle später anlegt) */
 function ensureFixtureRows(host: string): void {
   const meta = META[host.toLowerCase()];
   const d = dbOf(host);
@@ -431,6 +434,11 @@ function ensureFixtureRows(host: string): void {
   }
   const t = ensureConnRefTable(d);
   meta.connrefs.forEach(r => {
+    const key = `${host.toLowerCase()}|${String(r.connectionreferenceid).toLowerCase()}`;
+    if (fixtureRowsDone[key]) {
+      return;
+    }
+    fixtureRowsDone[key] = true;
     if (!t.rows.some(x => String(x.connectionreferenceid).toLowerCase() === String(r.connectionreferenceid).toLowerCase())) {
       t.rows.push({ ...r });
     }
