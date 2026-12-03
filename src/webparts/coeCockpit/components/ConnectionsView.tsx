@@ -14,7 +14,7 @@ import { IColumn, SortTable, Tile } from './CopilotCreditsView';
 import { hasOpenRequest, IActionItem, logResourceId } from '../models/actions';
 import {
   cachedScan, CONN_LIMITS, connectionDeleteRequest, connectorLabels, ConnScanStopped, ConnUsage, dropConnectionCache, IConnEnvRef, IConnRow, IConnScan,
-  IConnVerdict, IScanControl, loadConnEnvs, scanAndCache, verifyConnections
+  IConnVerdict, IScanControl, loadConnEnvs, reclassify, scanAndCache, stoppable, verifyConnections
 } from '../models/connections';
 import { ActionService } from '../services/ActionService';
 import { DataverseService } from '../services/DataverseService';
@@ -135,6 +135,10 @@ export const ConnectionsView: React.FC<IConnectionsViewProps> = props => {
   const [batch, setBatch] = React.useState<{ items: IConnRow[]; total: number } | undefined>(undefined);
   /** Laufende Prüfung: neue Läufe halten die alte an, Ergebnisse alter Läufe werden verworfen */
   const runRef = React.useRef<{ gen: number; ctl: IScanControl }>({ gen: 0, ctl: { stop: false } });
+  /** Zeitpunkt der letzten Löschung je Environment: ältere (vorher begonnene) Prüfungen überschreiben die Anzeige nicht mehr */
+  const deletedAt = React.useRef<{ [envId: string]: number }>({});
+  /** Ergebnis vor der letzten Löschung in diesem Environment begonnen (veraltet)? */
+  const outdated = (scan: IConnScan): boolean => (deletedAt.current[scan.env.envId] || 0) > scan.at;
 
   // Schnellfilter aus „Connectors“ („Nicht mehr genutzte Verbindungen“)
   React.useEffect(() => {
@@ -182,13 +186,13 @@ export const ConnectionsView: React.FC<IConnectionsViewProps> = props => {
       return;
     }
     const single = targets.length === 1;
-    Promise.all(targets.map(e => (fresh ? Promise.resolve(undefined) : cachedScan(e.envId, months).catch(() => undefined)))).then(cached => {
+    Promise.all(targets.map(e => (fresh ? Promise.resolve(undefined) : cachedScan(e.envId).catch(() => undefined)))).then(cached => {
       if (!live()) {
         return;
       }
       const hit: { [envId: string]: IConnScan } = {};
       const need: IConnEnvRef[] = [];
-      targets.forEach((e, i) => { const c = cached[i]; if (c) { hit[e.envId] = c; } else { need.push(e); } });
+      targets.forEach((e, i) => { const c = cached[i]; if (c && !outdated(c)) { hit[e.envId] = c; } else { need.push(e); } });
       if (Object.keys(hit).length) {
         setScans(prev => ({ ...prev, ...hit }));
         setFromCache(prev => { const n = { ...prev }; Object.keys(hit).forEach(id => { n[id] = true; }); return n; });
@@ -203,7 +207,8 @@ export const ConnectionsView: React.FC<IConnectionsViewProps> = props => {
             ctl,
             onProgress: single ? t => { if (live()) { setBusy(b => (b ? { ...b, text: t } : b)); } } : undefined
           });
-          if (live()) {
+          // vor einer Löschung begonnene Prüfung: verwerfen (die Zeilen wurden inzwischen lokal entfernt bzw. frisch geprüft)
+          if (live() && !outdated(scan)) {
             setScans(prev => ({ ...prev, [e.envId]: scan }));
             setFromCache(prev => { if (!prev[e.envId]) { return prev; } const n = { ...prev }; delete n[e.envId]; return n; });
             setEnvErrors(prev => { if (!prev[e.envId]) { return prev; } const n = { ...prev }; delete n[e.envId]; return n; });
@@ -221,10 +226,11 @@ export const ConnectionsView: React.FC<IConnectionsViewProps> = props => {
     }, () => undefined);
   };
 
-  // Umfang, Rolle, Frist oder Neuladen: anzeigen bzw. prüfen (Zwischenspeicher zuerst)
+  // Umfang, Rolle oder Neuladen: anzeigen bzw. prüfen (Zwischenspeicher zuerst). Eine geänderte Frist „Monate ohne Nutzung“ stuft
+  // nur lokal neu ein (reclassify) – keine neue Prüfung aller Environments.
   React.useEffect(() => {
     start(scope, envs, false);
-  }, [scope, envs, props.roleActive, months, props.reloadKey]);
+  }, [scope, envs, props.roleActive, props.reloadKey]);
   React.useEffect(() => { setLimit(PAGE); }, [filter, search, scope]);
 
   const cancel = (): void => {
@@ -241,10 +247,11 @@ export const ConnectionsView: React.FC<IConnectionsViewProps> = props => {
 
   // Zeilen des gewählten Umfangs
   const targets = targetsOf(scope, envs);
-  const shownScans = targets.map(e => scans[e.envId]).filter((x): x is IConnScan => !!x && x.months === months);
+  const shownScans = targets.map(e => scans[e.envId]).filter((x): x is IConnScan => !!x);
+  // Einstufung mit der aktuellen Frist (Ergebnisse können mit einer anderen Frist geprüft worden sein)
   const rows = React.useMemo(() => {
     const out: IConnRow[] = [];
-    shownScans.forEach(s => s.rows.forEach(r => out.push(r)));
+    shownScans.forEach(s => s.rows.forEach(r => out.push(reclassify(r, months))));
     return out;
   }, [scans, scope, envs, months]);
   const labelOf = (c: string): string => labels[c] || c;
@@ -268,7 +275,15 @@ export const ConnectionsView: React.FC<IConnectionsViewProps> = props => {
   const failures = targets.filter(e => !!envErrors[e.envId]).map(e => `${e.displayName}: ${envErrors[e.envId]}`);
   const stamp = shownScans.length ? shownScans.reduce((m, s) => Math.min(m, s.at), Number.MAX_VALUE) : 0;
   const cachedShown = shownScans.some(s => !!fromCache[s.env.envId]);
-  const missingEnvs = targets.filter(e => !scans[e.envId] || scans[e.envId].months !== months).length;
+  const missingEnvs = targets.filter(e => !scans[e.envId]).length;
+  // Anzahl gelesener Flows (Hinweis: zeigt, dass auch große Environments vollständig gelesen wurden)
+  const flowScans = shownScans.filter(s => typeof s.flowsRead === 'number');
+  const flowsRead = flowScans.reduce((n, s) => n + (s.flowsRead || 0), 0);
+  const flowsFetched = flowScans.reduce((n, s) => n + (s.flowsFetched || 0), 0);
+  const flowInfo = flowScans.length
+    ? `Flows gelesen: ${formatNumber(flowsRead)}${targets.length > 1 ? ` in ${formatNumber(flowScans.length)} Environments` : ''}`
+      + (flowsFetched ? ` (davon ${formatNumber(flowsFetched)} einzeln auf ihre Verbindungen geprüft)` : '')
+    : '';
 
   const toggleAll = (): void => {
     setSelected(prev => {
@@ -362,7 +377,8 @@ export const ConnectionsView: React.FC<IConnectionsViewProps> = props => {
     key: 'act', label: '', sort: (r: IConnRow) => (selectable(r) ? 0 : 1),
     render: (r: IConnRow) => (selectable(r)
       ? <button type="button" className={styles.textButton} data-conn-delete-row="1" aria-label={`${r.displayName} löschen`}
-        onClick={e => { e.stopPropagation(); openDelete([r]); }} disabled={!props.actions}>Löschen</button>
+        onClick={e => { e.stopPropagation(); openDelete([r]); }} disabled={!props.actions || !!busy}
+        title={busy ? 'Während einer Prüfung nicht möglich – bitte das Ende abwarten.' : undefined}>Löschen</button>
       : <span />)
   }] : []);
 
@@ -425,12 +441,13 @@ export const ConnectionsView: React.FC<IConnectionsViewProps> = props => {
               <DefaultButton text="Abbrechen" iconProps={{ iconName: 'Cancel' }} onClick={cancel} />
             </div>
           )}
-          {(notes.length > 0 || failures.length > 0 || (scope === ALL && !busy && missingEnvs > 0 && props.roleActive && shownScans.length > 0)) && (
+          {(notes.length > 0 || failures.length > 0 || !!flowInfo || (scope === ALL && !busy && missingEnvs > 0 && props.roleActive && shownScans.length > 0)) && (
             <div className={styles.ccWarnings} data-conn-notes="1">
               {failures.slice(0, 10).map((f, i) => <div key={`f${i}`} className={styles.muted}><Icon iconName="Warning" /> Nicht geprüft – {f}</div>)}
               {failures.length > 10 && <div className={styles.muted}>… und {formatNumber(failures.length - 10)} weitere Environments nicht geprüft</div>}
               {notes.slice(0, 10).map((n, i) => <div key={`n${i}`} className={styles.muted}><Icon iconName="Info" /> {n}</div>)}
               {notes.length > 10 && <div className={styles.muted}>… und {formatNumber(notes.length - 10)} weitere Hinweise</div>}
+              {flowInfo && <div className={styles.muted} data-conn-flows="1"><Icon iconName="Flow" /> {flowInfo}</div>}
               {scope === ALL && !busy && missingEnvs > 0 && props.roleActive && shownScans.length > 0 && (
                 <div className={styles.muted}><Icon iconName="Info" /> {formatNumber(missingEnvs)} Environments noch nicht geprüft – „Aktualisieren“ prüft alle.</div>
               )}
@@ -542,8 +559,10 @@ export const ConnectionsView: React.FC<IConnectionsViewProps> = props => {
                 touched[r.envId] = true;
               }
             });
-            // gelöschte Zeilen lokal entfernen, frische Prüfergebnisse übernehmen, Zwischenspeicher der Environments verwerfen
-            Object.keys(touched).forEach(id => dropConnectionCache(id));
+            // gelöschte Zeilen lokal entfernen, frische Prüfergebnisse übernehmen, Zwischenspeicher der Environments verwerfen;
+            // noch laufende, vorher begonnene Prüfungen dieser Environments dürfen die Anzeige danach nicht überschreiben
+            const now = Date.now();
+            Object.keys(touched).forEach(id => { dropConnectionCache(id); deletedAt.current[id] = now; });
             setScans(prev => {
               const n = { ...prev };
               Object.keys(touched).forEach(id => {
@@ -574,12 +593,15 @@ const ConnDeleteDialog: React.FC<{
   const [stage, setStage] = React.useState<string>('');
   const [results, setResults] = React.useState<IRunResult[]>([]);
   const stopRef = React.useRef<boolean>(false);
+  /** Stopp auch während der Live-Prüfung eines Environments (verifyConnections) */
+  const ctlRef = React.useRef<IScanControl>({ stop: false });
   const outRef = React.useRef<IRunResult[]>([]);
   const n = props.items.length;
 
   const run = async (): Promise<void> => {
     setPhase('running');
     stopRef.current = false;
+    ctlRef.current = { stop: false };
     const out = outRef.current;
     const names: { [key: string]: string } = {};
     props.items.forEach(r => { names[r.key] = r.displayName; });
@@ -626,8 +648,13 @@ const ConnDeleteDialog: React.FC<{
       setStage(`Live-Prüfung in „${g.env.displayName}“ (Flows, Apps, Verbindungsreferenzen) …`);
       let verdicts: IConnVerdict[];
       try {
-        verdicts = await verifyConnections(props.factory, props.service, g.env, g.rows.map(r => r.name), props.months);
+        // „Anhalten“ wirkt sofort: auf laufende Abrufe wird nicht gewartet (ihr Ergebnis wird verworfen, gelöscht wird nichts)
+        const check = verifyConnections(props.factory, props.service, g.env, g.rows.map(r => r.name), props.months, ctlRef.current);
+        verdicts = await stoppable(check, ctlRef.current);
       } catch (e) {
+        if (e instanceof ConnScanStopped || stopRef.current) {
+          break; // angehalten – unten als „übersprungen“ gemeldet
+        }
         // ohne frische Prüfung wird nichts gelöscht (zählt als Fehler, im Protokoll steht nichts – es wurde nichts versucht)
         g.rows.forEach(r => push(r, false, `Live-Prüfung nicht möglich (${errText(e)}) – nicht gelöscht.`));
         continue;
@@ -670,6 +697,11 @@ const ConnDeleteDialog: React.FC<{
           push(r, false, `Protokolleintrag nicht möglich – nicht gelöscht: ${errText(e)}`);
         }
       }
+    }
+    if (stopRef.current) {
+      const handled: { [key: string]: true } = {};
+      out.forEach(x => { handled[x.key] = true; });
+      skipAll(props.items.filter(r => !handled[r.key]), 'Angehalten – nicht gelöscht.');
     }
     setStage('');
     setPhase('done');
@@ -737,7 +769,10 @@ const ConnDeleteDialog: React.FC<{
           <PrimaryButton text="Löschen" iconProps={{ iconName: 'Delete' }} disabled={!canRun} onClick={() => { run().catch(() => setPhase('done')); }}
             title={confirm.trim().toUpperCase() !== 'LÖSCHEN' ? 'Bitte zur Bestätigung LÖSCHEN eintippen.' : undefined} />
         )}
-        {phase === 'running' && <DefaultButton text="Anhalten" iconProps={{ iconName: 'Stop' }} onClick={() => { stopRef.current = true; }} />}
+        {phase === 'running' && (
+          <DefaultButton text="Anhalten" iconProps={{ iconName: 'Stop' }} data-conn-stop="1"
+            onClick={() => { stopRef.current = true; ctlRef.current.stop = true; setStage('Wird angehalten …'); }} />
+        )}
         {phase !== 'running' && <DefaultButton text={phase === 'edit' ? 'Abbrechen' : 'Schließen'} onClick={() => props.onClose(outRef.current.slice())} />}
       </DialogFooter>
     </Dialog>

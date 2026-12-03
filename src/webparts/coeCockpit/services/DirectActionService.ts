@@ -150,36 +150,88 @@ function fromPpApi(e: unknown): DirectActionError {
   return new DirectActionError('failed', errorText(e));
 }
 
+/** Längste Wartezeit nach einer Drosselung (Retry-After darüber wird auf diesen Wert begrenzt) */
+const THROTTLE_MAX_MS = 60000;
+
 /**
- * Aufruf einer Admin-Schnittstelle (Power Apps, Power Automate, BAP) mit Wiederholung bei Drosselung.
- * Liefert den Antworttext; Fehler als DirectActionError (consent, forbidden, notFound, failed).
+ * Wartezeit nach 429/503: „Retry-After“ als Sekunden oder HTTP-Datum (höchstens 60 s). Ohne lesbaren Header (bei Aufrufen aus dem
+ * Browser oft nicht freigegeben) exponentiell 4/8/16/32 s mit ±20 % Zufall, damit parallele Aufrufe nicht gleichzeitig wiederholen.
+ */
+function throttleDelay(res: HttpClientResponse, attempt: number): number {
+  const raw = String((res.headers && res.headers.get('Retry-After')) || '').trim();
+  let ms = NaN;
+  if (/^\d+(\.\d+)?$/.test(raw)) {
+    ms = Number(raw) * 1000;
+  } else if (raw) {
+    const at = Date.parse(raw);
+    ms = isNaN(at) ? NaN : at - Date.now();
+  }
+  if (!isNaN(ms)) {
+    return Math.min(Math.max(ms, 1000), THROTTLE_MAX_MS);
+  }
+  const base = Math.min(4000 * Math.pow(2, attempt), THROTTLE_MAX_MS);
+  return Math.round(base * (0.8 + Math.random() * 0.4));
+}
+
+/** Optionale Steuerung von adminRequest (z. B. gemeinsame Begrenzung je Host über viele parallele Prüfungen). */
+export interface IAdminRequestHooks {
+  /** Vor jedem Versuch: Platz belegen (gemeinsame Begrenzung); die gelieferte Funktion gibt ihn wieder frei. */
+  acquire?: () => Promise<() => void>;
+  /** Drosselung erkannt (429/503): so lange (ms) wird gewartet – z. B. als gemeinsame Pause für alle Aufrufe desselben Hosts. */
+  onThrottle?: (waitMs: number) => void;
+  /** true = abbrechen; wird während der Wartezeit geprüft (wirft dann DirectActionError 'failed'). */
+  stopped?: () => boolean;
+}
+
+/**
+ * Aufruf einer Admin-Schnittstelle (Power Apps, Power Automate, BAP) mit Wiederholung bei Drosselung (429/503):
+ * GET bis zu 5 Wiederholungen, andere Methoden bis zu 3. Liefert den Antworttext; Fehler als DirectActionError (consent, forbidden, notFound, failed).
  */
 export async function adminRequest(
-  getClient: () => Promise<AadHttpClient>, resource: string, method: 'GET' | 'POST' | 'PATCH' | 'DELETE', url: string, body?: unknown
+  getClient: () => Promise<AadHttpClient>, resource: string, method: 'GET' | 'POST' | 'PATCH' | 'DELETE', url: string, body?: unknown,
+  hooks: IAdminRequestHooks = {}
 ): Promise<string> {
+  const maxRetries = method === 'GET' ? 5 : 3;
   for (let attempt = 0; ; attempt++) {
     let res: HttpClientResponse;
+    let text: string;
+    const release = hooks.acquire ? await hooks.acquire() : undefined;
     try {
-      const client = await getClient();
-      res = await client.fetch(url, AadHttpClient.configurations.v1, {
-        method,
-        headers: { 'Accept': 'application/json', 'Content-Type': 'application/json' },
-        body: body === undefined ? undefined : JSON.stringify(body)
-      });
-    } catch (e) {
-      const msg = errorText(e);
-      if (isConsentError(msg)) {
-        throw new DirectActionError('consent', CONSENT[resource] || msg, msg);
+      try {
+        const client = await getClient();
+        res = await client.fetch(url, AadHttpClient.configurations.v1, {
+          method,
+          headers: { 'Accept': 'application/json', 'Content-Type': 'application/json' },
+          body: body === undefined ? undefined : JSON.stringify(body)
+        });
+      } catch (e) {
+        const msg = errorText(e);
+        if (isConsentError(msg)) {
+          throw new DirectActionError('consent', CONSENT[resource] || msg, msg);
+        }
+        throw new DirectActionError('failed', `Die Verwaltungsschnittstelle ist nicht erreichbar: ${msg}`, msg);
       }
-      throw new DirectActionError('failed', `Die Verwaltungsschnittstelle ist nicht erreichbar: ${msg}`, msg);
+      text = await res.text().catch(() => '');
+    } finally {
+      if (release) {
+        release();
+      }
     }
     if (res.ok) {
-      return res.text().catch(() => '');
+      return text;
     }
-    const text = await res.text().catch(() => '');
-    if ((res.status === 429 || res.status === 503) && attempt < 3) {
-      const after = Number(res.headers && res.headers.get('Retry-After')) || 0;
-      await wait(Math.min(after > 0 ? after * 1000 : 2000 * (attempt + 1), 15000));
+    if ((res.status === 429 || res.status === 503) && attempt < maxRetries) {
+      const delay = throttleDelay(res, attempt);
+      if (hooks.onThrottle) {
+        hooks.onThrottle(delay);
+      }
+      // in kurzen Schritten warten, damit ein Abbruch sofort greift
+      for (const end = Date.now() + delay; Date.now() < end;) {
+        if (hooks.stopped && hooks.stopped()) {
+          throw new DirectActionError('failed', 'Abgebrochen.');
+        }
+        await wait(Math.min(250, end - Date.now()));
+      }
       continue;
     }
     const msg = messageOf(text) || `HTTP ${res.status}`;
@@ -1073,11 +1125,58 @@ export class DirectActionService {
         if (!/^[A-Za-z0-9_.-]+$/.test(connector) || !/^[A-Za-z0-9_.-]+$/.test(connection)) {
           throw new DirectActionError('rejected', 'Connector oder Name der Verbindung ist ungültig – nicht gelöscht.');
         }
+        /**
+         * Steht die Verbindung noch in der Verbindungsliste des Environments? true/false; undefined = Liste nicht (sicher vollständig) lesbar.
+         * Alle Seiten; Folgeseiten nur auf api.powerapps.com bzw. *.api.powerapps.com (https, Standard-Port).
+         */
+        const stillListed = async (): Promise<boolean | undefined> => {
+          const top = 1000;
+          let url = `${POWERAPPS_ADMIN}/${env}/connections?${v2016}&$top=${top}`;
+          try {
+            for (let n = 0; url; n++) {
+              let host: URL;
+              try {
+                host = new URL(url);
+              } catch {
+                return undefined;
+              }
+              const h = host.hostname.toLowerCase();
+              if (n >= 50 || host.protocol !== 'https:' || (host.port !== '' && host.port !== '443')
+                || (h !== 'api.powerapps.com' && h.slice(-'.api.powerapps.com'.length) !== '.api.powerapps.com')) {
+                return undefined;
+              }
+              const page = JSON.parse(await adminRequest(() => this.client(POWERAPPS_RESOURCE), POWERAPPS_RESOURCE, 'GET', url) || '{}') as
+                { value?: { name?: string }[]; nextLink?: string; '@odata.nextLink'?: string };
+              if (!page || !Array.isArray(page.value)) {
+                return undefined;
+              }
+              if (page.value.some(c => !!c && String(c.name || '').toLowerCase() === connection.toLowerCase())) {
+                return true;
+              }
+              url = String(page.nextLink || page['@odata.nextLink'] || '');
+              if (!url && page.value.length >= top) {
+                return undefined; // volle Seite ohne Folgeseite – womöglich abgeschnitten
+              }
+            }
+            return false;
+          } catch {
+            return undefined;
+          }
+        };
         try {
           await this.call(POWERAPPS_RESOURCE, 'DELETE', `${POWERAPPS_ADMIN}/${env}/apis/${connector}/connections/${connection}?${v2016}`);
         } catch (e) {
           if (e instanceof DirectActionError && e.kind === 'notFound') {
-            return { text: 'Die Verbindung war bereits gelöscht.', note: '' };
+            // 404 heißt nicht sicher „schon weg“ (z. B. falscher Connector-Pfad oder verwaister eigener Connector) – in der Liste nachsehen
+            const listed = await stillListed();
+            if (listed === false) {
+              return { text: 'Die Verbindung war bereits gelöscht (steht nicht mehr in der Verbindungsliste des Environments).', note: '' };
+            }
+            if (listed) {
+              throw new DirectActionError('failed', `Löschen mit 404 abgelehnt, die Verbindung besteht weiterhin – nicht gelöscht (${e.detail || e.message}).`, e.detail);
+            }
+            throw new DirectActionError('failed', 'Löschen mit 404 abgelehnt; ob die Verbindung noch besteht, ist nicht bestätigt (Verbindungsliste nicht lesbar) – '
+              + `bitte im Admin Center prüfen (${e.detail || e.message}).`, e.detail);
           }
           throw e;
         }

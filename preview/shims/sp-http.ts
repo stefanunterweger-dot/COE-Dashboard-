@@ -7,6 +7,7 @@ import { mockGraphGet, mockGraphPost } from '../mock/graph';
 import { mockSharePoint } from '../mock/sharepoint';
 import { mockPpApiGet, ppApiConsentError } from '../mock/ppapi';
 import { mockConnDataverse } from '../mock/connections';
+import { mockConnHost } from '../mock/adminapi'; // Verbindungen (1.24.0): regionale Admin-Hosts, Dataverse-Status (BAP)
 import { mockSolPurge } from '../mock/solpurge';
 
 export type HttpClientResponse = IMockResponse;
@@ -43,6 +44,12 @@ export class AadHttpClient {
   /** Allgemeiner Aufruf (Methode in options) – Admin-Schnittstellen und PATCH ins CoE. */
   public fetch(url: string, _config: unknown, options?: { method?: string; headers?: { [k: string]: string }; body?: string }): Promise<HttpClientResponse> {
     const method = ((options && options.method) || 'GET').toUpperCase();
+    // --- Verbindungen (1.24.0): regionale Admin-Hosts (Folgeseiten) und Dataverse-Status je Environment (BAP) ---
+    const connHost = mockConnHost(method, url, this.resource, options && options.body);
+    if (connHost) {
+      return connHost;
+    }
+    // --- Ende Verbindungen ---
     if (/^https:\/\/api\.(powerapps\.com|flow\.microsoft\.com)\//i.test(url)) {
       const consent = adminConsentError(this.resource);
       return consent ? Promise.reject(consent) : mockAdminCall(method, url, options && options.body);

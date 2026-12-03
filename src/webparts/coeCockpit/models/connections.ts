@@ -3,7 +3,7 @@ import { IActionRequest } from './actions';
 import { loadCoeEnvs, normEnv } from './pipelineHosts';
 import { browserCacheGet, browserCacheSet } from './premiumLicensing';
 import { DataverseError, DataverseService, normalizeDataverseUrl } from '../services/DataverseService';
-import { adminRequest, DirectActionError, FLOW_RESOURCE, POWERAPPS_RESOURCE } from '../services/DirectActionService';
+import { adminRequest, DirectActionError, FLOW_RESOURCE, IAdminRequestHooks, POWERAPPS_RESOURCE } from '../services/DirectActionService';
 
 /**
  * Verbindungen (Connections) der Environments – live über die Admin-Schnittstellen, mit Nutzungsprüfung.
@@ -13,9 +13,11 @@ import { adminRequest, DirectActionError, FLOW_RESOURCE, POWERAPPS_RESOURCE } fr
  *  2. Apps (Power-Apps-Admin): Canvas-Apps verweisen nur auf Connectors – zur Laufzeit nutzt jede Person ihre eigene Verbindung.
  *     Verwendet eine App den Connector, gilt jede Verbindung dieses Connectors im Environment als verwendet.
  *  3. Flows (Power-Automate-Admin): Liste, dann je Flow die Verbindungen (connectionReferences). Bei großen Environments
- *     wählt das CoE vor, welche Flows einzeln abgerufen werden müssen.
- *  4. Dataverse des Environments: Tabelle „Verbindungsreferenz“ (Solution-Flows, Copilot Studio, AI Builder, virtuelle Tabellen,
- *     Desktop-Flows) – nur mit organisationsweiter Leseberechtigung vollständig.
+ *     wählt das CoE vor, welche Flows einzeln abgerufen werden müssen (nur mit nachweislich aktueller CoE-Angabe).
+ *  4. Dataverse des Environments (Adresse live über die Verwaltungsschnittstelle, nicht aus dem CoE): Tabelle „Verbindungsreferenz“
+ *     (Solution-Flows, Copilot Studio, AI Builder, virtuelle Tabellen, Desktop-Flows) – nur mit organisationsweiter Leseberechtigung
+ *     vollständig. Referenzen ohne feste Verbindung und Copilot-Agenten (nutzen Verbindungen der Benutzer) machen die Verbindungen des
+ *     jeweiligen Connectors „nicht prüfbar“.
  *
  * Grundsatz: Als „nicht mehr genutzt“ (löschbar) gilt nur, was nachweislich nirgends verwendet wird. Jede unvollständige oder
  * nicht lesbare Teilprüfung macht die betroffenen Verbindungen „nicht prüfbar“ – die lassen sich nie löschen.
@@ -26,7 +28,7 @@ export const CONNECTIONS_KEY = 'connections';
 export interface IConnEnvRef {
   /** Power-Platform-Environment-ID (Name in den Admin-APIs, z. B. „Default-<Tenant>“ oder GUID) */
   envId: string;
-  /** Dataverse-URL („“ = ohne Dataverse) */
+  /** Dataverse-URL laut CoE („“ = ohne Dataverse laut CoE) – maßgeblich ist die Live-Angabe der Verwaltungsschnittstelle */
   url: string;
   displayName: string;
   /** CoE-ID (admin_environmentid) zum Öffnen – optional */
@@ -75,14 +77,22 @@ export interface IConnRow extends IConnVerdict {
 /** Ergebnis der Prüfung eines Environments. */
 export interface IConnScan {
   env: IConnEnvRef;
-  /** Zeitpunkt der Prüfung (ms) */
+  /** Zeitpunkt der Prüfung (ms, Beginn) */
   at: number;
-  /** Frist „Monate ohne Nutzung“, mit der eingestuft wurde */
+  /** Frist „Monate ohne Nutzung“, mit der eingestuft wurde (die Ansicht stuft bei geänderter Frist lokal neu ein, siehe reclassify) */
   months: number;
   rows: IConnRow[];
   /** Hinweise zum Environment (z. B. „Dataverse: keine Leseberechtigung“) */
   notes: string[];
+  /** Gelesene Flows (nur bei vollständig gelesener Flow-Liste) und davon einzeln abgerufene */
+  flowsRead?: number;
+  flowsFetched?: number;
+  /** Stand der Prüfregeln (ältere Zwischenspeicher-Ergebnisse werden nicht mehr angezeigt) */
+  rules?: number;
 }
+
+/** Stand der Prüfregeln – erhöhen, wenn sich die Einstufung ändert (verwirft ältere Zwischenspeicher-Ergebnisse) */
+const SCAN_RULES = 2;
 
 /** Grenzen der Prüfung (große Tenants: wenige, gezielte Aufrufe; was darüber liegt, gilt als nicht prüfbar). */
 export const CONN_LIMITS = {
@@ -90,7 +100,9 @@ export const CONN_LIMITS = {
   connTop: 1000,
   /** Einträge je Seite der App-Liste ($top) */
   appTop: 250,
-  /** Höchstzahl Seiten je Liste (Verbindungen / Apps / Flows) */
+  /** Einträge je Seite der Flow-Liste ($top) */
+  flowTop: 250,
+  /** Höchstzahl Seiten je Liste (Verbindungen / Apps / Flows – 200 × 250 = 50.000 Flows je Environment) */
   connPages: 50,
   appPages: 100,
   flowPages: 200,
@@ -106,15 +118,24 @@ export const CONN_LIMITS = {
   envParallel: 4
 };
 
-const POWERAPPS_ADMIN = 'https://api.powerapps.com/providers/Microsoft.PowerApps/scopes/admin/environments';
-const FLOW_ADMIN = 'https://api.flow.microsoft.com/providers/Microsoft.ProcessSimple/scopes/admin/environments';
+/**
+ * Höchstzahl gleichzeitiger Aufrufe je Admin-Host – über alle Environments und Prüfungen dieses Browserfensters
+ * (Microsoft drosselt je Person und Dienst, nicht je Environment).
+ */
+export const HOST_PARALLEL: { [family: string]: number } = { flow: 6, powerapps: 8, bap: 4 };
+
+const POWERAPPS_BASE = 'api.powerapps.com';
+const FLOW_BASE = 'api.flow.microsoft.com';
+const POWERAPPS_ADMIN = `https://${POWERAPPS_BASE}/providers/Microsoft.PowerApps/scopes/admin/environments`;
+const FLOW_ADMIN = `https://${FLOW_BASE}/providers/Microsoft.ProcessSimple/scopes/admin/environments`;
+/** Verwaltungsschnittstelle der Environments (BAP) – Token wie die Power-Apps-Verwaltung (wie DirectActionService) */
+const BAP_ENVIRONMENTS = 'https://api.bap.microsoft.com/providers/Microsoft.BusinessAppPlatform/scopes/admin/environments';
 const V2016 = 'api-version=2016-11-01';
-const POWERAPPS_HOST = /^https:\/\/api\.powerapps\.com\//i;
-const FLOW_HOST = /^https:\/\/api\.flow\.microsoft\.com\//i;
 const LOGICFLOWS = 'shared_logicflows';
 /** Höchstdauer je Dataverse-Anfrage (gesperrte oder schlafende Environments sollen die Prüfung nicht aufhalten) */
 const DATAVERSE_TIMEOUT_MS = 45000;
 const DV_NO_RIGHTS = 'Dataverse: keine organisationsweite Leseberechtigung auf Verbindungsreferenzen (z. B. „Mich als Systemadministrator hinzufügen“ im Admin Center)';
+const AGENTS_UNKNOWN = 'Copilot-Agenten im Environment können Verbindungen der Benutzer nutzen – nicht sicher prüfbar';
 
 const lc = (v: unknown): string => String(v === undefined || v === null ? '' : v).trim().toLowerCase();
 const errText = (e: unknown): string => (e instanceof Error ? e.message : String(e));
@@ -123,6 +144,7 @@ const lastSeg = (v: unknown): string => String(v === undefined || v === null ? '
 /** Connector vergleichbar machen (CoE-Listen enthalten Namen mit oder ohne „shared_“) */
 const normConn = (c: string): string => lc(c).replace(/^shared_/, '');
 const dateText = (ms: number): string => new Intl.DateTimeFormat('de-AT', { day: '2-digit', month: '2-digit', year: 'numeric' }).format(new Date(ms));
+const sleep = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms));
 
 /** Prüfung wurde abgebrochen (Stopp) – das Ergebnis wird verworfen. */
 export class ConnScanStopped extends Error {
@@ -133,6 +155,30 @@ export class ConnScanStopped extends Error {
 }
 
 export interface IScanControl { stop: boolean }
+
+/**
+ * Wartet auf p, endet aber sofort mit ConnScanStopped, sobald ctl.stop gesetzt ist (Prüfung alle 150 ms). Laufende Abrufe lassen sich
+ * nicht abbrechen – die Prüfung startet danach keine neuen mehr, ihr Ergebnis wird verworfen (es wird also nichts gelöscht).
+ */
+export function stoppable<T>(p: Promise<T>, ctl: IScanControl): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    let done = false;
+    const finish = (): boolean => {
+      if (done) {
+        return false;
+      }
+      done = true;
+      clearInterval(timer);
+      return true;
+    };
+    const timer = setInterval(() => {
+      if (ctl.stop && finish()) {
+        reject(new ConnScanStopped());
+      }
+    }, 150);
+    p.then(v => { if (finish()) { resolve(v); } }, (e: unknown) => { if (finish()) { reject(e); } });
+  });
+}
 
 // ---------------------------------------------------------------------------------------------------------------
 // Admin-Schnittstellen
@@ -155,8 +201,78 @@ function clientFor(factory: AadHttpClientFactory, resource: string): () => Promi
   };
 }
 
-async function getJson<T>(factory: AadHttpClientFactory, resource: string, url: string): Promise<T> {
-  const text = await adminRequest(clientFor(factory, resource), resource, 'GET', url);
+/** Liegt die Adresse auf dem Host base bzw. einer Unterdomain davon (z. B. emea.api.flow.microsoft.com), https, Standard-Port? */
+function onHost(url: string, base: string): boolean {
+  let u: URL;
+  try {
+    u = new URL(url);
+  } catch {
+    return false;
+  }
+  const h = u.hostname.toLowerCase();
+  return u.protocol === 'https:' && (u.port === '' || u.port === '443') && (h === base || h.slice(-(base.length + 1)) === `.${base}`);
+}
+
+/** Gemeinsame Begrenzung je Host: belegte Plätze, Wartende, gemeinsame Pause nach Drosselung (Zeitpunkt in ms) */
+interface IHostGate { active: number; waiting: (() => void)[]; pauseUntil: number }
+const gates: { [family: string]: IHostGate } = {};
+
+/**
+ * Hooks für adminRequest: höchstens HOST_PARALLEL Aufrufe je Host gleichzeitig; nach 429/503 warten alle Aufrufe dieses Hosts bis
+ * „Retry-After“ (gemeinsame Pause statt gleichzeitiger Wiederholungen aller Worker); Stopp bricht das Warten ab.
+ */
+function hostHooks(url: string, ctl: IScanControl): IAdminRequestHooks {
+  const family = onHost(url, FLOW_BASE) ? 'flow' : onHost(url, POWERAPPS_BASE) ? 'powerapps' : 'bap';
+  if (!gates[family]) {
+    gates[family] = { active: 0, waiting: [], pauseUntil: 0 };
+  }
+  const g = gates[family];
+  const max = HOST_PARALLEL[family] || 4;
+  const release = (): void => {
+    g.active--;
+    // alle Wartenden wecken – wer keinen Platz bekommt, stellt sich wieder an
+    const w = g.waiting;
+    g.waiting = [];
+    w.forEach(f => f());
+  };
+  return {
+    acquire: async () => {
+      for (;;) {
+        if (ctl.stop) {
+          throw new ConnScanStopped();
+        }
+        const pause = g.pauseUntil - Date.now();
+        if (pause > 0) {
+          await sleep(Math.min(pause, 250));
+        } else if (g.active < max) {
+          g.active++;
+          let done = false;
+          return () => {
+            if (!done) {
+              done = true;
+              release();
+            }
+          };
+        } else {
+          await new Promise<void>(resolve => { g.waiting.push(resolve); });
+        }
+      }
+    },
+    onThrottle: ms => { g.pauseUntil = Math.max(g.pauseUntil, Date.now() + ms); },
+    stopped: () => ctl.stop
+  };
+}
+
+async function getJson<T>(factory: AadHttpClientFactory, resource: string, url: string, ctl: IScanControl): Promise<T> {
+  let text: string;
+  try {
+    text = await adminRequest(clientFor(factory, resource), resource, 'GET', url, undefined, hostHooks(url, ctl));
+  } catch (e) {
+    if (ctl.stop) {
+      throw new ConnScanStopped();
+    }
+    throw e;
+  }
   return (text ? JSON.parse(text) : {}) as T;
 }
 
@@ -164,9 +280,10 @@ interface IPaged<T> { items: T[]; complete: boolean; why: string }
 
 /**
  * Alle Seiten einer Liste (nextLink / @odata.nextLink). Nicht sicher vollständig (Seitenlimit, fremder Server, unerwartete Antwort,
- * volle Seite ohne Folgeseite) = complete false. Fehler beim Abruf werden weitergereicht.
+ * volle Seite ohne Folgeseite) = complete false. Fehler beim Abruf werden weitergereicht. Folgeseiten nur auf base bzw. dessen
+ * Unterdomains (regionale Hosts), https, Standard-Port – sonst ginge das Token an einen fremden Server.
  */
-async function getPaged<T>(factory: AadHttpClientFactory, resource: string, url: string, host: RegExp, maxPages: number, top: number,
+async function getPaged<T>(factory: AadHttpClientFactory, resource: string, url: string, base: string, maxPages: number, top: number,
   ctl: IScanControl): Promise<IPaged<T>> {
   const items: T[] = [];
   let next = url;
@@ -177,10 +294,10 @@ async function getPaged<T>(factory: AadHttpClientFactory, resource: string, url:
     if (n >= maxPages) {
       return { items, complete: false, why: `mehr als ${maxPages} Seiten` };
     }
-    if (!host.test(next)) {
+    if (!onHost(next, base)) {
       return { items, complete: false, why: 'Folgeseite auf einem unerwarteten Server' };
     }
-    const page = await getJson<{ value?: T[]; nextLink?: string; '@odata.nextLink'?: string }>(factory, resource, next);
+    const page = await getJson<{ value?: T[]; nextLink?: string; '@odata.nextLink'?: string }>(factory, resource, next, ctl);
     if (!page || !Array.isArray(page.value)) {
       return { items, complete: false, why: 'unerwartete Antwort' };
     }
@@ -255,7 +372,7 @@ async function appUsage(factory: AadHttpClientFactory, envSeg: string, ctl: ISca
   const connectors: { [connector: string]: number } = {};
   let list: IPaged<IRawApp>;
   try {
-    list = await getPaged<IRawApp>(factory, POWERAPPS_RESOURCE, `${POWERAPPS_ADMIN}/${envSeg}/apps?${V2016}&$top=${CONN_LIMITS.appTop}`, POWERAPPS_HOST,
+    list = await getPaged<IRawApp>(factory, POWERAPPS_RESOURCE, `${POWERAPPS_ADMIN}/${envSeg}/apps?${V2016}&$top=${CONN_LIMITS.appTop}`, POWERAPPS_BASE,
       CONN_LIMITS.appPages, CONN_LIMITS.appTop, ctl);
   } catch (e) {
     if (e instanceof ConnScanStopped) {
@@ -293,7 +410,7 @@ async function appUsage(factory: AadHttpClientFactory, envSeg: string, ctl: ISca
   await pool(missing, CONN_LIMITS.detailParallel, async a => {
     const label = String((a.properties && a.properties.displayName) || a.name || '');
     try {
-      const full = await getJson<IRawApp>(factory, POWERAPPS_RESOURCE, `${POWERAPPS_ADMIN}/${envSeg}/apps/${encodeURIComponent(String(a.name || ''))}?${V2016}`);
+      const full = await getJson<IRawApp>(factory, POWERAPPS_RESOURCE, `${POWERAPPS_ADMIN}/${envSeg}/apps/${encodeURIComponent(String(a.name || ''))}?${V2016}`, ctl);
       const refs = valuesOf(full && full.properties && full.properties.connectionReferences);
       if (refs) {
         add(refs);
@@ -315,14 +432,15 @@ async function appUsage(factory: AadHttpClientFactory, envSeg: string, ctl: ISca
 
 interface IFlowList { flows: IRawFlow[]; blind: string }
 
-/** Flows des Environments (Liste ohne Verbindungen). */
+/** Flows des Environments (Liste ohne Verbindungen; $top = CONN_LIMITS.flowTop, damit „volle Seite ohne Folgeseite“ erkennbar ist). */
 async function flowList(factory: AadHttpClientFactory, envSeg: string, ctl: IScanControl): Promise<IFlowList> {
-  const load = (url: string): Promise<IPaged<IRawFlow>> => getPaged<IRawFlow>(factory, FLOW_RESOURCE, url, FLOW_HOST, CONN_LIMITS.flowPages, 0, ctl);
+  const top = CONN_LIMITS.flowTop;
+  const load = (url: string): Promise<IPaged<IRawFlow>> => getPaged<IRawFlow>(factory, FLOW_RESOURCE, url, FLOW_BASE, CONN_LIMITS.flowPages, top, ctl);
   let list: IPaged<IRawFlow>;
   try {
-    list = await load(`${FLOW_ADMIN}/${envSeg}/v2/flows?${V2016}`).catch((e: unknown) => {
+    list = await load(`${FLOW_ADMIN}/${envSeg}/v2/flows?${V2016}&$top=${top}`).catch((e: unknown) => {
       if (e instanceof DirectActionError && e.kind === 'notFound') {
-        return load(`${FLOW_ADMIN}/${envSeg}/flows?${V2016}`);
+        return load(`${FLOW_ADMIN}/${envSeg}/flows?${V2016}&$top=${top}`);
       }
       throw e;
     });
@@ -338,25 +456,95 @@ async function flowList(factory: AadHttpClientFactory, envSeg: string, ctl: ISca
   return { flows: list.items.filter(f => !!f && !!f.name), blind: '' };
 }
 
+interface ILiveDataverse {
+  /** Dataverse-Adresse laut Microsoft („“ = ohne Dataverse bzw. nicht prüfbar) */
+  url: string;
+  /** Environment hat laut Microsoft kein Dataverse */
+  skipped: boolean;
+  /** nicht prüfbar (Grund) */
+  blind: string;
+  /** Hinweis, z. B. abweichende Adresse im CoE */
+  note: string;
+}
+
+/**
+ * Dataverse des Environments live über die Verwaltungsschnittstelle (properties.linkedEnvironmentMetadata.instanceUrl) – die Adresse
+ * im CoE kann fehlen (Dataverse nachträglich hinzugefügt, Sync ausstehend) oder veraltet sein (umbenannt). „Ohne Dataverse“ nur, wenn die
+ * Antwort lesbar ist und keine Datenbank nennt; sonst „nicht prüfbar“.
+ */
+async function liveDataverse(factory: AadHttpClientFactory, env: IConnEnvRef, ctl: IScanControl): Promise<ILiveDataverse> {
+  interface IMeta { instanceUrl?: string; resourceId?: string; uniqueName?: string; domainName?: string; instanceApiUrl?: string; instanceState?: string; version?: string }
+  let p: { environmentSku?: string; isDefault?: boolean; linkedEnvironmentMetadata?: IMeta } | undefined;
+  try {
+    const raw = await getJson<{ properties?: typeof p }>(factory, POWERAPPS_RESOURCE,
+      `${BAP_ENVIRONMENTS}/${encodeURIComponent(env.envId)}?api-version=2021-04-01`, ctl);
+    p = raw && typeof raw === 'object' ? raw.properties : undefined;
+  } catch (e) {
+    if (e instanceof ConnScanStopped) {
+      throw e;
+    }
+    return { url: '', skipped: false, blind: `Dataverse-Status nicht live prüfbar (${errText(e)})`, note: '' };
+  }
+  // wie DirectActionService.liveEnvironment: ohne Typ (bzw. Default-Kennzeichen) keine lesbaren Daten
+  if (!p || typeof p !== 'object' || (!p.environmentSku && p.isDefault !== true)) {
+    return { url: '', skipped: false, blind: 'Dataverse-Status nicht live prüfbar (keine lesbaren Environment-Daten)', note: '' };
+  }
+  const meta: IMeta = p.linkedEnvironmentMetadata && typeof p.linkedEnvironmentMetadata === 'object' ? p.linkedEnvironmentMetadata : {};
+  const live = normalizeDataverseUrl(String(meta.instanceUrl || ''));
+  if (!live) {
+    const dbHint = [meta.resourceId, meta.uniqueName, meta.domainName, meta.instanceApiUrl, meta.instanceState, meta.version].some(v => !!String(v || '').trim());
+    return dbHint
+      ? { url: '', skipped: false, blind: 'Dataverse-Status nicht live prüfbar (Datenbank laut Microsoft vorhanden, aber ohne Adresse – z. B. noch in Bereitstellung)', note: '' }
+      : { url: '', skipped: true, blind: '', note: '' };
+  }
+  const coeUrl = normalizeDataverseUrl(env.url);
+  const note = !coeUrl ? `Dataverse laut Microsoft vorhanden (${live}), im CoE ohne Adresse – live geprüft`
+    : lc(coeUrl) !== lc(live) ? `Dataverse-Adresse laut Microsoft ${live} (im CoE ${coeUrl}) – geprüft wurde die Live-Adresse` : '';
+  return { url: live, skipped: false, blind: '', note };
+}
+
 interface IDataverseUse {
   /** connectionid (klein) → logische Namen der Verbindungsreferenzen */
   names: { [connection: string]: string[] };
   /** logischer Name (klein) → connectionid */
   logical: { [logicalName: string]: string };
+  /** Connector (ohne „shared_“, '*' = alle) → Grund, warum dessen Verbindungen über Dataverse nicht sicher prüfbar sind */
+  connectorUnknown: { [connector: string]: string };
   blind: string;
   /** Environment ohne Dataverse – Schritt entfällt */
   skipped: boolean;
+  notes: string[];
+}
+
+/** Copilot-Agenten im Environment? true/false; Text = nicht lesbar (Grund). Tabelle „bot“ fehlt (404) = keine Agenten. */
+async function agentsIn(svc: DataverseService): Promise<boolean | string> {
+  try {
+    const r = await svc.raw<{ value?: unknown[] }>('bots?$select=botid&$top=1');
+    return r && Array.isArray(r.value) ? r.value.length > 0 : 'unerwartete Antwort';
+  } catch (e) {
+    if (e instanceof DataverseError && e.status === 404) {
+      return false;
+    }
+    return errText(e);
+  }
 }
 
 /** Verbindungsreferenzen im Dataverse des Environments (nur mit organisationsweiter Leseberechtigung vollständig). */
-async function dataverseUse(factory: AadHttpClientFactory, env: IConnEnvRef): Promise<IDataverseUse> {
-  const out: IDataverseUse = { names: {}, logical: {}, blind: '', skipped: false };
-  const url = normalizeDataverseUrl(env.url);
-  if (!url) {
+async function dataverseUse(factory: AadHttpClientFactory, env: IConnEnvRef, ctl: IScanControl): Promise<IDataverseUse> {
+  const out: IDataverseUse = { names: {}, logical: {}, connectorUnknown: {}, blind: '', skipped: false, notes: [] };
+  const live = await liveDataverse(factory, env, ctl);
+  if (live.note) {
+    out.notes.push(live.note);
+  }
+  if (live.blind) {
+    out.blind = live.blind;
+    return out;
+  }
+  if (live.skipped) {
     out.skipped = true;
     return out;
   }
-  const svc = new DataverseService(factory, url, 1, DATAVERSE_TIMEOUT_MS);
+  const svc = new DataverseService(factory, live.url, 1, DATAVERSE_TIMEOUT_MS);
   try {
     const me = await svc.whoAmI();
     if (!me || !me.UserId) {
@@ -371,22 +559,51 @@ async function dataverseUse(factory: AadHttpClientFactory, env: IConnEnvRef): Pr
       out.blind = depths.length ? `${DV_NO_RIGHTS} – vorhandene Reichweite: ${depths.join(', ')}` : DV_NO_RIGHTS;
       return out;
     }
-    const res = await svc.queryAll('connectionreferences', ['connectionreferenceid', 'connectionreferencelogicalname', 'connectionid', 'connectorid'],
-      'connectionid ne null', 50000);
+    // alle Verbindungsreferenzen – auch ohne feste Verbindung (zur Laufzeit gebunden, z. B. Copilot-Agenten mit Benutzer-Anmeldung)
+    const [res, agents] = await Promise.all([
+      svc.queryAll('connectionreferences', ['connectionreferenceid', 'connectionreferencelogicalname', 'connectionid', 'connectorid'], undefined, 50000),
+      agentsIn(svc)
+    ]);
     if (res.truncated) {
       out.blind = 'Dataverse: mehr als 50.000 Verbindungsreferenzen – nicht vollständig gelesen';
       return out;
     }
+    const refConnectors: { [connector: string]: true } = {};
     res.records.forEach(r => {
       const id = lc(lastSeg(r.connectionid));
       const logical = String(r.connectionreferencelogicalname || r.connectionreferenceid || '');
+      const connector = normConn(lastSeg(r.connectorid));
+      refConnectors[connector || '*'] = true;
       if (id) {
         (out.names[id] = out.names[id] || []).push(logical);
         if (logical) {
           out.logical[lc(logical)] = id;
         }
+      } else if (!out.connectorUnknown[connector || '*']) {
+        out.connectorUnknown[connector || '*'] = `Verbindungsreferenz ${logical} ohne feste Verbindung – Connector-Ebene, nicht sicher prüfbar`;
       }
     });
+    if (typeof agents === 'string') {
+      out.blind = `Copilot-Agenten im Environment nicht lesbar (${agents}) – Verbindungen der Benutzer nicht sicher prüfbar`;
+      return out;
+    }
+    if (agents) {
+      // Agenten mit Benutzer-Anmeldung arbeiten mit eigenen Verbindungen jeder Person (in keiner Referenz, keinem Flow, keiner App).
+      // Genau zuordenbar nur über die Beziehung Agent-Komponente ↔ Verbindungsreferenz; sonst alle Connectoren der Referenzen.
+      let mapped: string[] | undefined;
+      try {
+        const m = await svc.queryAll('connectionreferences', ['connectionreferenceid', 'connectorid'],
+          'botcomponent_connectionreference/any(b:b.botcomponentid ne null)', 50000);
+        mapped = m.truncated ? undefined : m.records.map(r => normConn(lastSeg(r.connectorid)) || '*');
+      } catch {
+        mapped = undefined;
+      }
+      (mapped || Object.keys(refConnectors)).forEach(c => {
+        if (!out.connectorUnknown[c]) {
+          out.connectorUnknown[c] = mapped ? `${AGENTS_UNKNOWN} (Connector in Verbindungsreferenzen von Agenten)` : AGENTS_UNKNOWN;
+        }
+      });
+    }
   } catch (e) {
     const status = e instanceof DataverseError ? e.status : 0;
     out.blind = status === 401 || status === 403 ? DV_NO_RIGHTS : `Dataverse nicht erreichbar (${errText(e)})`;
@@ -471,6 +688,38 @@ function listText(names: string[], max: number = 3): string {
 }
 
 /**
+ * Einstufung einer nirgends verwendeten Verbindung nach Alter (jüngeres von Erstell- und Änderungsdatum) gegen die Frist
+ * „Monate ohne Nutzung“ – undefined ohne lesbares Datum.
+ */
+function byAge(r: { created: string; modified: string }, months: number): { status: ConnUsage; reasons: string[] } | undefined {
+  const times = [Date.parse(r.created), Date.parse(r.modified)].filter(t => !isNaN(t));
+  if (!times.length) {
+    return undefined;
+  }
+  const cutoff = new Date();
+  cutoff.setMonth(cutoff.getMonth() - months);
+  const last = times.reduce((m, t) => Math.max(m, t), 0);
+  return last > cutoff.getTime()
+    ? { status: 'recent', reasons: [`Nirgends verwendet, aber zuletzt geändert am ${dateText(last)} (jünger als ${months} Monate)`] }
+    : { status: 'unused', reasons: ['In keinem Flow, keiner App und keiner Verbindungsreferenz verwendet'] };
+}
+
+/**
+ * Zeile mit einer anderen Frist „Monate ohne Nutzung“ neu einstufen (ohne neue Prüfung): nur „nicht mehr genutzt“ und „ungenutzt, jung“
+ * hängen von der Frist ab – alles andere bleibt. Vor dem Löschen prüft verifyConnections ohnehin frisch mit der aktuellen Frist.
+ */
+export function reclassify(row: IConnRow, months: number): IConnRow {
+  if (row.status !== 'recent' && row.status !== 'unused') {
+    return row;
+  }
+  const v = byAge(row, months);
+  if (!v || (v.status === row.status && v.reasons[0] === row.reasons[0])) {
+    return row;
+  }
+  return { ...row, status: v.status, reasons: v.reasons };
+}
+
+/**
  * Verbindungen eines Environments laden und einstufen (ohne Zwischenspeicher). Wirft, wenn die Liste der Verbindungen nicht
  * lesbar ist (z. B. Rolle nicht aktiv) oder abgebrochen wurde (ConnScanStopped).
  */
@@ -479,12 +728,12 @@ export async function scanEnvironment(factory: AadHttpClientFactory, coe: Datave
   const ctl = opts.ctl || { stop: false };
   const progress = (t: string): void => { if (opts.onProgress) { opts.onProgress(t); } };
   const envSeg = encodeURIComponent(env.envId);
-  const scan: IConnScan = { env, at: Date.now(), months: inactiveMonths, rows: [], notes: [] };
+  const scan: IConnScan = { env, at: Date.now(), months: inactiveMonths, rows: [], notes: [], rules: SCAN_RULES };
 
   // 1. Verbindungen
   progress('Verbindungen werden gelesen …');
   const list = await getPaged<IRawConnection>(factory, POWERAPPS_RESOURCE, `${POWERAPPS_ADMIN}/${envSeg}/connections?${V2016}&$top=${CONN_LIMITS.connTop}`,
-    POWERAPPS_HOST, CONN_LIMITS.connPages, CONN_LIMITS.connTop, ctl);
+    POWERAPPS_BASE, CONN_LIMITS.connPages, CONN_LIMITS.connTop, ctl);
   const all = list.items.filter(c => !!c && !!c.name).map(c => toRow(env, c));
   const focus: { [name: string]: true } | undefined = opts.names ? {} : undefined;
   (opts.names || []).forEach(n => { focus![lc(n)] = true; });
@@ -501,7 +750,7 @@ export async function scanEnvironment(factory: AadHttpClientFactory, coe: Datave
 
   // 2. Apps, Flows (Liste) und Verbindungsreferenzen – gleichzeitig
   progress('Apps, Flows und Verbindungsreferenzen werden gelesen …');
-  const [apps, flows, dv] = await Promise.all([appUsage(factory, envSeg, ctl), flowList(factory, envSeg, ctl), dataverseUse(factory, env)]);
+  const [apps, flows, dv] = await Promise.all([appUsage(factory, envSeg, ctl), flowList(factory, envSeg, ctl), dataverseUse(factory, env, ctl)]);
   if (ctl.stop) {
     throw new ConnScanStopped();
   }
@@ -511,14 +760,19 @@ export async function scanEnvironment(factory: AadHttpClientFactory, coe: Datave
   const invoker: { [connector: string]: string[] } = {};
   /** Connector → Grund, warum dessen Verbindungen nicht sicher prüfbar sind ('*' = alle) */
   const unresolved: { [connector: string]: string } = {};
+  // Dataverse: Referenzen ohne feste Verbindung bzw. Copilot-Agenten (Verbindungen der Benutzer) – Connector-Ebene
+  Object.keys(dv.connectorUnknown).forEach(c => { unresolved[c] = dv.connectorUnknown[c]; });
   const blind = [apps.blind, flows.blind, dv.blind].filter(b => !!b);
 
   // 3. Flows einzeln: nur, solange noch Verbindungen offen sind (nicht schon über App-Connector oder Verbindungsreferenz entschieden)
   const open = subject.filter(r => !names[lc(r.name)] && !apps.connectors[r.connector] && r.connector !== LOGICFLOWS);
   let checked = 0;
+  let fetched = 0;
   if (!blind.length && open.length && flows.flows.length) {
     let fetch: IRawFlow[] = flows.flows;
     let known: { [flow: string]: ICoeFlowInfo } | undefined;
+    /** Flows mit CoE-Connector-Liste, die seit dem CoE-Sync geändert wurden bzw. nicht vergleichbar sind – ihre CoE-Liste gilt nicht */
+    const stale: { [flow: string]: true } = {};
     if (flows.flows.length > CONN_LIMITS.detailAll) {
       // Große Environments: das CoE wählt vor – unbekannte, ohne Connector-Liste, mit Connector einer offenen Verbindung, seit dem Sync geändert
       progress(`${flows.flows.length} Flows – Vorauswahl über das CoE …`);
@@ -531,6 +785,9 @@ export async function scanEnvironment(factory: AadHttpClientFactory, coe: Datave
         const info = known && known[lc(f.name)];
         const live = Date.parse(String((f.properties && f.properties.lastModifiedTime) || ''));
         if (!info || !info.conns || isNaN(live) || isNaN(info.modified) || live > info.modified + 1000) {
+          if (info && info.conns) {
+            stale[lc(f.name)] = true;
+          }
           unclear.push(f);
           return;
         }
@@ -554,10 +811,13 @@ export async function scanEnvironment(factory: AadHttpClientFactory, coe: Datave
       }
     }
     const unreadable: string[] = [];
-    /** Flow nicht lesbar: laut CoE betroffene Connectors bzw. (ohne CoE-Angabe) das ganze Environment „nicht prüfbar“ */
+    /**
+     * Flow nicht lesbar: nur bei nachweislich aktueller CoE-Angabe die dort genannten Connectors „nicht prüfbar“; ohne bzw. mit überholter
+     * CoE-Angabe (seit dem Sync geändert – ein neu eingebauter Connector stünde nicht darin) das ganze Environment.
+     */
     const notReadable = (f: IRawFlow, flowName: string, why: string): void => {
       const info = known && known[lc(f.name)];
-      if (info && info.conns) {
+      if (info && info.conns && !stale[lc(f.name)]) {
         info.conns.forEach(c => { unresolved[c] = `Flow „${flowName}“ nicht lesbar (${why})`; });
       } else {
         unreadable.push(flowName);
@@ -573,8 +833,12 @@ export async function scanEnvironment(factory: AadHttpClientFactory, coe: Datave
       const flowName = String((f.properties && f.properties.displayName) || f.name || '');
       let detail: IRawFlow;
       try {
-        detail = await getJson<IRawFlow>(factory, FLOW_RESOURCE, `${FLOW_ADMIN}/${envSeg}/flows/${encodeURIComponent(String(f.name || ''))}?${V2016}`);
+        fetched++;
+        detail = await getJson<IRawFlow>(factory, FLOW_RESOURCE, `${FLOW_ADMIN}/${envSeg}/flows/${encodeURIComponent(String(f.name || ''))}?${V2016}`, ctl);
       } catch (e) {
+        if (e instanceof ConnScanStopped) {
+          return; // pool wirft nach dem Stopp
+        }
         if (e instanceof DirectActionError && e.kind === 'notFound') {
           return; // inzwischen gelöscht
         }
@@ -622,10 +886,12 @@ export async function scanEnvironment(factory: AadHttpClientFactory, coe: Datave
       blind.push(`${unreadable.length} Flow(s) nicht lesbar (z. B. „${unreadable[0]}“)`);
     }
   }
+  if (!flows.blind) {
+    scan.flowsRead = flows.flows.length;
+    scan.flowsFetched = fetched;
+  }
 
   // 4. Einstufen
-  const cutoff = new Date();
-  cutoff.setMonth(cutoff.getMonth() - inactiveMonths);
   scan.rows = subject.map(r => {
     const use = names[lc(r.name)];
     const appCount = apps.connectors[r.connector] || 0;
@@ -655,26 +921,16 @@ export async function scanEnvironment(factory: AadHttpClientFactory, coe: Datave
         reasons.push(why);
       }
     } else {
-      const times = [Date.parse(r.created), Date.parse(r.modified)].filter(t => !isNaN(t));
-      if (!times.length) {
-        status = 'unknown';
-        reasons.push('Erstell- und Änderungsdatum fehlen – nicht sicher prüfbar');
-      } else {
-        const last = times.reduce((m, t) => Math.max(m, t), 0);
-        if (last > cutoff.getTime()) {
-          status = 'recent';
-          reasons.push(`Nirgends verwendet, aber zuletzt geändert am ${dateText(last)} (jünger als ${inactiveMonths} Monate)`);
-        } else {
-          status = 'unused';
-          reasons.push('In keinem Flow, keiner App und keiner Verbindungsreferenz verwendet');
-        }
-      }
+      const v = byAge(r, inactiveMonths);
+      status = v ? v.status : 'unknown';
+      (v ? v.reasons : ['Erstell- und Änderungsdatum fehlen – nicht sicher prüfbar']).forEach(t => reasons.push(t));
     }
     return { ...r, status, reasons };
   });
+  dv.notes.forEach(n => scan.notes.push(n));
   blind.forEach(b => scan.notes.push(b));
   if (dv.skipped) {
-    scan.notes.push('Ohne Dataverse – keine Verbindungsreferenzen zu prüfen');
+    scan.notes.push('Ohne Dataverse (laut Microsoft) – keine Verbindungsreferenzen zu prüfen');
   }
   return scan;
 }
@@ -682,16 +938,16 @@ export async function scanEnvironment(factory: AadHttpClientFactory, coe: Datave
 /**
  * Prüft die genannten Verbindungen eines Environments frisch (ohne Cache), so wie unmittelbar vor dem Löschen.
  * Unbekannte Namen kommen mit missing = true zurück. Nie „unused“, wenn eine Teilprüfung unvollständig war.
- * coe = CoE-Dataverse (Vorfilter für große Environments).
+ * coe = CoE-Dataverse (Vorfilter für große Environments); ctl = Stopp (wirft dann ConnScanStopped).
  */
 export async function verifyConnections(
-  factory: AadHttpClientFactory, coe: DataverseService, env: IConnEnvRef, names: string[], inactiveMonths: number
+  factory: AadHttpClientFactory, coe: DataverseService, env: IConnEnvRef, names: string[], inactiveMonths: number, ctl?: IScanControl
 ): Promise<IConnVerdict[]> {
   const wanted = names.filter(n => !!n);
   if (!wanted.length) {
     return [];
   }
-  const scan = await scanEnvironment(factory, coe, env, inactiveMonths, { names: wanted });
+  const scan = await scanEnvironment(factory, coe, env, inactiveMonths, { names: wanted, ctl });
   const byName: { [name: string]: IConnRow } = {};
   scan.rows.forEach(r => { byName[lc(r.name)] = r; });
   const incomplete = scan.notes.filter(n => /^Liste der Verbindungen unvollständig/.test(n))[0];
@@ -760,7 +1016,7 @@ export function connectorLabels(service: DataverseService): Promise<{ [connector
 const MODULE_TTL = 15 * 60000;
 const BROWSER_TTL = 6 * 3600000;
 let memCache: { [key: string]: IConnScan } = {};
-let running: { [key: string]: { p: Promise<IConnScan>; ctl: IScanControl; months: number } } = {};
+let running: { [key: string]: { p: Promise<IConnScan>; ctl: IScanControl } } = {};
 /** Zähler je Environment: nach dem Verwerfen (Löschen) darf eine noch laufende Prüfung den Zwischenspeicher nicht wieder füllen */
 let epochs: { [key: string]: number } = {};
 const cacheKey = (envId: string): string => `conn:${normEnv(envId)}`;
@@ -772,16 +1028,19 @@ export function resetConnectionsCache(): void {
   labelCache = undefined;
 }
 
-/** Zwischengespeicherte Prüfung eines Environments (passend zur Frist) – undefined, wenn keine oder zu alt. */
-export async function cachedScan(envId: string, inactiveMonths: number): Promise<IConnScan | undefined> {
+/**
+ * Zwischengespeicherte Prüfung eines Environments – undefined, wenn keine oder zu alt. Gilt für jede Frist: die Ansicht stuft mit
+ * reclassify lokal neu ein (die Frist entscheidet nur zwischen „nicht mehr genutzt“ und „ungenutzt, jung“).
+ */
+export async function cachedScan(envId: string): Promise<IConnScan | undefined> {
   const key = cacheKey(envId);
   const mem = memCache[key];
-  if (mem && mem.months === inactiveMonths && Date.now() - mem.at < MODULE_TTL) {
+  if (mem && mem.rules === SCAN_RULES && Date.now() - mem.at < MODULE_TTL) {
     return mem;
   }
   const stored = await browserCacheGet<IConnScan | null>(key).catch(() => undefined);
   const v = stored && stored.value;
-  if (v && Array.isArray(v.rows) && v.months === inactiveMonths && Date.now() - v.at < BROWSER_TTL) {
+  if (v && v.rules === SCAN_RULES && Array.isArray(v.rows) && Array.isArray(v.notes) && Date.now() - v.at < BROWSER_TTL) {
     memCache[key] = v;
     return v;
   }
@@ -793,8 +1052,8 @@ export function scanAndCache(factory: AadHttpClientFactory, coe: DataverseServic
   opts: { ctl?: IScanControl; onProgress?: (text: string) => void } = {}): Promise<IConnScan> {
   const key = cacheKey(env.envId);
   const current = running[key];
-  // Eine angehaltene Prüfung (oder eine mit anderer Frist) nicht mitbenutzen – sie endet mit „abgebrochen“
-  if (!current || current.ctl.stop || current.months !== inactiveMonths) {
+  // Eine angehaltene Prüfung nicht mitbenutzen – sie endet mit „abgebrochen“ (eine andere Frist stört nicht: die Ansicht stuft neu ein)
+  if (!current || current.ctl.stop) {
     const ctl = opts.ctl || { stop: false };
     const epoch = epochs[key] || 0;
     const p = scanEnvironment(factory, coe, env, inactiveMonths, { ctl, onProgress: opts.onProgress }).then(scan => {
@@ -804,7 +1063,7 @@ export function scanAndCache(factory: AadHttpClientFactory, coe: DataverseServic
       }
       return scan;
     });
-    const entry = { p, ctl, months: inactiveMonths };
+    const entry = { p, ctl };
     running[key] = entry;
     const clear = (): void => { if (running[key] === entry) { delete running[key]; } };
     p.then(clear, clear);

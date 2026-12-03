@@ -20,7 +20,24 @@
    Test-Schalter: window.__coeConnLateUse = ['<Name>'] – der Flow „Umfrage auswerten“ (HR Produktion) verwendet ab sofort diese Verbindungen;
    window.__coeConnDeleteDeny = 'forbidden' – Löschen einer Verbindung antwortet mit 403;
    window.__coeConnPurgeCase = 'free' | 'used' – Einkauf Sandbox wird prüfbar und enthält die Verbindung der Verbindungsreferenz
-   „Office 365 Outlook (Reisekosten)“ (solpurge.ts); bei 'used' verwendet die App „Bestellanforderung“ den Connector ebenfalls. */
+   „Office 365 Outlook (Reisekosten)“ (solpurge.ts); bei 'used' verwendet die App „Bestellanforderung“ den Connector ebenfalls.
+
+   Weitere Test-Schalter (Prüfbefunde 1.24.0):
+   window.__coeConnFlowFail = ['<Flow-Name>' | '@changed' | '@via'] – Einzelabruf dieser Flows antwortet mit 500 ('@changed' = der seit dem
+     CoE-Sync geänderte Contoso-Flow, '@via' = der CoE-Flow mit 1DocStop);
+   window.__coeConnFlowDelay = <ms> – Antwortzeit der Flow-Einzelabrufe (Standard 25 ms);
+   window.__coeConnNextHost = '<Host>' – Folgeseiten der Flow-Liste zeigen auf diesen Host (z. B. 'emea.api.flow.microsoft.com');
+   window.__coeConnThrottle = { match: '<Teil der URL>', count: n, retryAfter?: '<Sekunden oder HTTP-Datum>' } – die nächsten n passenden
+     Aufrufe antworten mit 429;
+   window.__coeConnDelete404 = { '<Verbindung>': 'listed' | 'unreadable' } – Löschen antwortet mit 404, die Verbindung bleibt bestehen;
+     'unreadable': die nächste Verbindungsliste des Environments antwortet mit 500;
+   window.__coeConnLiveDv = { '<Environment>': '<URL>' | null | 'error' | 'provisioning' } – Dataverse laut Verwaltungsschnittstelle (BAP):
+     andere Adresse, ohne Dataverse, Fehler 500, Datenbank ohne Adresse (Standard: Adresse des Environments);
+   window.__coeConnAgents = { '<Environment>': 'missing' | 'forbidden' | 'unmapped' | ['<logischer Name>', …] } – Copilot-Agenten im
+     Environment: Tabelle fehlt (404), nicht lesbar (403), vorhanden ohne lesbare Zuordnung zu Verbindungsreferenzen, vorhanden mit
+     Zuordnung zu diesen Verbindungsreferenzen (Standard: keine Agenten);
+   window.__coeConnMock.addRef('<Environment>', { logical, connection, connector }) – Verbindungsreferenz im Dataverse anlegen;
+   window.__coeConnMock.setCoeUrl('<Environment>', '<URL>') – Dataverse-Adresse im CoE ändern (vor dem ersten Laden der Environments). */
 import { COE_HOST, DATABASES, IDatabase, ITableDef } from './data';
 import { IMockResponse } from './odata';
 
@@ -28,6 +45,18 @@ interface IConnWindow {
   __coeConnLateUse?: string[];
   __coeConnDeleteDeny?: '' | 'forbidden';
   __coeConnPurgeCase?: '' | 'free' | 'used';
+  __coeConnFlowFail?: string[];
+  __coeConnFlowDelay?: number;
+  __coeConnNextHost?: string;
+  __coeConnThrottle?: { match: string; count: number; retryAfter?: string };
+  __coeConnDelete404?: { [connection: string]: 'listed' | 'unreadable' };
+  __coeConnLiveDv?: { [envDisplayName: string]: string | null };
+  __coeConnAgents?: { [envDisplayName: string]: 'missing' | 'forbidden' | 'unmapped' | string[] };
+  __coeAdminDeny?: '' | 'forbidden' | 'consent' | 'busy';
+  __coeConnMock?: {
+    addRef: (envDisplayName: string, ref: { logical: string; connection: string | null; connector: string }) => boolean;
+    setCoeUrl: (envDisplayName: string, url: string) => boolean;
+  };
 }
 const w = window as unknown as IConnWindow;
 
@@ -35,12 +64,12 @@ const DAY = 86400000;
 const API = '/providers/Microsoft.PowerApps/apis/';
 const iso = (daysAgo: number): string => new Date(Date.now() - daysAgo * DAY).toISOString();
 
-function respond(status: number, body?: unknown): IMockResponse {
+function respond(status: number, body?: unknown, headers: { [name: string]: string } = {}): IMockResponse {
   const text = body === undefined ? '' : JSON.stringify(body);
   return {
     ok: status >= 200 && status < 300,
     status,
-    headers: { get: () => null },
+    headers: { get: (name: string) => { const k = Object.keys(headers).filter(h => h.toLowerCase() === String(name).toLowerCase())[0]; return k ? headers[k] : null; } },
     json: () => Promise.resolve(text ? JSON.parse(text) : undefined),
     text: () => Promise.resolve(text)
   };
@@ -223,7 +252,7 @@ const SCENARIOS: { [envDisplayName: string]: IScenario } = {
 };
 
 // ---------- Environments (aus dem CoE der Vorschau) ----------
-interface IEnvInfo { name: string; display: string; host: string; scenario?: IScenario }
+interface IEnvInfo { name: string; display: string; host: string; sku: string; scenario?: IScenario }
 let envCache: { [envName: string]: IEnvInfo } | undefined;
 
 function envs(): { [envName: string]: IEnvInfo } {
@@ -235,7 +264,8 @@ function envs(): { [envName: string]: IEnvInfo } {
       const display = String(e.admin_displayname || '');
       if (name) {
         map[name.toLowerCase()] = {
-          name, display, host: String(e.admin_environmentcdsinstanceurl || '').replace(/^https:\/\//, '').replace(/\/$/, '').toLowerCase(), scenario: SCENARIOS[display]
+          name, display, host: String(e.admin_environmentcdsinstanceurl || '').replace(/^https:\/\//, '').replace(/\/$/, '').toLowerCase(),
+          sku: String(e.admin_environmentsku || 'Production'), scenario: SCENARIOS[display]
         };
       }
     });
@@ -359,17 +389,41 @@ function apiFlowRefs(refs: IFlowRef[], array: boolean): unknown {
   return map;
 }
 
-/** Seite einer Liste mit nextLink (skip im Parameter $skiptoken) */
-function page<T>(url: URL, all: T[], size: number): IMockResponse {
+/** Seite einer Liste mit nextLink (skip im Parameter $skiptoken); nextHost = anderer Host der Folgeseiten (z. B. regional) */
+function page<T>(url: URL, all: T[], size: number, nextHost?: string): IMockResponse {
   const skip = Number(url.searchParams.get('$skiptoken') || 0);
   const body: { value: T[]; nextLink?: string } = { value: all.slice(skip, skip + size) };
   if (skip + size < all.length) {
     const next = new URL(url.toString());
     next.searchParams.set('$skiptoken', String(skip + size));
-    body.nextLink = next.toString();
+    body.nextLink = nextHost ? `https://${nextHost}${next.pathname}${next.search}` : next.toString();
   }
   return respond(200, body);
 }
+
+/** Testfall „Drosselung“: passender Aufruf → 429 (zählt herunter) */
+function throttled(url: string): IMockResponse | undefined {
+  const t = w.__coeConnThrottle;
+  if (!t || !(t.count > 0) || url.indexOf(t.match) < 0) {
+    return undefined;
+  }
+  t.count--;
+  return respond(429, { error: { code: 'TooManyRequests', message: 'Rate limit is exceeded. Try again later.' } }, t.retryAfter ? { 'Retry-After': t.retryAfter } : {});
+}
+
+/** Antwortzeit eines Verbindungs-Aufrufs (Flow-Einzelabrufe per Test-Schalter langsamer) */
+export function connDelay(method: string, url: string): number {
+  let p = '';
+  try {
+    p = new URL(url).pathname;
+  } catch {
+    return 25;
+  }
+  return method === 'GET' && R_FLOW.test(p) && (w.__coeConnFlowDelay || 0) > 0 ? Number(w.__coeConnFlowDelay) : 25;
+}
+
+/** Testfall „Liste nicht lesbar“ nach einem 404 beim Löschen: nächste Verbindungsliste dieses Environments → 500 */
+const listFailOnce: { [env: string]: true } = {};
 
 // ---------- Routen ----------
 const R_CONNS = /^\/providers\/Microsoft\.PowerApps\/scopes\/admin\/environments\/([^/]+)\/connections$/i;
@@ -415,6 +469,11 @@ export function mockConnCall(method: string, url: string): IMockResponse {
   const p = u.pathname;
   const notFound = (what: string): IMockResponse => respond(404, { error: { code: 'NotFound', message: `${what} wurde nicht gefunden.` } });
 
+  const thr = throttled(url);
+  if (thr) {
+    return thr;
+  }
+
   const del = method === 'DELETE' ? R_DELETE.exec(p) : null;
   if (del) {
     const env = envOf(del[1]);
@@ -422,6 +481,14 @@ export function mockConnCall(method: string, url: string): IMockResponse {
       return respond(403, { error: { code: 'Forbidden', message: 'The caller does not have permission to delete this connection (Power Platform Administrator role required).' } });
     }
     const name = decodeURIComponent(del[3]);
+    // 404, obwohl die Verbindung besteht (z. B. falscher Connector-Pfad bzw. verwaister eigener Connector)
+    const keep = (w.__coeConnDelete404 || {})[name];
+    if (keep) {
+      if (keep === 'unreadable' && env) {
+        listFailOnce[env.name.toLowerCase()] = true;
+      }
+      return respond(404, { error: { code: 'ApiNotFound', message: `The API '${decodeURIComponent(del[2])}' could not be found.` } });
+    }
     const c = env ? connsOf(env).filter(x => x.name.toLowerCase() === name.toLowerCase())[0] : undefined;
     if (!env || !c || c.connector.toLowerCase() !== decodeURIComponent(del[2]).toLowerCase() || c.name === C.hrDocuSign) {
       if (env && c) {
@@ -438,6 +505,10 @@ export function mockConnCall(method: string, url: string): IMockResponse {
     const env = envOf(lc[1]);
     if (!env) {
       return notFound('Das Environment');
+    }
+    if (listFailOnce[env.name.toLowerCase()]) {
+      delete listFailOnce[env.name.toLowerCase()];
+      return respond(500, { error: { code: 'InternalServerError', message: 'Die Verbindungsliste ist vorübergehend nicht verfügbar.' } });
     }
     const all = connsOf(env).map(c => apiConn(env, c));
     if (env.scenario && env.scenario.pageSize) {
@@ -479,7 +550,8 @@ export function mockConnCall(method: string, url: string): IMockResponse {
       name: f.name, id: `/providers/Microsoft.ProcessSimple/environments/${env.name}/flows/${f.name}`,
       properties: { displayName: f.display, state: f.state, createdTime: f.created, lastModifiedTime: f.modified }
     })) : [];
-    return page(u, list, 1000);
+    // Seitengröße wie angefordert ($top), höchstens 1000
+    return page(u, list, Math.min(Number(u.searchParams.get('$top')) || 1000, 1000), w.__coeConnNextHost || undefined);
   }
 
   const gf = R_FLOW.exec(p);
@@ -489,6 +561,11 @@ export function mockConnCall(method: string, url: string): IMockResponse {
     const r = env ? flowRefs(env, name) : undefined;
     if (!env || !r) {
       return notFound(`Der Flow „${name}“`);
+    }
+    const fail = w.__coeConnFlowFail || [];
+    const special = env.scenario && env.scenario.coeFlows ? coeFlows(env) : undefined;
+    if (fail.some(x => x.toLowerCase() === name.toLowerCase() || (!!special && ((x === '@changed' && special.changed === name) || (x === '@via' && special.viaConnector === name))))) {
+      return respond(500, { error: { code: 'InternalServerError', message: 'Der Flow konnte nicht gelesen werden.' } });
     }
     const f = flowsOf(env).filter(x => x.name.toLowerCase() === name.toLowerCase())[0];
     return respond(200, {
@@ -503,7 +580,40 @@ export function mockConnCall(method: string, url: string): IMockResponse {
 }
 
 // ---------- Dataverse je Environment ----------
-/** Leserecht auf Verbindungsreferenzen (RetrieveUserPrivilegeByPrivilegeName) – nur für die Fälle mit fehlenden Rechten, sonst undefined. */
+/**
+ * Copilot-Agenten der Fälle (Abfrage „bots?$select=botid&$top=1“) und Zuordnung Agent ↔ Verbindungsreferenz (Filter über
+ * botcomponent_connectionreference) – nur für Environments mit Fall, sonst undefined (dann antwortet die allgemeine Dataverse-Simulation).
+ */
+function agentCall(u: URL, env: IEnvInfo): IMockResponse | undefined {
+  const path = decodeURIComponent(u.pathname).replace(/^\/api\/data\/v9\.2\//, '');
+  const mode = (w.__coeConnAgents || {})[env.display];
+  if (path === 'bots' && u.searchParams.get('$select') === 'botid' && u.searchParams.get('$top') === '1') {
+    if (mode === 'missing') {
+      return respond(404, { error: { code: '0x80060888', message: "Resource not found for the segment 'bots'." } });
+    }
+    if (mode === 'forbidden') {
+      return respond(403, { error: { code: '0x80040220', message: 'Principal user is missing prvReadbot privilege.' } });
+    }
+    return respond(200, { value: mode ? [{ botid: '0b070000-0000-4000-8000-000000000001' }] : [] });
+  }
+  if (path === 'connectionreferences' && String(u.searchParams.get('$filter') || '').indexOf('botcomponent_connectionreference') >= 0) {
+    if (!Array.isArray(mode)) {
+      return respond(400, { error: { code: '0x80060888', message: "Could not find a property named 'botcomponent_connectionreference' on type 'Microsoft.Dynamics.CRM.connectionreference'." } });
+    }
+    const d = DATABASES.filter(x => x.host.toLowerCase() === env.host)[0];
+    const rows = d && d.tables.connectionreference ? d.tables.connectionreference.rows : [];
+    return respond(200, {
+      value: rows.filter(r => mode.some(m => m.toLowerCase() === String(r.connectionreferencelogicalname || '').toLowerCase()))
+        .map(r => ({ connectionreferenceid: r.connectionreferenceid, connectorid: r.connectorid }))
+    });
+  }
+  return undefined;
+}
+
+/**
+ * Dataverse der Fälle: Leserecht auf Verbindungsreferenzen (RetrieveUserPrivilegeByPrivilegeName – nur für die Fälle mit fehlenden
+ * Rechten), Copilot-Agenten und deren Zuordnung zu Verbindungsreferenzen; sonst undefined.
+ */
 export function mockConnDataverse(url: string): Promise<IMockResponse> | undefined {
   let u: URL;
   try {
@@ -511,11 +621,15 @@ export function mockConnDataverse(url: string): Promise<IMockResponse> | undefin
   } catch {
     return undefined;
   }
+  const host = u.hostname.toLowerCase();
+  const env = Object.keys(envs()).map(k => envs()[k]).filter(e => e.host === host && !!e.scenario)[0];
+  const agent = env ? agentCall(u, env) : undefined;
+  if (agent) {
+    return new Promise(resolve => setTimeout(() => resolve(agent), 60));
+  }
   if (decodeURIComponent(u.pathname).indexOf('prvReadconnectionreference') < 0) {
     return undefined;
   }
-  const host = u.hostname.toLowerCase();
-  const env = Object.keys(envs()).map(k => envs()[k]).filter(e => e.host === host && !!e.scenario)[0];
   const priv = env && env.scenario ? env.scenario.privilege : undefined;
   if (!priv) {
     return undefined;
@@ -592,9 +706,91 @@ export function seedConnectionReferences(d: IDatabase): void {
   seedHost(d);
 }
 
+// ---------- Dataverse-Status je Environment (Verwaltungsschnittstelle BAP, wie Microsoft) ----------
+const R_BAP_ENV = /^\/providers\/Microsoft\.BusinessAppPlatform\/scopes\/admin\/environments\/([^/]+)$/i;
+
+/** Gehört der Aufruf zur Dataverse-Prüfung der Verbindungen (GET eines Environments mit api-version 2021-04-01)? */
+export function connBapRoute(method: string, url: string): boolean {
+  let u: URL;
+  try {
+    u = new URL(url);
+  } catch {
+    return false;
+  }
+  return method === 'GET' && /^api\.bap\.microsoft\.com$/i.test(u.hostname) && R_BAP_ENV.test(u.pathname) && u.searchParams.get('api-version') === '2021-04-01';
+}
+
+/** Antwort auf connBapRoute(): Environment mit linkedEnvironmentMetadata (Testfälle über window.__coeConnLiveDv). */
+export function mockConnBap(url: string): IMockResponse {
+  const u = new URL(url);
+  const m = R_BAP_ENV.exec(u.pathname);
+  const env = m ? envOf(m[1]) : undefined;
+  if (w.__coeAdminDeny === 'forbidden') {
+    return respond(403, { error: { code: 'Forbidden', message: 'The caller does not have permission to perform this action (Power Platform Administrator role required).' } });
+  }
+  if (!env) {
+    return respond(404, { error: { code: 'EnvironmentNotFound', message: `The environment '${m ? decodeURIComponent(m[1]) : ''}' could not be found.` } });
+  }
+  const cases = w.__coeConnLiveDv || {};
+  const has = Object.prototype.hasOwnProperty.call(cases, env.display);
+  const c = has ? cases[env.display] : undefined;
+  if (c === 'error') {
+    return respond(500, { error: { code: 'InternalServerError', message: 'Die Verwaltungsschnittstelle ist vorübergehend nicht verfügbar.' } });
+  }
+  const instanceUrl = has ? (c && c !== 'provisioning' ? c : '') : env.host ? `https://${env.host}/` : '';
+  const unique = `unq${env.name.replace(/-/g, '').slice(0, 12)}`;
+  const meta = c === 'provisioning' ? { uniqueName: unique, instanceState: 'NotReady' }
+    : instanceUrl ? { instanceUrl, uniqueName: unique, instanceState: 'Ready', version: '9.2.25111.00000' } : undefined;
+  return respond(200, {
+    id: `/providers/Microsoft.BusinessAppPlatform/scopes/admin/environments/${env.name}`, name: env.name,
+    properties: {
+      displayName: env.display, environmentSku: env.sku, isDefault: /^default$/i.test(env.sku),
+      states: { management: { id: 'Ready' } }, linkedEnvironmentMetadata: meta
+    }
+  });
+}
+
+// ---------- Hilfen für Tests ----------
+function envByDisplay(display: string): IEnvInfo | undefined {
+  return Object.keys(envs()).map(k => envs()[k]).filter(e => e.display === display)[0];
+}
+
+w.__coeConnMock = {
+  /** Verbindungsreferenz im Dataverse des Environments anlegen */
+  addRef: (display, ref) => {
+    const env = envByDisplay(display);
+    const d = env ? DATABASES.filter(x => x.host.toLowerCase() === env.host)[0] : undefined;
+    if (!env || !d) {
+      return false;
+    }
+    seedConnectionReferences(d);
+    if (!d.tables.connectionreference) {
+      d.tables.connectionreference = refTable([]);
+    }
+    const n = d.tables.connectionreference.rows.length;
+    d.tables.connectionreference.rows.push({
+      connectionreferenceid: `7c1e${String(n).padStart(4, '0')}-0000-4000-8000-${Date.now().toString(16).slice(-12).padStart(12, '0')}`,
+      connectionreferencelogicalname: ref.logical, connectionreferencedisplayname: ref.logical, connectionid: ref.connection, connectorid: `${API}${ref.connector}`
+    });
+    return true;
+  },
+  /** Dataverse-Adresse im CoE ändern (die Simulation der Environments behält die echte Adresse) */
+  setCoeUrl: (display, url) => {
+    const env = envByDisplay(display);
+    const coe = DATABASES.filter(d => d.host === COE_HOST)[0];
+    const row = env && coe ? coe.tables.admin_environment.rows.filter(r => String(r.admin_environmentname || '') === env.name)[0] : undefined;
+    if (!row) {
+      return false;
+    }
+    row.admin_environmentcdsinstanceurl = url || null;
+    return true;
+  }
+};
+
 /** Für Tests der Vorschau: Fälle zurücksetzen */
 export function resetConnMock(): void {
   Object.keys(deleted).forEach(k => { delete deleted[k]; });
+  Object.keys(listFailOnce).forEach(k => { delete listFailOnce[k]; });
   coeFlowCache = {};
   envCache = undefined;
 }
