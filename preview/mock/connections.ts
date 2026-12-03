@@ -1,0 +1,567 @@
+/* Simulierte Verbindungen (Connections) für die Ansicht „Verbindungen“: Admin-Listen von Verbindungen, Apps und Flows, Flow-Details,
+   Löschen und die Dataverse-Tabelle „Verbindungsreferenz“ je Environment. Die Fälle hängen am Anzeigenamen des Environments:
+
+   HR Produktion        – Verbindungsliste mit Folgeseiten (5 je Seite). Verwendet: SharePoint (Flow), SharePoint mit Fehler (angehaltener Flow),
+                          Outlook (Verbindungsreferenz cr_hr_outlook), Excel (App, Verbindungen erst im Einzelabruf), Genehmigungen
+                          (Flow „Von Ausführenden“). Nicht prüfbar: Logic flows. Jung: Teams. Nicht mehr genutzt: SQL, Planner,
+                          OneDrive (Fehler), DocuSign (Löschen → 404 „bereits gelöscht“), Forms (Ziel für __coeConnLateUse),
+                          Lager-API (eigener Connector, Name > 80 Zeichen), Azure Blob.
+   HR Test              – SharePoint verwendet, Outlook und Excel nicht mehr genutzt.
+   Finanzen Produktion  – Dataverse: keine Rechte (403) → alles „nicht prüfbar“.
+   Vertrieb Produktion  – Dataverse: nur Benutzer-Reichweite (Basic) → alles „nicht prüfbar“.
+   Marketing Kampagnen  – 1.000 Verbindungen ohne Folgeseite (Liste womöglich unvollständig) → alles „nicht prüfbar“.
+   Trial – Lukas Huber  – Flow-Liste antwortet mit 500 → „nicht prüfbar“.
+   Einkauf Sandbox      – eine App ohne Verbindungsangaben (auch im Einzelabruf) → „nicht prüfbar“.
+   Contoso (default)    – > 300 Flows (aus dem CoE): Vorauswahl über das CoE. Adobe PDF über einen seit dem Sync geänderten Flow,
+                          1DocStop „Rechnungen“ über einen CoE-Flow mit diesem Connector, Salesforce über einen dem CoE unbekannten Flow;
+                          1DocStop „Archiv alt“ und Power BI nicht mehr genutzt, Planner jung.
+   Alle anderen Environments: keine Verbindungen.
+
+   Test-Schalter: window.__coeConnLateUse = ['<Name>'] – der Flow „Umfrage auswerten“ (HR Produktion) verwendet ab sofort diese Verbindungen;
+   window.__coeConnDeleteDeny = 'forbidden' – Löschen einer Verbindung antwortet mit 403. */
+import { COE_HOST, DATABASES, IDatabase, ITableDef } from './data';
+import { IMockResponse } from './odata';
+
+interface IConnWindow {
+  __coeConnLateUse?: string[];
+  __coeConnDeleteDeny?: '' | 'forbidden';
+}
+const w = window as unknown as IConnWindow;
+
+const DAY = 86400000;
+const API = '/providers/Microsoft.PowerApps/apis/';
+const iso = (daysAgo: number): string => new Date(Date.now() - daysAgo * DAY).toISOString();
+
+function respond(status: number, body?: unknown): IMockResponse {
+  const text = body === undefined ? '' : JSON.stringify(body);
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    headers: { get: () => null },
+    json: () => Promise.resolve(text ? JSON.parse(text) : undefined),
+    text: () => Promise.resolve(text)
+  };
+}
+
+interface IMockConn { name: string; connector: string; display: string; by: string; upn: string; created: number; modified: number; error?: string }
+interface IMockApp { name: string; display: string; refs?: string[]; single?: string[]; appType?: string }
+interface IFlowRef { connector: string; connectionName?: string; logical?: string; source?: string; array?: boolean }
+interface IMockFlow { name: string; display: string; state: string; refs: () => IFlowRef[]; array?: boolean; gone?: boolean; modified?: string }
+interface IScenario {
+  conns: () => IMockConn[];
+  pageSize?: number;
+  apps: IMockApp[];
+  flows: IMockFlow[];
+  flowListStatus?: number;
+  privilege?: 'forbidden' | 'basic';
+  dvRefs?: { logical: string; connection: string | null; connector: string }[];
+  /** Flows zusätzlich aus dem CoE (große Environments) */
+  coeFlows?: boolean;
+}
+
+const conn = (name: string, connector: string, display: string, by: string, created: number, modified: number, error?: string): IMockConn => ({
+  name, connector, display, by, upn: `${by.toLowerCase().replace(/ä/g, 'ae').replace(/ö/g, 'oe').replace(/ü/g, 'ue').replace(/\s+/g, '.')}@contoso.com`, created, modified, error
+});
+
+/** Namen der Verbindungen (stabil – Tests greifen darauf zu) */
+export const MOCK_CONN = {
+  hrSharePoint: 'shared-sharepoint-4d7e1a20-hr01',
+  hrSharePointError: 'shared-sharepoint-9b2c5f31-hr02',
+  hrOutlook: 'shared-office365outl-2a8d6e47-hr03',
+  hrExcel: 'shared-excelonlinebu-5c1f0b92-hr04',
+  hrApprovals: 'shared-approvals-8e4a3d15-hr05',
+  hrLogicFlows: 'shared-logicflows-3b9e7c26-hr06',
+  hrSql: 'shared-sqlserver-6f0d2b84-hr07',
+  hrPlanner: 'shared-planner-1e7c4a59-hr08',
+  hrOneDrive: 'shared-onedriveforbus-7a3f9e60-hr09',
+  hrDocuSign: 'shared-docusign-0c6b8d73-hr10',
+  hrForms: 'shared-microsoftforms-4b2e6f18-hr11',
+  hrLager: 'shared-contosolagerapi-5f2c8a1e-7d4b-4e90-b3a6-1c9d0e2f7a58-lagerbuchungen-nord-sued',
+  hrBlob: 'shared-azureblobstora-9d1a5c37-hr13',
+  hrTeams: 'shared-teams-2f8b4e91-hr14',
+  htSharePoint: 'shared-sharepoint-3c5d7e9f-ht01',
+  htOutlook: 'shared-office365outl-6a8b0c2d-ht02',
+  htExcel: 'shared-excelonlinebu-1d3f5a7c-ht03',
+  dcAdobe: 'shared-adobepdfservi-4e6a8c0b-dc01',
+  dcDocStop: 'shared-1docstop-7b9d1f3e-dc02',
+  dcDocStopOld: 'shared-1docstop-2c4e6a8d-dc03',
+  dcSalesforce: 'shared-salesforce-5d7f9b1c-dc04',
+  dcPowerBi: 'shared-powerbi-8e0a2c4f-dc05',
+  dcPlanner: 'shared-planner-3f5b7d9a-dc06'
+};
+const C = MOCK_CONN;
+
+const SCENARIOS: { [envDisplayName: string]: IScenario } = {
+  'HR Produktion': {
+    pageSize: 5,
+    conns: () => [
+      conn(C.hrSharePoint, 'shared_sharepoint', 'anna.berger@contoso.com', 'Anna Berger', 400, 300),
+      conn(C.hrSharePointError, 'shared_sharepoint', 'personal.archiv@contoso.com', 'Lukas Huber', 500, 450, 'Die Anmeldung ist abgelaufen. Bitte die Verbindung neu anmelden.'),
+      conn(C.hrOutlook, 'shared_office365outlook', 'bewerbung@contoso.com', 'Laura Gruber', 600, 500),
+      conn(C.hrExcel, 'shared_excelonlinebusiness', 'tobias.wagner@contoso.com', 'Tobias Wagner', 700, 650),
+      conn(C.hrApprovals, 'shared_approvals', 'Genehmigungen', 'Julia Pichler', 700, 700),
+      conn(C.hrLogicFlows, 'shared_logicflows', 'Logic flows', 'Florian Moser', 800, 800),
+      conn(C.hrSql, 'shared_sqlserver', 'sql-hr-prod.database.windows.net HRDB', 'Maximilian Steiner', 800, 700),
+      conn(C.hrPlanner, 'shared_planner', 'sophie.hofer@contoso.com', 'Sophie Hofer', 500, 400),
+      conn(C.hrOneDrive, 'shared_onedriveforbusiness', 'david.leitner@contoso.com', 'David Leitner', 900, 800, 'Das Token ist abgelaufen (AADSTS700082).'),
+      conn(C.hrDocuSign, 'shared_docusign', 'DocuSign HR', 'Katharina Bauer', 600, 600),
+      conn(C.hrForms, 'shared_microsoftforms', 'umfragen@contoso.com', 'Lena Fuchs', 450, 420),
+      conn(C.hrLager, 'shared_contosolagerapi', 'Lager-API (Service-Konto)', 'Stefan Eder', 1000, 900),
+      conn(C.hrBlob, 'shared_azureblobstorage', 'hrarchivstorage', 'Marie Schmid', 365, 365),
+      conn(C.hrTeams, 'shared_microsoftteams', 'michael.winkler@contoso.com', 'Michael Winkler', 20, 20)
+    ],
+    apps: [
+      { name: 'a1f0c3e2-0000-4000-8000-00000000hr01', display: 'Schichtplaner', single: ['shared_excelonlinebusiness'] },
+      { name: 'b2e1d4f3-0000-4000-8000-00000000hr02', display: 'Urlaubsportal', refs: ['shared_sharepoint', 'shared_office365users'] },
+      { name: 'c3d2e5a4-0000-4000-8000-00000000hr03', display: 'Info-Seite', refs: [] }
+    ],
+    flows: [
+      {
+        name: 'hr-flow-urlaubsantrag', display: 'Urlaubsantrag genehmigen', state: 'Started',
+        refs: () => [{ connector: 'shared_sharepoint', connectionName: C.hrSharePoint }, { connector: 'shared_office365users', connectionName: 'shared-office365user-fremd-0001' }]
+      },
+      { name: 'hr-flow-personalakte', display: 'Personalakte archivieren', state: 'Suspended', array: true, refs: () => [{ connector: 'shared_sharepoint', connectionName: C.hrSharePointError }] },
+      { name: 'hr-flow-bewerbung', display: 'Bewerbungseingang', state: 'Started', refs: () => [{ connector: 'shared_office365outlook', logical: 'cr_hr_outlook' }] },
+      { name: 'hr-flow-reisekosten', display: 'Reisekosten freigeben', state: 'Stopped', refs: () => [{ connector: 'shared_approvals', source: 'Invoker' }] },
+      {
+        name: 'hr-flow-umfrage', display: 'Umfrage auswerten', state: 'Started',
+        refs: () => [{ connector: 'shared_microsoftforms', connectionName: 'shared-microsoftforms-fremd-0002' } as IFlowRef].concat((w.__coeConnLateUse || []).map(n => {
+          const c = SCENARIOS['HR Produktion'].conns().filter(x => x.name === n)[0];
+          return { connector: c ? c.connector : 'shared_microsoftforms', connectionName: n };
+        }))
+      },
+      { name: 'hr-flow-altexport', display: 'Alter Export', state: 'Started', gone: true, refs: () => [] }
+    ],
+    dvRefs: [
+      { logical: 'cr_hr_outlook', connection: C.hrOutlook, connector: 'shared_office365outlook' },
+      { logical: 'cr_hr_sharepoint_neu', connection: null, connector: 'shared_sharepoint' }
+    ]
+  },
+  'HR Test': {
+    conns: () => [
+      conn(C.htSharePoint, 'shared_sharepoint', 'test.hr@contoso.com', 'Anna Berger', 500, 400),
+      conn(C.htOutlook, 'shared_office365outlook', 'test.hr@contoso.com', 'Anna Berger', 500, 400),
+      conn(C.htExcel, 'shared_excelonlinebusiness', 'test.hr@contoso.com', 'Sarah Weber', 600, 550)
+    ],
+    apps: [],
+    flows: [{ name: 'ht-flow-test', display: 'Testlauf Urlaubsantrag', state: 'Started', refs: () => [{ connector: 'shared_sharepoint', connectionName: C.htSharePoint }] }],
+    dvRefs: []
+  },
+  'Finanzen Produktion': {
+    privilege: 'forbidden',
+    conns: () => [
+      conn('shared-sharepoint-0a1b2c3d-fi01', 'shared_sharepoint', 'finanzen@contoso.com', 'Thomas Mayer', 700, 600),
+      conn('shared-sqlserver-4e5f6a7b-fi02', 'shared_sqlserver', 'sql-fin.database.windows.net FIBU', 'Elena Lang', 900, 800)
+    ],
+    apps: [],
+    flows: []
+  },
+  'Vertrieb Produktion': {
+    privilege: 'basic',
+    conns: () => [
+      conn('shared-salesforce-8c9d0e1f-vt01', 'shared_salesforce', 'vertrieb@contoso.com', 'Andreas Brunner', 800, 700),
+      conn('shared-office365outl-2a3b4c5d-vt02', 'shared_office365outlook', 'vertrieb@contoso.com', 'Andreas Brunner', 800, 700)
+    ],
+    apps: [],
+    flows: []
+  },
+  'Marketing Kampagnen': {
+    conns: () => Array.from({ length: 1000 }, (_x, i) => conn(`shared-office365outl-mkt-${String(i + 1).padStart(4, '0')}`, 'shared_office365outlook',
+      `kampagne${i + 1}@contoso.com`, 'Theresa Wimmer', 600, 500)),
+    apps: [],
+    flows: []
+  },
+  'Trial – Lukas Huber': {
+    flowListStatus: 500,
+    conns: () => [
+      conn('shared-office365outl-7e8f9a0b-tr01', 'shared_office365outlook', 'lukas.huber@contoso.com', 'Lukas Huber', 500, 500),
+      conn('shared-onedriveforbus-1c2d3e4f-tr02', 'shared_onedriveforbusiness', 'lukas.huber@contoso.com', 'Lukas Huber', 500, 500)
+    ],
+    apps: [],
+    flows: []
+  },
+  'Einkauf Sandbox': {
+    conns: () => [
+      conn('shared-sharepoint-5a6b7c8d-ek01', 'shared_sharepoint', 'einkauf@contoso.com', 'Markus Egger', 600, 600),
+      conn('shared-sqlserver-9e0f1a2b-ek02', 'shared_sqlserver', 'sql-einkauf HRDB', 'Markus Egger', 600, 600)
+    ],
+    apps: [{ name: 'd4e5f6a7-0000-4000-8000-00000000ek01', display: 'Bestellanforderung' }],
+    flows: []
+  },
+  'Contoso (default)': {
+    coeFlows: true,
+    conns: () => [
+      conn(C.dcAdobe, 'shared_adobepdfservices', 'Adobe PDF (Rechnungswesen)', 'Hannah Reiter', 500, 450),
+      conn(C.dcDocStop, 'shared_1docstop', 'Rechnungen', 'Christoph Haas', 600, 500),
+      conn(C.dcDocStopOld, 'shared_1docstop', 'Archiv alt', 'Christoph Haas', 900, 850),
+      conn(C.dcSalesforce, 'shared_salesforce', 'crm@contoso.com', 'Lisa Schwarz', 400, 350),
+      conn(C.dcPowerBi, 'shared_powerbi', 'daniel.koller@contoso.com', 'Daniel Koller', 700, 650),
+      conn(C.dcPlanner, 'shared_planner', 'johanna.maier@contoso.com', 'Johanna Maier', 10, 10)
+    ],
+    apps: [
+      { name: 'e5f6a7b8-0000-4000-8000-00000000dc01', display: 'Intranet-Kachel', refs: ['shared_sharepoint'] },
+      { name: 'f6a7b8c9-0000-4000-8000-00000000dc02', display: 'Kontaktsuche', refs: ['shared_office365users'] }
+    ],
+    flows: [
+      { name: 'dc-flow-salesforce', display: 'Salesforce-Abgleich', state: 'Started', refs: () => [{ connector: 'shared_salesforce', connectionName: C.dcSalesforce }] },
+      { name: 'dc-flow-freigabe', display: 'Neuer Freigabe-Flow', state: 'Started', refs: () => [{ connector: 'shared_sharepoint', connectionName: 'shared-sharepoint-fremd-0003' }] },
+      { name: 'dc-flow-leer', display: 'Testflow ohne Verbindungen', state: 'Stopped', refs: () => [] }
+    ]
+  }
+};
+
+// ---------- Environments (aus dem CoE der Vorschau) ----------
+interface IEnvInfo { name: string; display: string; host: string; scenario?: IScenario }
+let envCache: { [envName: string]: IEnvInfo } | undefined;
+
+function envs(): { [envName: string]: IEnvInfo } {
+  if (!envCache) {
+    const map: { [envName: string]: IEnvInfo } = {};
+    const coe = DATABASES.filter(d => d.host === COE_HOST)[0];
+    (coe ? coe.tables.admin_environment.rows : []).forEach(e => {
+      const name = String(e.admin_environmentname || '');
+      const display = String(e.admin_displayname || '');
+      if (name) {
+        map[name.toLowerCase()] = {
+          name, display, host: String(e.admin_environmentcdsinstanceurl || '').replace(/^https:\/\//, '').replace(/\/$/, '').toLowerCase(), scenario: SCENARIOS[display]
+        };
+      }
+    });
+    envCache = map;
+  }
+  return envCache;
+}
+
+const envOf = (seg: string): IEnvInfo | undefined => envs()[decodeURIComponent(seg).toLowerCase()];
+
+// ---------- Contoso (default): Flows aus dem CoE ----------
+interface ICoeFlow { name: string; display: string; state: string; created: string; modified: string; conns: string[] }
+let coeFlowCache: { [envName: string]: { list: ICoeFlow[]; changed: string; viaConnector: string } } = {};
+
+function coeFlows(env: IEnvInfo): { list: ICoeFlow[]; changed: string; viaConnector: string } {
+  const key = env.name.toLowerCase();
+  if (!coeFlowCache[key]) {
+    const coe = DATABASES.filter(d => d.host === COE_HOST)[0];
+    const list: ICoeFlow[] = (coe ? coe.tables.admin_flow.rows : [])
+      .filter(f => String(f.admin_flowenvironmentid || '').toLowerCase() === key && f.admin_flowdeleted !== true)
+      .map(f => ({
+        name: String(f.admin_flowidstring || f.admin_flowid), display: String(f.admin_displayname || ''), state: String(f.admin_flowstate || 'Started'),
+        created: String(f.admin_flowcreatedon || ''), modified: String(f.admin_flowmodifiedon || ''),
+        conns: String(f.admin_flowconnections || '').split(',').map(s => s.trim()).filter(s => !!s)
+      }))
+      .sort((a, b) => (a.name < b.name ? -1 : 1));
+    // (d) seit dem CoE-Sync geändert: verwendet jetzt zusätzlich Adobe PDF; (c) CoE-Flow mit 1DocStop verwendet „Rechnungen“
+    const changed = list.filter(f => f.conns.indexOf('shared_adobepdfservices') < 0 && Date.now() - Date.parse(f.modified) > 30 * DAY)[0];
+    const via = list.filter(f => f !== changed && f.conns.indexOf('shared_1docstop') >= 0)[0];
+    coeFlowCache[key] = { list, changed: changed ? changed.name : '', viaConnector: via ? via.name : '' };
+  }
+  return coeFlowCache[key];
+}
+
+/** Flows eines Environments wie die Admin-Liste (ohne Verbindungen) */
+function flowsOf(env: IEnvInfo): { name: string; display: string; state: string; modified: string; created: string }[] {
+  const sc = env.scenario;
+  if (!sc) {
+    return [];
+  }
+  const own = sc.flows.map(f => ({ name: f.name, display: f.display, state: f.state, modified: iso(5), created: iso(400) }));
+  if (!sc.coeFlows) {
+    return own;
+  }
+  const c = coeFlows(env);
+  return c.list.map(f => ({ name: f.name, display: f.display, state: f.state, created: f.created, modified: f.name === c.changed ? iso(1) : f.modified })).concat(own);
+}
+
+function flowRefs(env: IEnvInfo, flowName: string): { refs: IFlowRef[]; array: boolean } | undefined {
+  const sc = env.scenario;
+  if (!sc) {
+    return undefined;
+  }
+  const own = sc.flows.filter(f => f.name.toLowerCase() === flowName.toLowerCase())[0];
+  if (own) {
+    return own.gone ? undefined : { refs: own.refs(), array: !!own.array };
+  }
+  if (!sc.coeFlows) {
+    return undefined;
+  }
+  const c = coeFlows(env);
+  const f = c.list.filter(x => x.name.toLowerCase() === flowName.toLowerCase())[0];
+  if (!f) {
+    return undefined;
+  }
+  // Verbindungen anderer Personen – nur die Fälle (c) und (d) verwenden Verbindungen aus der Liste
+  const refs: IFlowRef[] = f.conns.map(cn => ({
+    connector: cn,
+    connectionName: f.name === c.viaConnector && cn === 'shared_1docstop' ? C.dcDocStop : `coe-${f.name.slice(0, 8)}-${cn.replace(/^shared_/, '')}`
+  }));
+  if (f.name === c.changed) {
+    refs.push({ connector: 'shared_adobepdfservices', connectionName: C.dcAdobe });
+  }
+  return { refs, array: false };
+}
+
+// ---------- gelöschte Verbindungen (je Sitzung) ----------
+const deleted: { [key: string]: true } = {};
+const delKey = (env: IEnvInfo, name: string): string => `${env.name.toLowerCase()}|${name.toLowerCase()}`;
+
+function connsOf(env: IEnvInfo): IMockConn[] {
+  return env.scenario ? env.scenario.conns().filter(c => !deleted[delKey(env, c.name)]) : [];
+}
+
+function apiConn(env: IEnvInfo, c: IMockConn): unknown {
+  return {
+    name: c.name,
+    id: `/providers/Microsoft.PowerApps/scopes/admin/environments/${env.name}/apis/${c.connector}/connections/${c.name}`,
+    type: 'Microsoft.PowerApps/scopes/admin/environments/apis/connections',
+    properties: {
+      apiId: `${API}${c.connector}`,
+      displayName: c.display,
+      statuses: c.error ? [{ status: 'Error', target: 'token', error: { code: 'Unauthorized', message: c.error } }] : [{ status: 'Connected' }],
+      createdBy: { id: '6d1c3b2a-0000-4000-8000-0000000000c1', displayName: c.by, email: c.upn, type: 'User', userPrincipalName: c.upn },
+      createdTime: iso(c.created),
+      lastModifiedTime: iso(c.modified),
+      environment: { id: `/providers/Microsoft.PowerApps/environments/${env.name}`, name: env.name }
+    }
+  };
+}
+
+const appRefs = (list: string[]): { [k: string]: unknown } => {
+  const out: { [k: string]: unknown } = {};
+  list.forEach((c, i) => { out[`ref${i}`] = { id: `/providers/microsoft.powerapps/apis/${c}`, displayName: c.replace(/^shared_/, ''), isCustomApiConnection: false }; });
+  return out;
+};
+
+function apiFlowRefs(refs: IFlowRef[], array: boolean): unknown {
+  const items = refs.map(r => {
+    const o: { [k: string]: unknown } = { id: `${API}${r.connector}`, displayName: r.connector.replace(/^shared_/, '') };
+    if (r.connectionName) { o.connectionName = r.connectionName; }
+    if (r.logical) { o.connectionReferenceLogicalName = r.logical; }
+    if (r.source === 'Invoker') { o.runtimeSource = 'Invoker'; } else { o.source = 'Embedded'; }
+    return o;
+  });
+  if (array) {
+    return items;
+  }
+  const map: { [k: string]: unknown } = {};
+  items.forEach((o, i) => { map[`${refs[i].connector}${i ? `_${i}` : ''}`] = o; });
+  return map;
+}
+
+/** Seite einer Liste mit nextLink (skip im Parameter $skiptoken) */
+function page<T>(url: URL, all: T[], size: number): IMockResponse {
+  const skip = Number(url.searchParams.get('$skiptoken') || 0);
+  const body: { value: T[]; nextLink?: string } = { value: all.slice(skip, skip + size) };
+  if (skip + size < all.length) {
+    const next = new URL(url.toString());
+    next.searchParams.set('$skiptoken', String(skip + size));
+    body.nextLink = next.toString();
+  }
+  return respond(200, body);
+}
+
+// ---------- Routen ----------
+const R_CONNS = /^\/providers\/Microsoft\.PowerApps\/scopes\/admin\/environments\/([^/]+)\/connections$/i;
+const R_DELETE = /^\/providers\/Microsoft\.PowerApps\/scopes\/admin\/environments\/([^/]+)\/apis\/([^/]+)\/connections\/([^/]+)$/i;
+const R_APPS = /^\/providers\/Microsoft\.PowerApps\/scopes\/admin\/environments\/([^/]+)\/apps$/i;
+const R_APP = /^\/providers\/Microsoft\.PowerApps\/scopes\/admin\/environments\/([^/]+)\/apps\/([^/]+)$/i;
+const R_FLOWS = /^\/providers\/Microsoft\.ProcessSimple\/scopes\/admin\/environments\/([^/]+)\/(v2\/)?flows$/i;
+const R_FLOW = /^\/providers\/Microsoft\.ProcessSimple\/scopes\/admin\/environments\/([^/]+)\/flows\/([^/]+)$/i;
+
+/** Gehört der Aufruf zu den Verbindungen (dann beantwortet ihn mockConnCall)? */
+export function connRoute(method: string, url: string): boolean {
+  let u: URL;
+  try {
+    u = new URL(url);
+  } catch {
+    return false;
+  }
+  const p = u.pathname;
+  if (method === 'GET' && (R_CONNS.test(p) || R_APPS.test(p) || R_FLOWS.test(p))) {
+    return true;
+  }
+  if (method === 'DELETE' && R_DELETE.test(p)) {
+    return true;
+  }
+  if (method === 'GET') {
+    const a = R_APP.exec(p);
+    if (a) {
+      const env = envOf(a[1]);
+      return !!env && !!env.scenario && env.scenario.apps.some(x => x.name.toLowerCase() === decodeURIComponent(a[2]).toLowerCase());
+    }
+    const f = R_FLOW.exec(p);
+    if (f) {
+      const env = envOf(f[1]);
+      return !!env && !!env.scenario;
+    }
+  }
+  return false;
+}
+
+/** Antwort auf einen Aufruf, für den connRoute() true liefert. */
+export function mockConnCall(method: string, url: string): IMockResponse {
+  const u = new URL(url);
+  const p = u.pathname;
+  const notFound = (what: string): IMockResponse => respond(404, { error: { code: 'NotFound', message: `${what} wurde nicht gefunden.` } });
+
+  const del = method === 'DELETE' ? R_DELETE.exec(p) : null;
+  if (del) {
+    const env = envOf(del[1]);
+    if (w.__coeConnDeleteDeny === 'forbidden') {
+      return respond(403, { error: { code: 'Forbidden', message: 'The caller does not have permission to delete this connection (Power Platform Administrator role required).' } });
+    }
+    const name = decodeURIComponent(del[3]);
+    const c = env ? connsOf(env).filter(x => x.name.toLowerCase() === name.toLowerCase())[0] : undefined;
+    if (!env || !c || c.connector.toLowerCase() !== decodeURIComponent(del[2]).toLowerCase() || c.name === C.hrDocuSign) {
+      if (env && c) {
+        deleted[delKey(env, c.name)] = true; // DocuSign: war schon weg (jemand anderes hat gelöscht)
+      }
+      return notFound(`Die Verbindung „${name}“`);
+    }
+    deleted[delKey(env, c.name)] = true;
+    return respond(204);
+  }
+
+  const lc = R_CONNS.exec(p);
+  if (lc) {
+    const env = envOf(lc[1]);
+    if (!env) {
+      return notFound('Das Environment');
+    }
+    const all = connsOf(env).map(c => apiConn(env, c));
+    if (env.scenario && env.scenario.pageSize) {
+      return page(u, all, env.scenario.pageSize);
+    }
+    return respond(200, { value: all });
+  }
+
+  const la = R_APPS.exec(p);
+  if (la) {
+    const env = envOf(la[1]);
+    const apps = env && env.scenario ? env.scenario.apps : [];
+    return respond(200, {
+      value: apps.map(a => ({
+        name: a.name,
+        properties: a.refs ? { displayName: a.display, appType: a.appType || 'ClassicCanvasApp', connectionReferences: appRefs(a.refs) } : { displayName: a.display, appType: a.appType || 'ClassicCanvasApp' }
+      }))
+    });
+  }
+
+  const ga = R_APP.exec(p);
+  if (ga) {
+    const env = envOf(ga[1]);
+    const a = env && env.scenario ? env.scenario.apps.filter(x => x.name.toLowerCase() === decodeURIComponent(ga[2]).toLowerCase())[0] : undefined;
+    if (!a) {
+      return notFound('Die App');
+    }
+    const refs = a.refs || a.single;
+    return respond(200, { name: a.name, properties: refs ? { displayName: a.display, connectionReferences: appRefs(refs) } : { displayName: a.display } });
+  }
+
+  const lf = R_FLOWS.exec(p);
+  if (lf) {
+    const env = envOf(lf[1]);
+    if (env && env.scenario && env.scenario.flowListStatus) {
+      return respond(env.scenario.flowListStatus, { error: { code: 'InternalServerError', message: 'Die Flow-Liste ist vorübergehend nicht verfügbar.' } });
+    }
+    const list = env ? flowsOf(env).map(f => ({
+      name: f.name, id: `/providers/Microsoft.ProcessSimple/environments/${env.name}/flows/${f.name}`,
+      properties: { displayName: f.display, state: f.state, createdTime: f.created, lastModifiedTime: f.modified }
+    })) : [];
+    return page(u, list, 1000);
+  }
+
+  const gf = R_FLOW.exec(p);
+  if (gf) {
+    const env = envOf(gf[1]);
+    const name = decodeURIComponent(gf[2]);
+    const r = env ? flowRefs(env, name) : undefined;
+    if (!env || !r) {
+      return notFound(`Der Flow „${name}“`);
+    }
+    const f = flowsOf(env).filter(x => x.name.toLowerCase() === name.toLowerCase())[0];
+    return respond(200, {
+      name,
+      properties: {
+        displayName: f ? f.display : name, state: f ? f.state : 'Started', lastModifiedTime: f ? f.modified : iso(5),
+        connectionReferences: apiFlowRefs(r.refs, r.array)
+      }
+    });
+  }
+  return notFound('Die Ressource');
+}
+
+// ---------- Dataverse je Environment ----------
+/** Leserecht auf Verbindungsreferenzen (RetrieveUserPrivilegeByPrivilegeName) – nur für die Fälle mit fehlenden Rechten, sonst undefined. */
+export function mockConnDataverse(url: string): Promise<IMockResponse> | undefined {
+  let u: URL;
+  try {
+    u = new URL(url);
+  } catch {
+    return undefined;
+  }
+  if (decodeURIComponent(u.pathname).indexOf('prvReadconnectionreference') < 0) {
+    return undefined;
+  }
+  const host = u.hostname.toLowerCase();
+  const env = Object.keys(envs()).map(k => envs()[k]).filter(e => e.host === host && !!e.scenario)[0];
+  const priv = env && env.scenario ? env.scenario.privilege : undefined;
+  if (!priv) {
+    return undefined;
+  }
+  return new Promise(resolve => setTimeout(() => resolve(priv === 'forbidden'
+    ? respond(403, { error: { code: '0x80040220', message: 'The user with SystemUserId=6d1c3b2a-0000-4000-8000-00000000c0e0 in OrganizationContext is not a member of the organization.' } })
+    : respond(200, { RolePrivileges: [{ Depth: 'Basic', PrivilegeId: '00000000-0000-4000-8000-0000000000ab', BusinessUnitId: '6d1c3b2a-0000-4000-8000-0000000000b0', PrivilegeName: 'prvReadconnectionreference' }] })), 120));
+}
+
+let seeded = false;
+
+function refTable(rows: Record<string, unknown>[]): ITableDef {
+  return {
+    logicalName: 'connectionreference', entitySet: 'connectionreferences', displayName: 'Verbindungsreferenz',
+    primaryId: 'connectionreferenceid', primaryName: 'connectionreferencelogicalname',
+    attrs: [
+      { name: 'connectionreferenceid', type: 'Uniqueidentifier', label: 'Verbindungsreferenz' },
+      { name: 'connectionreferencelogicalname', type: 'String', label: 'Logischer Name' },
+      { name: 'connectionreferencedisplayname', type: 'String', label: 'Anzeigename' },
+      { name: 'connectionid', type: 'String', label: 'Verbindungs-ID' },
+      { name: 'connectorid', type: 'String', label: 'Connector-ID' }
+    ],
+    rows
+  };
+}
+
+function seedHost(d: IDatabase): void {
+  if (d.tables.connectionreference) {
+    return;
+  }
+  const env = Object.keys(envs()).map(k => envs()[k]).filter(e => e.host === d.host.toLowerCase() && !!e.scenario && !e.scenario.privilege)[0];
+  if (!env || !env.scenario) {
+    return;
+  }
+  d.tables.connectionreference = refTable((env.scenario.dvRefs || []).map((r, i) => ({
+    connectionreferenceid: `7c0e${String(i).padStart(4, '0')}-0000-4000-8000-${d.host.length.toString(16).padStart(12, '0')}`,
+    connectionreferencelogicalname: r.logical,
+    connectionreferencedisplayname: r.logical,
+    connectionid: r.connection,
+    connectorid: `${API}${r.connector}`
+  })));
+}
+
+/**
+ * Einhänge-Punkt in envDb (data.ts): legt die Tabelle „Verbindungsreferenz“ in den Environments der Fälle an. Beim ersten Aufruf
+ * für alle Fälle (nicht jedes Environment läuft durch envDb), danach für das übergebene Environment.
+ */
+export function seedConnectionReferences(d: IDatabase): void {
+  if (!seeded) {
+    seeded = true;
+    DATABASES.forEach(seedHost);
+  }
+  seedHost(d);
+}
+
+/** Für Tests der Vorschau: Fälle zurücksetzen */
+export function resetConnMock(): void {
+  Object.keys(deleted).forEach(k => { delete deleted[k]; });
+  coeFlowCache = {};
+  envCache = undefined;
+}

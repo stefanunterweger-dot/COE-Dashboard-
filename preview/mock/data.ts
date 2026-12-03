@@ -889,6 +889,7 @@ export const DATABASES: IDatabase[] = [
   ])
 ];
 
+import { seedConnectionReferences } from './connections'; // Verbindungen (1.24.0): Tabelle „Verbindungsreferenz“ je Environment
 // ---------- Inhalt der Solutions (CoE-N:N + Systemtabellen im jeweiligen Environment) ----------
 // Eigener Zufallsgenerator, damit die übrigen Beispieldaten unverändert bleiben.
 (function seedSolutionContents(): void {
@@ -931,6 +932,7 @@ export const DATABASES: IDatabase[] = [
       add(table('bot', 'bots', 'Copilot', 'botid', 'name', [A('name', 'String', 'Name'), A('statecode', 'Integer', 'Status')], []));
       add(table('powerpagesite', 'powerpagesites', 'Power Pages-Site', 'powerpagesiteid', 'name', [A('name', 'String', 'Name')], []));
     }
+    seedConnectionReferences(d);
     return d;
   };
   const appsByEnv: { [id: string]: Record<string, unknown>[] } = {};

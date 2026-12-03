@@ -1063,6 +1063,27 @@ export class DirectActionService {
         return { text: `Tenant-Einstellung geändert: ${req.targetName || `${path} = ${value}`}. Gilt sofort für den ganzen Tenant.`, note: '' };
       }
 
+      case 'conndelete': {
+        // Verbindung löschen – ob sie noch verwendet wird, prüft die Ansicht „Verbindungen“ unmittelbar vorher live (Microsoft verweigert nichts)
+        if (req.resourceType !== 'connection') {
+          break;
+        }
+        const connector = String((req.param && req.param.connector) || req.targetName || '');
+        const connection = String((req.param && req.param.connection) || req.resourceId || '');
+        if (!/^[A-Za-z0-9_.-]+$/.test(connector) || !/^[A-Za-z0-9_.-]+$/.test(connection)) {
+          throw new DirectActionError('rejected', 'Connector oder Name der Verbindung ist ungültig – nicht gelöscht.');
+        }
+        try {
+          await this.call(POWERAPPS_RESOURCE, 'DELETE', `${POWERAPPS_ADMIN}/${env}/apis/${connector}/connections/${connection}?${v2016}`);
+        } catch (e) {
+          if (e instanceof DirectActionError && e.kind === 'notFound') {
+            return { text: 'Die Verbindung war bereits gelöscht.', note: '' };
+          }
+          throw e;
+        }
+        return { text: `Die Verbindung „${req.resourceName || connection}“ (Connector ${connector}) wurde gelöscht.`, note: '' };
+      }
+
       default:
         throw new DirectActionError('rejected', 'Diese Aktion führt der Flow „CoE Cockpit | Aktion ausführen“ aus.');
     }

@@ -6,6 +6,7 @@ import { adminConsentError, mockAdminCall } from '../mock/adminapi';
 import { mockGraphGet, mockGraphPost } from '../mock/graph';
 import { mockSharePoint } from '../mock/sharepoint';
 import { mockPpApiGet, ppApiConsentError } from '../mock/ppapi';
+import { mockConnDataverse } from '../mock/connections';
 
 export type HttpClientResponse = IMockResponse;
 
@@ -17,6 +18,12 @@ export class AadHttpClient {
       const consent = ppApiConsentError();
       return consent ? Promise.reject(consent) : mockPpApiGet(url);
     }
+    // --- Verbindungen (1.24.0): Leserecht auf Verbindungsreferenzen in einzelnen Environments verweigert bzw. eingeschränkt ---
+    const connDv = mockConnDataverse(url);
+    if (connDv) {
+      return connDv;
+    }
+    // --- Ende Verbindungen ---
     return mockGet(url, (options && options.headers) || {});
   }
   public post(url: string, _config: unknown, options?: { headers?: { [k: string]: string }; body?: string }): Promise<HttpClientResponse> {

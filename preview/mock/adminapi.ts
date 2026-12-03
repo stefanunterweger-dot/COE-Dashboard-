@@ -1,6 +1,7 @@
 /* Simulierte Admin-Schnittstellen für direkte Aktionen: Power Apps (api.powerapps.com), Power Automate (api.flow.microsoft.com)
    und die schreibenden Environment-Aufrufe der Power Platform API. Jeder Aufruf wird in window.__coeAdminCalls festgehalten. */
 import { IMockResponse } from './odata';
+import { connRoute, mockConnCall } from './connections';
 
 interface IAdminWindow {
   /** 'forbidden' = Rolle nicht aktiv, 'consent' = Berechtigung für SharePoint fehlt, 'busy' = anderer Vorgang läuft (PPAPI) */
@@ -37,6 +38,8 @@ const ROUTES: RegExp[] = [
 ];
 
 export function mockAdminCall(method: string, url: string, body?: string): Promise<IMockResponse> {
+  // Verbindungen (Listen, Flow-Details, Löschen): eigene Routen in connections.ts, kurze Antwortzeit (viele Einzelabrufe)
+  const conn = connRoute(method, url);
   return new Promise(resolve => setTimeout(() => {
     const u = new URL(url);
     const parsed = body ? JSON.parse(body) as unknown : undefined;
@@ -51,6 +54,10 @@ export function mockAdminCall(method: string, url: string, body?: string): Promi
     }
     if (w.__coeAdminDeny === 'busy' && /powerplatform/.test(u.hostname)) {
       resolve(respond(400, { error: { code: 'EnvironmentLifecycleOperationInProgress', message: 'There is an active lifecycle operation on this environment.' } }));
+      return;
+    }
+    if (conn) {
+      resolve(mockConnCall(method, url));
       return;
     }
     if (!ROUTES.some(r => r.test(u.pathname))) {
@@ -72,5 +79,5 @@ export function mockAdminCall(method: string, url: string, body?: string): Promi
       return;
     }
     resolve(respond(method === 'DELETE' ? 204 : 200, method === 'DELETE' ? undefined : { put: [] }));
-  }, 260));
+  }, conn ? 25 : 260));
 }
