@@ -1036,6 +1036,40 @@ export class DataverseService {
       await new Promise(resolve => setTimeout(resolve, wait));
     }
   }
+
+  /**
+   * POST auf eine Aktion bzw. ein Entity-Set relativ zur Web API (z. B. „UninstallSolutionAsync“) und Antwort als JSON.
+   * 204 (keine Antwort) liefert ein leeres Objekt. Keine Wiederholung bei 502/503/504 (eine Aktion könnte sonst doppelt laufen).
+   * Nur relative Pfade – das Token dieses Environments geht nie an einen anderen Host.
+   */
+  public async post<T>(path: string, body: unknown): Promise<T> {
+    const url = this.baseUrl + API_PATH + path.replace(/^\/+/, '');
+    return this._send(url, 'POST', {
+      headers: {
+        'Accept': 'application/json',
+        'Content-Type': 'application/json',
+        'OData-MaxVersion': '4.0',
+        'OData-Version': '4.0'
+      },
+      body: JSON.stringify(body === undefined ? {} : body)
+    }, async res => {
+      if (!res.ok) {
+        throw await toError(res);
+      }
+      if (res.status === 204) {
+        return {} as T;
+      }
+      const text = await res.text().catch(() => '');
+      if (!text) {
+        return {} as T;
+      }
+      try {
+        return JSON.parse(text) as T;
+      } catch {
+        return {} as T;
+      }
+    });
+  }
 }
 
 function labelOf(label?: ILabel): string {

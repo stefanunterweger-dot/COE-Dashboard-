@@ -53,7 +53,8 @@ const APP_TABLE: ITableConfig = {
   ]
 };
 /** Spalten, die ältere CoE-Versionen nicht haben – ihr Fehlen ist kein Hinweis wert. */
-const OPTIONAL = ['admin_appisquarantined', 'admin_quarantineapp', 'admin_solutiondisplayname', 'admin_solutionenvtguid', 'admin_solutionenvtobjectguidstring'];
+const OPTIONAL = ['admin_appisquarantined', 'admin_quarantineapp', 'admin_solutiondisplayname', 'admin_solutionenvtguid', 'admin_solutionenvtobjectguidstring',
+  'admin_solutionmodifiedon', 'admin_solutioninstalledon'];
 
 const SOLUTION_TABLE: ITableConfig = {
   key: '_orphan_solutions', title: 'Verwaiste Solutions', logicalName: 'admin_solution', icon: 'Package', strictFilter: true,
@@ -67,7 +68,9 @@ const SOLUTION_TABLE: ITableConfig = {
     { field: 'admin_solutionismanaged', label: 'Verwaltet', type: 'boolean' },
     { field: 'admin_solutionenvtguid', label: 'Solution-ID', type: 'text' },
     { field: 'admin_solutionenvtobjectguidstring', label: 'Solution-Objekt', type: 'text' },
-    { field: 'modifiedon', label: 'Geändert', type: 'date' }
+    // echte Änderung der Solution im Environment – nicht „modifiedon“ der CoE-Zeile (die ändert jeder Inventarlauf)
+    { field: 'admin_solutionmodifiedon', label: 'Geändert', type: 'date' },
+    { field: 'admin_solutioninstalledon', label: 'Installiert', type: 'date' }
   ]
 };
 const DEPARTED_TABLE: ITableConfig = {
@@ -81,7 +84,7 @@ const ENV_URLS: ITableConfig = {
   columns: [{ field: 'admin_displayname', label: 'Name', type: 'title' }, { field: 'admin_environmentcdsinstanceurl', label: 'Dataverse', type: 'url' }]
 };
 /** System- und Microsoft-Solutions gehören zu keinem Maker – nie als verwaist zeigen. */
-const SYSTEM_SOLUTIONS = /^(default|active|basic|system|crmservicesolution)$|^msdyn|^msft/i;
+export const SYSTEM_SOLUTIONS = /^(default|active|basic|system|crmservicesolution)$|^msdyn|^msft/i;
 
 const FLOW_TABLE: ITableConfig = {
   key: '_orphan_flows', title: 'Verwaiste Flows', logicalName: 'admin_flow', icon: 'Flow', strictFilter: true,
@@ -159,7 +162,7 @@ export async function loadOrphans(service: DataverseService, maxRecords: number)
         name: displayValue(r, 'admin_solutiondisplayname') || displayValue(r, 'admin_name'), environment: displayValue(r, '_admin_solutionenvironment_value'),
         environmentId: envId, ownerId: owner,
         ownerName: displayValue(r, '_admin_solutioncreator_value') || gone[owner] || `Objekt-ID ${owner}`,
-        last: rawValue(r, 'modifiedon'), inSolution: undefined, state: ''
+        last: rawValue(r, 'admin_solutionmodifiedon') || rawValue(r, 'admin_solutioninstalledon'), inSolution: undefined, state: ''
       });
     });
     warnings.push(...departed.warnings, ...solutions.warnings, ...envs.warnings);

@@ -1,10 +1,36 @@
 import * as React from 'react';
 import { AadHttpClientFactory, AadTokenProviderFactory } from '@microsoft/sp-http';
-import { IActionItem } from '../models/actions';
+import { Icon } from '@fluentui/react/lib/Icon';
+import { SearchBox } from '@fluentui/react/lib/SearchBox';
+import { DefaultButton, PrimaryButton } from '@fluentui/react/lib/Button';
+import { Dialog, DialogFooter, DialogType } from '@fluentui/react/lib/Dialog';
+import { TextField } from '@fluentui/react/lib/TextField';
+import { Dropdown, IDropdownOption } from '@fluentui/react/lib/Dropdown';
+import { MessageBar, MessageBarType } from '@fluentui/react/lib/MessageBar';
+import { ProgressIndicator } from '@fluentui/react/lib/ProgressIndicator';
+import { Link } from '@fluentui/react/lib/Link';
+import styles from './CoeCockpit.module.scss';
+import { Pill } from './Cells';
+import { IColumn, SortTable, Tile } from './CopilotCreditsView';
+import { ACTION_TIMING } from './ActionDialog';
+import { hasOpenRequest, IActionItem, IActionRequest, logResourceId } from '../models/actions';
+import {
+  creatorLabel, evaluateUsage, ISolCandidate, ISolCleanupData, IUsageResult, loadSolutionCandidates, REASON_LABEL, REASON_SHORT, SOL_REASONS, SolReason, SolUsage, USAGE_LABEL
+} from '../models/solutionCleanup';
+import { executePurge, IPurgeContext, IPurgeOutcome, IPurgePlan, planSummary, previewPurge } from '../models/solutionPurge';
 import { ActionService } from '../services/ActionService';
 import { DataverseService } from '../services/DataverseService';
 import { DirectActionService } from '../services/DirectActionService';
+import { refreshActionTokens, runLoggedAction } from '../services/actionRunner';
+import { checkAdminRole, RoleState } from '../services/RoleCheckService';
+import { PIM_URL, PPAPI_RESOURCE } from '../services/PowerPlatformApiService';
+import { downloadText, formatDate, formatNumber } from '../utils/format';
 
+/**
+ * „Solutions ohne gültigen Besitzer“ (aus der Solutions-Tabelle): Kandidaten aus dem CoE – Ersteller unbekannt, gelöscht oder deaktiviert
+ * bzw. eingetragener Besitzer ungültig – mit Nutzungseinschätzung (Monate ohne Nutzung, Einstellung). Ungenutzte lassen sich gesamt löschen
+ * (inkl. Inhalt): Live-Vorschau je Solution, Bestätigung, Ausführung mit Protokoll (Aktion „solpurge“).
+ */
 export interface ISolutionCleanupViewProps {
   /** CoE-Dataverse (Kandidaten, Nutzung, Environments) */
   service: DataverseService;
@@ -29,4 +55,569 @@ export interface ISolutionCleanupViewProps {
   onBack: () => void;
 }
 
-export const SolutionCleanupView: React.FC<ISolutionCleanupViewProps> = () => <div data-solution-cleanup="1" />;
+const PAGE = 300;
+/** Höchstens so viele Solutions je Lauf */
+const MAX_RUN = 25;
+type TileFilter = 'all' | SolUsage;
+interface IDone { status: IPurgeOutcome['status']; text: string }
+const USAGE_TONE: { [u in SolUsage]: 'success' | 'warning' | 'neutral' } = { unused: 'warning', recent: 'success', unclear: 'neutral' };
+
+export const SolutionCleanupView: React.FC<ISolutionCleanupViewProps> = props => {
+  const [data, setData] = React.useState<ISolCleanupData | undefined>(undefined);
+  const [error, setError] = React.useState<string>('');
+  const [loading, setLoading] = React.useState<boolean>(true);
+  const [progress, setProgress] = React.useState<string>('');
+  const [tile, setTile] = React.useState<TileFilter>('unused');
+  const [reason, setReason] = React.useState<SolReason | ''>('');
+  const [envFilter, setEnvFilter] = React.useState<string>('');
+  const [search, setSearch] = React.useState<string>('');
+  const [selected, setSelected] = React.useState<{ [id: string]: true }>({});
+  const [done, setDone] = React.useState<{ [id: string]: IDone }>({});
+  const [limit, setLimit] = React.useState<number>(PAGE);
+  const [batch, setBatch] = React.useState<ISolCandidate[] | undefined>(undefined);
+
+  const load = (): void => {
+    setLoading(true);
+    setError('');
+    setProgress('');
+    loadSolutionCandidates(props.service, props.maxRecords, setProgress).then(
+      d => {
+        setData(d);
+        setEnvFilter(f => (f && !d.items.some(i => i.envCoeId === f) ? '' : f));
+        setSelected(prev => {
+          const n: { [id: string]: true } = {};
+          d.items.forEach(i => { if (prev[i.coeId]) { n[i.coeId] = true; } });
+          return n;
+        });
+        setLoading(false);
+      },
+      (e: unknown) => { setError(e instanceof Error ? e.message : String(e)); setLoading(false); }
+    );
+  };
+  React.useEffect(() => { load(); }, [props.service, props.reloadKey]);
+  React.useEffect(() => { setLimit(PAGE); }, [search, tile, reason, envFilter]);
+
+  const items = React.useMemo(() => (data ? data.items : []), [data]);
+  /** Nutzung je Solution (rechnet bei geänderter Einstellung „Monate ohne Nutzung“ ohne Neuladen neu) */
+  const usage = React.useMemo(() => {
+    const m: { [id: string]: IUsageResult } = {};
+    items.forEach(i => { m[i.coeId] = evaluateUsage(i, props.inactiveMonths, data ? data.launchesTracked : undefined); });
+    return m;
+  }, [items, props.inactiveMonths, data]);
+  const months = props.inactiveMonths;
+  const q = search.trim().toLowerCase();
+  const haystack = React.useMemo(() => items.map(i => `${i.displayName} ${i.uniqueName} ${i.envName} ${creatorLabel(i)} ${i.creator ? i.creator.upn : ''} ${i.publisher}`.toLowerCase()), [items]);
+  const base = React.useMemo(() => items.filter((i, n) => (!reason || i.reasons.indexOf(reason) >= 0)
+    && (!envFilter || i.envCoeId === envFilter) && (!q || haystack[n].indexOf(q) >= 0)), [items, haystack, reason, envFilter, q]);
+  const visible = React.useMemo(() => base.filter(i => tile === 'all' || usage[i.coeId].usage === tile), [base, tile, usage]);
+  const count = (u: SolUsage): number => base.filter(i => usage[i.coeId].usage === u).length;
+
+  const openFor = (i: ISolCandidate): boolean => hasOpenRequest(props.openActions, logResourceId(i.envSolutionId));
+  const finished = (i: ISolCandidate): boolean => !!done[i.coeId] && done[i.coeId].status === 'Erledigt';
+  const whyNot = (i: ISolCandidate): string => {
+    if (!props.canAct) {
+      return props.actHint || 'Keine Berechtigung für Aktionen.';
+    }
+    if (!props.actions) {
+      return 'Das Aktionsprotokoll ist nicht erreichbar.';
+    }
+    if (finished(i)) {
+      return 'Bereits gelöscht.';
+    }
+    if (i.blocked) {
+      return i.blocked;
+    }
+    if (usage[i.coeId].usage !== 'unused') {
+      return `Nur ungenutzte Solutions lassen sich löschen – ${usage[i.coeId].text}`;
+    }
+    if (openFor(i)) {
+      return 'Für diese Solution läuft bereits ein Auftrag (Aktionsprotokoll).';
+    }
+    return '';
+  };
+  const selectable = (i: ISolCandidate): boolean => !whyNot(i);
+  const selectedItems = visible.filter(i => selected[i.coeId] && selectable(i));
+  const selectableVisible = visible.filter(selectable);
+  const allSelected = selectableVisible.length > 0 && selectableVisible.slice(0, MAX_RUN).every(i => selected[i.coeId]);
+
+  const envCounts = React.useMemo(() => {
+    const m: { [id: string]: { name: string; n: number } } = {};
+    items.forEach(i => {
+      m[i.envCoeId] = m[i.envCoeId] || { name: i.envName, n: 0 };
+      m[i.envCoeId].n++;
+    });
+    return m;
+  }, [items]);
+  const envIds = Object.keys(envCounts).filter(Boolean);
+  const envOptions: IDropdownOption[] = [{ key: '', text: `Alle Environments (${formatNumber(envIds.length)})` }].concat(envIds
+    .sort((a, b) => envCounts[a].name.localeCompare(envCounts[b].name, 'de'))
+    .map(id => ({ key: id, text: `${envCounts[id].name} (${formatNumber(envCounts[id].n)})` })));
+
+  const toggleAll = (): void => {
+    setSelected(prev => {
+      const next = { ...prev };
+      if (allSelected) {
+        selectableVisible.forEach(i => { delete next[i.coeId]; });
+      } else {
+        selectableVisible.slice(0, MAX_RUN).forEach(i => { next[i.coeId] = true; });
+      }
+      return next;
+    });
+  };
+
+  const exportCsv = (): void => {
+    const esc = (v: string): string => (/[;"\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
+    const lines = ['Solution;Name;Environment;Grund;Ersteller;Typ;Zuletzt genutzt;Was;Apps;Flows;Status;Hinweise;Ergebnis'].concat(visible.map(i => {
+      const u = usage[i.coeId];
+      return [i.displayName, i.uniqueName, i.envName, i.reasons.map(r => REASON_LABEL[r]).join(', '), creatorLabel(i), i.managed ? 'Verwaltet' : 'Nicht verwaltet',
+        u.lastUsed ? formatDate(new Date(u.lastUsed)) : '', u.lastWhat, String(i.apps.length), String(i.flows.length), u.text, i.warnings.join(' '),
+        done[i.coeId] ? `${done[i.coeId].status}: ${done[i.coeId].text}` : ''].map(esc).join(';');
+    }));
+    downloadText(`Solutions ohne gültigen Besitzer_${new Date().toISOString().slice(0, 10)}.csv`, '﻿' + lines.join('\r\n'), 'text/csv;charset=utf-8');
+  };
+
+  const cols: IColumn<ISolCandidate>[] = ([] as IColumn<ISolCandidate>[]).concat(props.canAct ? [{
+    key: 'sel', label: '', sort: (i: ISolCandidate) => (selected[i.coeId] ? 0 : 1),
+    render: (i: ISolCandidate) => (
+      <input type="checkbox" aria-label={`${i.displayName} auswählen`} disabled={!selectable(i)} checked={!!selected[i.coeId] && selectable(i)} title={whyNot(i) || undefined}
+        onClick={e => e.stopPropagation()}
+        onChange={() => setSelected(prev => { const n = { ...prev }; if (n[i.coeId]) { delete n[i.coeId]; } else { n[i.coeId] = true; } return n; })} />
+    )
+  }] : []).concat([
+    {
+      key: 'name', label: 'Solution', sort: i => i.displayName.toLowerCase(),
+      render: i => (
+        <span>
+          <button type="button" className={styles.linkButton} onClick={e => { e.stopPropagation(); props.onOpen('admin_solution', i.coeId); }}>{i.displayName || i.uniqueName}</button>
+          <br /><span className={styles.muted}>{i.uniqueName}</span>
+        </span>
+      )
+    },
+    { key: 'env', label: 'Environment', sort: i => i.envName.toLowerCase(), render: i => i.envName },
+    {
+      key: 'reason', label: 'Grund', sort: i => i.reasons.map(r => SOL_REASONS.indexOf(r)).join(''),
+      render: i => <span className={styles.ulChips}>{i.reasons.map(r => <Pill key={r} tone={r === 'nocreator' ? 'neutral' : 'serious'} title={REASON_LABEL[r]}>{REASON_SHORT[r]}</Pill>)}</span>
+    },
+    {
+      key: 'creator', label: 'Ersteller', sort: i => creatorLabel(i).toLowerCase(),
+      render: i => (
+        <span title={i.warnings.join(' ') || undefined} data-sol-warn={i.warnings.length ? '1' : undefined}>
+          {i.warnings.length > 0 && <Icon iconName="Warning" style={{ color: 'var(--coe-warning, #c19c00)', marginRight: 4 }} />}
+          {creatorLabel(i)}
+          {i.creator && i.creator.upn && i.creator.upn !== i.creator.name && <><br /><span className={styles.muted}>{i.creator.upn}</span></>}
+          {i.creator && i.creator.servicePrincipal && <><br /><span className={styles.muted}>Dienstprinzipal</span></>}
+        </span>
+      )
+    },
+    { key: 'type', label: 'Typ', sort: i => (i.managed ? 1 : 0), render: i => (i.managed ? 'Verwaltet' : 'Nicht verwaltet') },
+    {
+      key: 'last', label: 'Zuletzt genutzt', sort: i => usage[i.coeId].lastUsed,
+      render: i => {
+        const u = usage[i.coeId];
+        return u.lastUsed ? <span>{formatDate(new Date(u.lastUsed))}<br /><span className={styles.muted}>{u.lastWhat}</span></span> : <span className={styles.muted}>unbekannt</span>;
+      }
+    },
+    {
+      key: 'content', label: 'Inhalt laut CoE', sort: i => i.apps.length + i.flows.length,
+      render: i => (i.contentProblem ? <span className={styles.muted} title={i.contentProblem}>nicht lesbar</span>
+        : <span>{formatNumber(i.apps.length)} {i.apps.length === 1 ? 'App' : 'Apps'}, {formatNumber(i.flows.length)} {i.flows.length === 1 ? 'Flow' : 'Flows'}</span>)
+    },
+    {
+      key: 'status', label: 'Status', sort: i => `${usage[i.coeId].usage}${done[i.coeId] ? done[i.coeId].status : ''}`,
+      render: i => {
+        const u = usage[i.coeId];
+        const d = done[i.coeId];
+        return (
+          <span className={styles.ulChips}>
+            <Pill tone={USAGE_TONE[u.usage]} title={u.text}>{u.usage === 'unused' ? `> ${months} Monate ungenutzt` : USAGE_LABEL[u.usage]}</Pill>
+            {d && <Pill tone={d.status === 'Erledigt' ? 'success' : d.status === 'Abgelehnt' ? 'warning' : 'danger'} title={d.text}>{d.status === 'Erledigt' ? 'Gelöscht' : d.status}</Pill>}
+            {!d && openFor(i) && <Pill tone="info">Auftrag läuft</Pill>}
+          </span>
+        );
+      }
+    }
+  ]);
+
+  const narrowed = visible.length !== items.length;
+  const resetFilters = (): void => { setSearch(''); setReason(''); setEnvFilter(''); setTile('all'); };
+  const openRun = (): void => {
+    setBatch(selectedItems.slice(0, MAX_RUN));
+  };
+
+  return (
+    <div className={styles.ov} data-solution-cleanup="1">
+      <section className={`${styles.ovHero} ${styles.secHero}`}>
+        <div className={styles.ovHeroGlow} aria-hidden="true" />
+        <div className={styles.ovHeroMain}>
+          <div className={styles.ovHeroEyebrow}><Icon iconName="Package" /> Solutions · Bereinigung</div>
+          <div className={styles.secHeroTitle}>Solutions ohne gültigen Besitzer</div>
+          <div className={styles.ovHeroLabel}>
+            Solutions, deren Ersteller unbekannt, gelöscht oder deaktiviert ist bzw. deren eingetragener Besitzer ungültig ist – und die seit mehr als
+            {' '}{months} Monaten nicht genutzt wurden (Solution, Apps und Flows laut CoE). Ungenutzte lassen sich samt Inhalt löschen; das Cockpit prüft
+            vorher alles live im Environment.
+          </div>
+          <div className={styles.ovHeroChips}>
+            <button type="button" className={styles.ovHeroChip} onClick={props.onBack} data-sol-back="1"><Icon iconName="Back" /> Zurück zu allen Solutions</button>
+            <button type="button" className={styles.ovHeroChip} onClick={load} disabled={loading}><Icon iconName="Refresh" /> {loading ? 'Lädt …' : 'Aktualisieren'}</button>
+            {data && <span className={styles.ccStamp}>Stand: {formatDate(data.loadedAt, true)}</span>}
+          </div>
+        </div>
+      </section>
+      {error && <MessageBar messageBarType={MessageBarType.error} isMultiline={true}>Die Kandidaten konnten nicht geladen werden: {error}</MessageBar>}
+      {loading && !data && (
+        <div className={styles.ovCard}><div className={styles.ccLoading}><span className={styles.skeleton} style={{ width: '40%', height: 14 }} /><span className={styles.muted}>{progress || 'Wird aus dem CoE geladen …'}</span></div></div>
+      )}
+      {data && (
+        <>
+          <div className={styles.ccGrid}>
+            <Tile label="Alle Kandidaten" hint="Besitzer bzw. Ersteller ungültig" icon="Package" tone={styles.ovToneInfo} value={formatNumber(base.length)}
+              active={tile === 'all'} onClick={() => setTile('all')} />
+            <Tile label={`Seit > ${months} Monaten ungenutzt`} hint="löschbar nach Live-Prüfung" icon="Delete" tone={count('unused') ? styles.ovToneWarning : styles.ovToneGood}
+              value={formatNumber(count('unused'))} active={tile === 'unused'} onClick={() => setTile('unused')} />
+            <Tile label="Kürzlich genutzt" hint="nicht löschbar – Besitzer nachtragen" icon="Clock" tone={styles.ovToneInfo} value={formatNumber(count('recent'))}
+              active={tile === 'recent'} onClick={() => setTile('recent')} />
+            <Tile label="Nutzung unklar" hint="z. B. Flow eingeschaltet – nicht löschbar" icon="Unknown" tone={styles.ovToneInfo} value={formatNumber(count('unclear'))}
+              active={tile === 'unclear'} onClick={() => setTile('unclear')} />
+          </div>
+          <div className={styles.ccWarnings}>
+            <div className={styles.muted}><Icon iconName="Info" /> Die CoE-Daten sind bis zu ~7 Tage alt (Maker-Prüfung wöchentlich). Vor dem Löschen prüft das Cockpit jede Solution live im Environment.</div>
+            {data.hidden > 0 && (
+              <div className={styles.muted} data-sol-hidden={data.hidden}>
+                <Icon iconName="Hide3" /> {formatNumber(data.hidden)} System-, Microsoft- bzw. CoE-Solutions ausgeblendet (nie Kandidaten){data.hiddenNames.length ? `: ${data.hiddenNames.join(', ')}` : ''}.
+              </div>
+            )}
+            {data.ownerOverrides > 0 && (
+              <div className={styles.muted} data-sol-owner-override={data.ownerOverrides}>
+                <Icon iconName="Contact" /> {formatNumber(data.ownerOverrides)} {data.ownerOverrides === 1 ? 'Solution hat' : 'Solutions haben'} einen gültigen eingetragenen Besitzer – keine Kandidaten.
+              </div>
+            )}
+            {data.truncated && <div className={styles.muted}><Icon iconName="Info" /> Sehr viele Einträge – es wurden nur die ersten {formatNumber(props.maxRecords)} je Grund geladen.</div>}
+            {data.warnings.map((w, i) => <div key={i} className={styles.muted}><Icon iconName="Warning" /> {w}</div>)}
+          </div>
+
+          <section className={styles.ovCard}>
+            <div className={styles.toolbar}>
+              <SearchBox placeholder="Solution, Environment oder Person" value={search} onChange={(_e, v) => setSearch(v || '')} styles={{ root: { width: 240, borderRadius: 6 } }} />
+              <Dropdown
+                ariaLabel="Environment"
+                placeholder="Alle Environments"
+                options={envOptions}
+                selectedKey={envFilter}
+                onChange={(_e, o) => setEnvFilter(o ? String(o.key) : '')}
+                styles={{ root: { width: 240 }, dropdown: { borderRadius: 6 } }}
+                data-sol-env="1"
+              />
+              <span className={styles.ulChips} role="group" aria-label="Grund">
+                {SOL_REASONS.filter(r => items.some(i => i.reasons.indexOf(r) >= 0)).map(r => (
+                  <button key={r} type="button" className={styles.textButton} aria-pressed={reason === r} data-sol-reason={r}
+                    onClick={() => setReason(reason === r ? '' : r)} style={reason === r ? { fontWeight: 600, textDecoration: 'underline' } : undefined}>
+                    {REASON_SHORT[r]} ({formatNumber(items.filter(i => i.reasons.indexOf(r) >= 0).length)})
+                  </button>
+                ))}
+              </span>
+              <span className={`${styles.resultBadge} ${narrowed ? styles.resultBadgeActive : ''}`} role="status" aria-live="polite">
+                {narrowed && <Icon iconName="Filter" />}
+                {narrowed ? <><strong>{formatNumber(visible.length)}</strong> von {formatNumber(items.length)} Solutions</> : <><strong>{formatNumber(items.length)}</strong> Solutions</>}
+              </span>
+              {(search || reason || envFilter || tile !== 'all') && <button type="button" className={styles.textButton} onClick={resetFilters}>Filter zurücksetzen</button>}
+              <span className={styles.grow} />
+              {props.canAct && (
+                <>
+                  <button type="button" className={styles.textButton} onClick={toggleAll} disabled={!selectableVisible.length} data-sol-select-all="1">
+                    {allSelected ? 'Auswahl aufheben' : `Alle gefilterten auswählen (max. ${MAX_RUN})`}
+                  </button>
+                  <PrimaryButton text={`Gesamt löschen (${formatNumber(Math.min(selectedItems.length, MAX_RUN))})`} iconProps={{ iconName: 'Delete' }}
+                    disabled={!selectedItems.length || !props.actions} onClick={openRun} data-sol-purge="1"
+                    title="Solution samt Inhalt löschen – mit Live-Vorschau vor der Bestätigung" />
+                </>
+              )}
+              <DefaultButton text="CSV" iconProps={{ iconName: 'ExcelDocument' }} onClick={exportCsv} disabled={!visible.length} />
+            </div>
+            {!props.canAct && props.actHint && <div className={styles.ccWarnings}><div className={styles.muted}><Icon iconName="Info" /> {props.actHint}</div></div>}
+            {props.canAct && selectedItems.length > MAX_RUN && (
+              <div className={styles.ccWarnings}><div className={styles.muted}><Icon iconName="Info" /> Pro Lauf höchstens {MAX_RUN} Solutions – die übrigen bleiben ausgewählt.</div></div>
+            )}
+            <SortTable<ISolCandidate>
+              columns={cols}
+              rows={visible}
+              rowKey={i => i.coeId}
+              initial={{ key: 'last', desc: false }}
+              empty={items.length ? 'Keine Solutions für diesen Filter.' : 'Keine Solutions ohne gültigen Besitzer – sehr gut.'}
+              onRow={i => props.onOpen('admin_solution', i.coeId)}
+              limit={limit}
+            />
+            {visible.length > limit && (
+              <div className={styles.ccFoot}>
+                <span>{formatNumber(limit)} von {formatNumber(visible.length)} angezeigt.</span>
+                <button type="button" className={styles.textButton} onClick={() => setLimit(limit + PAGE)}>Weitere anzeigen</button>
+              </div>
+            )}
+            <div className={styles.ccFoot}>
+              Kriterien laut CoE: Ersteller unbekannt (leer), Maker gelöscht („Maker is Orphaned“), Maker deaktiviert („Account Enabled“ = Nein) bzw. eingetragener
+              Besitzer ungültig (CoE ab 4.4.8). Ein gültiger eingetragener Besitzer schlägt einen ungültigen Ersteller. Ungenutzt = Solution, Apps (geändert,
+              gestartet) und Flows (geändert) seit mehr als {months} Monaten unverändert; eingeschaltete Flows und nicht erfasste App-Starts gelten als
+              „Nutzung unklar“. Löschen: verwaltete Solutions werden deinstalliert, bei nicht verwalteten löscht das Cockpit nur Inhalt, der ausschließlich zu
+              dieser Solution gehört und von nichts anderem verwendet wird.
+            </div>
+          </section>
+        </>
+      )}
+      {batch && props.actions && data && (
+        <PurgeDialog
+          items={batch}
+          months={months}
+          launchesTracked={data.launchesTracked}
+          service={props.service}
+          factory={props.factory}
+          tokenFactory={props.tokenFactory}
+          actions={props.actions}
+          direct={props.direct}
+          requestedBy={props.requestedBy}
+          onResult={(id, d) => setDone(prev => ({ ...prev, [id]: d }))}
+          onClose={changed => {
+            const run = batch;
+            setBatch(undefined);
+            if (changed) {
+              setSelected(prev => { const n = { ...prev }; run.forEach(i => { delete n[i.coeId]; }); return n; });
+              props.onActionsChanged();
+              load();
+            }
+          }}
+        />
+      )}
+    </div>
+  );
+};
+
+interface IPlanRow { item: ISolCandidate; plan?: IPurgePlan; step: string }
+
+const STATE_LABEL: { [s: string]: string } = { ready: 'Löschbar', blocked: 'Gesperrt', gone: 'Bereits gelöscht', norole: 'Rolle fehlt', error: 'Nicht prüfbar' };
+
+/** Dialog: 1. Live-Vorschau für alle ausgewählten, 2. Begründung + „LÖSCHEN“, 3. Ausführung mit Fortschritt und Ergebnisliste. */
+const PurgeDialog: React.FC<{
+  items: ISolCandidate[]; months: number; launchesTracked: boolean | undefined; service: DataverseService; factory: AadHttpClientFactory;
+  tokenFactory?: AadTokenProviderFactory; actions: ActionService; direct: DirectActionService; requestedBy: string;
+  onResult: (coeId: string, d: IDone) => void; onClose: (changed: boolean) => void;
+}> = props => {
+  const [rows, setRows] = React.useState<IPlanRow[]>(() => props.items.map(i => ({ item: i, step: 'wartet' })));
+  const [phase, setPhase] = React.useState<'check' | 'confirm' | 'running' | 'done'>('check');
+  const [checked, setChecked] = React.useState<number>(0);
+  const [role, setRole] = React.useState<RoleState | undefined>(undefined);
+  const [reason, setReason] = React.useState<string>('Ersteller bzw. Besitzer ungültig und seit langem ungenutzt – Solution wird samt Inhalt entfernt.');
+  const [confirm, setConfirm] = React.useState<string>('');
+  const [current, setCurrent] = React.useState<{ n: number; name: string; text: string }>({ n: 0, name: '', text: '' });
+  const [results, setResults] = React.useState<{ item: ISolCandidate; status: string; text: string }[]>([]);
+  const [selfAdmin, setSelfAdmin] = React.useState<{ [envId: string]: string }>({});
+  const [changed, setChanged] = React.useState<boolean>(false);
+  const stopRef = React.useRef<boolean>(false);
+  /** Dialog geschlossen – laufende Vorschau nicht fortsetzen */
+  const closedRef = React.useRef<boolean>(false);
+  const services = React.useRef<{ [url: string]: DataverseService }>({});
+  const rowsRef = React.useRef<IPlanRow[]>(rows);
+  rowsRef.current = rows;
+
+  const ctx: IPurgeContext = {
+    factory: props.factory, coe: props.service, months: props.months, launchesTracked: props.launchesTracked,
+    env: url => (services.current[url] = services.current[url] || new DataverseService(props.factory, url))
+  };
+  const update = (coeId: string, patch: Partial<IPlanRow>): void => {
+    setRows(prev => prev.map(r => (r.item.coeId === coeId ? { ...r, ...patch } : r)));
+  };
+
+  /** Vorschau nacheinander (je Environment nie zwei gleichzeitig) */
+  const check = async (only?: (r: IPlanRow) => boolean): Promise<void> => {
+    setPhase('check');
+    const list = rowsRef.current.filter(r => !only || only(r));
+    let n = 0;
+    for (const r of list) {
+      if (closedRef.current) {
+        return;
+      }
+      update(r.item.coeId, { plan: undefined, step: 'wird geprüft …' });
+      const plan = await previewPurge(ctx, r.item, t => update(r.item.coeId, { step: t }));
+      update(r.item.coeId, { plan, step: '' });
+      n++;
+      setChecked(only ? rowsRef.current.length : n);
+    }
+    setPhase('confirm');
+  };
+  React.useEffect(() => {
+    refreshActionTokens(props.tokenFactory)
+      .then(() => (props.tokenFactory ? checkAdminRole(props.tokenFactory, ['https://graph.microsoft.com', PPAPI_RESOURCE], false).then(st => setRole(st.state), () => setRole('unknown')) : undefined))
+      .catch(() => undefined);
+    check().catch(() => setPhase('confirm'));
+  }, []);
+
+  const addMe = async (r: IPlanRow): Promise<void> => {
+    const c = r.item;
+    setSelfAdmin(prev => ({ ...prev, [c.envId]: 'läuft …' }));
+    const req: IActionRequest = {
+      action: 'envselfadmin', resourceType: 'environment', resourceId: c.envId, coeRecordId: c.envCoeId, resourceName: c.envName, environmentId: c.envId,
+      reason: `Solution gesamt löschen: Systemadministrator-Rolle für die Live-Prüfung von „${c.displayName}“`
+    };
+    try {
+      const out = await runLoggedAction(req, { actions: props.actions, direct: props.direct, requestedBy: props.requestedBy, tokenFactory: props.tokenFactory });
+      setChanged(true);
+      setSelfAdmin(prev => ({ ...prev, [c.envId]: out.status === 'Erledigt' ? 'Rolle zugewiesen' : `${out.status}: ${out.result}` }));
+      if (out.status === 'Erledigt') {
+        await check(x => x.item.envId === c.envId);
+      }
+    } catch (e) {
+      setSelfAdmin(prev => ({ ...prev, [c.envId]: e instanceof Error ? e.message : String(e) }));
+    }
+  };
+
+  const ready = rows.filter(r => r.plan && (r.plan.state === 'ready' || r.plan.state === 'gone'));
+  const run = async (): Promise<void> => {
+    setPhase('running');
+    stopRef.current = false;
+    await refreshActionTokens(props.tokenFactory);
+    const out: { item: ISolCandidate; status: string; text: string }[] = [];
+    const todo = ready.slice();
+    for (let i = 0; i < todo.length && !stopRef.current; i++) {
+      const { item, plan } = todo[i];
+      setCurrent({ n: i + 1, name: item.displayName, text: 'Protokolleintrag anlegen …' });
+      const req: IActionRequest = {
+        action: 'solpurge', resourceType: 'solution', resourceId: item.envSolutionId, coeRecordId: item.coeId, resourceName: item.displayName,
+        environmentId: item.envUrl, reason: reason.trim()
+      };
+      let id = 0;
+      try {
+        id = await props.actions.add(req, props.requestedBy, 'In Arbeit', 'Wird direkt im CoE Cockpit ausgeführt (Rechte der angemeldeten Person) …');
+      } catch (e) {
+        out.push({ item, status: 'Fehler', text: `Protokolleintrag nicht möglich – nicht ausgeführt: ${e instanceof Error ? e.message : String(e)}` });
+        setResults(out.slice());
+        continue;
+      }
+      setChanged(true);
+      let outcome: IPurgeOutcome;
+      try {
+        outcome = await executePurge(ctx, plan!, {
+          reason: reason.trim(), pollMs: ACTION_TIMING.pollMs, onProgress: t => setCurrent({ n: i + 1, name: item.displayName, text: t }),
+          runDeps: { actions: props.actions, direct: props.direct, requestedBy: props.requestedBy, tokenFactory: props.tokenFactory }
+        });
+      } catch (e) {
+        outcome = { status: 'Fehler', text: e instanceof Error ? e.message : String(e), deleted: [], remaining: [], connections: [], coeUpdated: false };
+      }
+      let text = outcome.text;
+      const logged = await props.actions.complete(id, outcome.status, text.slice(0, 4000)).then(() => true, () => false);
+      if (!logged) {
+        text += ' (Aktionsprotokoll nicht abgeschlossen – Eintrag steht noch auf „In Arbeit“)';
+      }
+      out.push({ item, status: outcome.status, text });
+      props.onResult(item.coeId, { status: outcome.status, text });
+      setResults(out.slice());
+    }
+    setPhase('done');
+  };
+
+  const checking = phase === 'check';
+  const okCount = results.filter(r => r.status === 'Erledigt').length;
+  const confirmOk = confirm.trim().toUpperCase() === 'LÖSCHEN';
+  const canRun = phase === 'confirm' && ready.length > 0 && reason.trim().length >= 5 && confirmOk && role !== 'inactive';
+  const records = ready.reduce((s, r) => s + (r.plan && r.plan.records > 0 ? r.plan.records : 0), 0);
+
+  return (
+    <Dialog
+      hidden={false}
+      onDismiss={() => { if (phase !== 'running') { closedRef.current = true; props.onClose(changed); } }}
+      minWidth={640}
+      maxWidth={820}
+      dialogContentProps={{
+        type: DialogType.normal, title: 'Solutions gesamt löschen (inkl. Inhalt)',
+        subText: `${formatNumber(props.items.length)} ausgewählt – ${checking ? `Live-Vorschau ${formatNumber(checked)} von ${formatNumber(props.items.length)}` : `${formatNumber(ready.length)} löschbar`}`
+      }}
+      modalProps={{ isBlocking: true }}
+    >
+      <div className={styles.notify} data-sol-dialog={phase}>
+        {role === 'inactive' && phase !== 'done' && (
+          <MessageBar messageBarType={MessageBarType.warning} isMultiline={true}>
+            Deine Rolle „Power Platform Administrator“ ist gerade nicht aktiv – Microsoft würde Teile der Aktion ablehnen.{' '}
+            <Link href={PIM_URL} target="_blank" rel="noopener noreferrer">In PIM aktivieren</Link>, danach einige Minuten warten bzw. neu anmelden.
+          </MessageBar>
+        )}
+        {checking && <ProgressIndicator label={`Live-Vorschau … ${formatNumber(checked)} von ${formatNumber(props.items.length)}`} percentComplete={props.items.length ? checked / props.items.length : 1} />}
+        {(phase === 'check' || phase === 'confirm') && (
+          <div className={styles.bulkList} data-sol-preview="1">
+            {rows.map(r => {
+              const p = r.plan;
+              return (
+                <div key={r.item.coeId} data-sol-plan={r.item.uniqueName} data-sol-state={p ? p.state : 'pending'} style={{ padding: '6px 0', borderBottom: '1px solid var(--coe-border, #e1dfdd)' }}>
+                  <div>
+                    <b>{r.item.displayName}</b> <span className={styles.muted}>({r.item.envName}, {r.item.managed ? 'verwaltet' : 'nicht verwaltet'})</span>{' '}
+                    {p ? <Pill tone={p.state === 'ready' ? 'warning' : p.state === 'gone' ? 'neutral' : 'danger'}>{STATE_LABEL[p.state]}</Pill> : <span className={styles.muted}>{r.step}</span>}
+                  </div>
+                  {p && p.state === 'ready' && (
+                    <div className={styles.muted} data-sol-deletes="1">
+                      {r.item.managed ? 'wird deinstalliert' : 'wird gelöscht'}: {planSummary(p)}
+                      {p.deletes.length > 0 && <> – {p.deletes.slice(0, 12).map(d => d.name).join(', ')}{p.deletes.length > 12 ? ' …' : ''}</>}
+                    </div>
+                  )}
+                  {p && p.keeps.length > 0 && p.state !== 'gone' && (
+                    <div className={styles.muted} data-sol-keeps="1">bleibt: {p.keeps.slice(0, 8).map(k => `${k.typeName} „${k.name}“ (${k.reason})`).join('; ')}{p.keeps.length > 8 ? ` und ${p.keeps.length - 8} weitere` : ''}</div>
+                  )}
+                  {p && p.connections.length > 0 && p.state === 'ready' && (
+                    <div className={styles.muted}>Verbindungen danach prüfen: {p.connections.map(x => x.reference).join(', ')} (gelöscht nur, wenn nirgends sonst verwendet)</div>
+                  )}
+                  {p && p.state === 'ready' && p.warnings.map((w, k) => <div key={k} className={styles.muted} data-sol-warning="1"><Icon iconName="Warning" /> {w}</div>)}
+                  {p && p.state === 'gone' && p.warnings.map((w, k) => <div key={k} className={styles.muted}>{w}</div>)}
+                  {p && p.blocks.length > 0 && (
+                    <div className={styles.muted} data-sol-blocks="1"><b>gesperrt:</b> {p.blocks.join(' ')}</div>
+                  )}
+                  {p && p.state === 'norole' && (
+                    <div>
+                      <DefaultButton text="Mich als Systemadministrator hinzufügen" iconProps={{ iconName: 'AddFriend' }} data-sol-selfadmin="1"
+                        disabled={!!selfAdmin[r.item.envId] || checking} onClick={() => { addMe(r).catch(() => undefined); }} />
+                      {selfAdmin[r.item.envId] && <span className={styles.muted}> {selfAdmin[r.item.envId]}</span>}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
+        {phase === 'confirm' && ready.length > 0 && (
+          <>
+            <MessageBar messageBarType={MessageBarType.severeWarning} isMultiline={true}>
+              {formatNumber(ready.length)} {ready.length === 1 ? 'Solution wird' : 'Solutions werden'} endgültig gelöscht bzw. deinstalliert – samt Inhalt
+              {records > 0 ? ` und ${records.toLocaleString('de-AT')} Datensätzen in eigenen Tabellen` : ''}. Das lässt sich nicht rückgängig machen;
+              Tabellendaten kommen nur über eine Wiederherstellung des Environments zurück. Unmittelbar vorher prüft das Cockpit jede Solution noch einmal live –
+              hat sich etwas geändert, wird sie nicht gelöscht.
+            </MessageBar>
+            <TextField label="Begründung" required={true} multiline={true} rows={2} value={reason} onChange={(_e, v) => setReason(v || '')} />
+            <TextField label="Zur Bestätigung LÖSCHEN eintippen" required={true} value={confirm} onChange={(_e, v) => setConfirm(v || '')} data-bulk-confirm="1" />
+          </>
+        )}
+        {phase === 'confirm' && !ready.length && (
+          <MessageBar messageBarType={MessageBarType.info} isMultiline={true}>Keine der ausgewählten Solutions ist nach der Live-Prüfung löschbar.</MessageBar>
+        )}
+        {(phase === 'running' || phase === 'done') && (
+          <ProgressIndicator
+            label={phase === 'running' ? `Solution ${formatNumber(current.n)} von ${formatNumber(ready.length)}: ${current.name}`
+              : `Fertig: ${formatNumber(okCount)} erledigt, ${formatNumber(results.length - okCount)} nicht gelöscht`}
+            description={phase === 'running' ? current.text : undefined}
+            percentComplete={ready.length ? (phase === 'done' ? 1 : (current.n - 1) / ready.length) : 1}
+          />
+        )}
+        {results.length > 0 && (
+          <div className={styles.bulkList} data-sol-results="1">
+            {results.map(r => (
+              <div key={r.item.coeId} data-sol-result={r.item.uniqueName} data-sol-status={r.status}>
+                <b>{r.item.displayName}:</b> <Pill tone={r.status === 'Erledigt' ? 'success' : r.status === 'Abgelehnt' ? 'warning' : 'danger'}>{r.status === 'Erledigt' ? 'Gelöscht' : r.status}</Pill> {r.text}
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+      <DialogFooter>
+        {(phase === 'check' || phase === 'confirm') && (
+          <PrimaryButton text={`Löschen (${formatNumber(ready.length)})`} iconProps={{ iconName: 'Delete' }} disabled={!canRun} data-sol-run="1"
+            onClick={() => { run().catch(() => setPhase('done')); }}
+            title={!ready.length ? 'Nichts löschbar.' : !confirmOk ? 'Bitte zur Bestätigung LÖSCHEN eintippen.' : role === 'inactive' ? 'Adminrolle nicht aktiv.' : undefined} />
+        )}
+        {phase === 'running' && <DefaultButton text="Nach dieser Solution anhalten" iconProps={{ iconName: 'Stop' }} onClick={() => { stopRef.current = true; }} />}
+        {phase !== 'running' && <DefaultButton text={phase === 'done' ? 'Schließen' : 'Abbrechen'} onClick={() => { closedRef.current = true; props.onClose(changed); }} />}
+      </DialogFooter>
+    </Dialog>
+  );
+};
