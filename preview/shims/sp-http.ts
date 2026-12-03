@@ -7,6 +7,7 @@ import { mockGraphGet, mockGraphPost } from '../mock/graph';
 import { mockSharePoint } from '../mock/sharepoint';
 import { mockPpApiGet, ppApiConsentError } from '../mock/ppapi';
 import { mockConnDataverse } from '../mock/connections';
+import { mockSolPurge } from '../mock/solpurge';
 
 export type HttpClientResponse = IMockResponse;
 
@@ -24,6 +25,12 @@ export class AadHttpClient {
       return connDv;
     }
     // --- Ende Verbindungen ---
+    // --- Solution gesamt löschen (1.24.0): Funktionen und Metadaten im Ziel-Environment ---
+    const solPurge = mockSolPurge('GET', url);
+    if (solPurge) {
+      return solPurge;
+    }
+    // --- Ende Solution gesamt löschen ---
     return mockGet(url, (options && options.headers) || {});
   }
   public post(url: string, _config: unknown, options?: { headers?: { [k: string]: string }; body?: string }): Promise<HttpClientResponse> {
@@ -44,6 +51,12 @@ export class AadHttpClient {
       const consent = adminConsentError(this.resource);
       return consent ? Promise.reject(consent) : mockBapCall(method, url, options && options.body);
     }
+    // --- Solution gesamt löschen (1.24.0): Deinstallation, Metadaten-DELETEs, Funktionen ---
+    const solPurge = mockSolPurge(method, url, options && options.body);
+    if (solPurge) {
+      return solPurge;
+    }
+    // --- Ende Solution gesamt löschen ---
     if (method === 'PATCH') {
       return mockPatch(url, (options && options.body) || '{}');
     }

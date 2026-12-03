@@ -97,6 +97,60 @@ function lookupTarget(logical: string): ITableDef | undefined {
   return undefined;
 }
 
+/** Zieltabelle eines Lookups – zuerst in derselben Umgebung (z. B. „solution“ im jeweiligen Environment), sonst irgendwo. */
+function targetTable(t: ITableDef, logical: string): ITableDef | undefined {
+  const home = DATABASES.filter(d => d.tables[t.logicalName] === t)[0];
+  return (home && home.tables[logical]) || lookupTarget(logical);
+}
+
+/** Einwertige Navigation (Lookup), z. B. admin_SolutionCreator → admin_maker. Groß-/Kleinschreibung wie der Lookup-Name. */
+function navLookup(t: ITableDef, nav: string): { attr: { name: string }; target: ITableDef } {
+  const a = t.attrs.filter(x => x.type === 'Lookup' && !!x.target && x.name.toLowerCase() === nav.toLowerCase())[0];
+  const target = a ? targetTable(t, a.target!) : undefined;
+  if (!a || !target) {
+    throw new ODataError(400, `Could not find a property named '${nav}' on type 'Microsoft.Dynamics.CRM.${t.logicalName}'.`);
+  }
+  return { attr: a, target };
+}
+
+/** Wert eines Feldes oder eines Navigationspfades („admin_SolutionCreator/admin_accountenabled“) je Zeile. */
+function fieldGetter(t: ITableDef, field: string): (r: Record<string, unknown>) => unknown {
+  const parts = field.split('/');
+  if (parts.length === 1) {
+    attrFor(t, field);
+    return r => (r[field] === undefined ? null : r[field]);
+  }
+  if (parts.length !== 2) {
+    throw new ODataError(400, `Navigation path '${field}' is not supported.`);
+  }
+  const nav = navLookup(t, parts[0]);
+  const sub = parts[1];
+  attrFor(nav.target, sub);
+  const index: { [id: string]: Record<string, unknown> } = {};
+  nav.target.rows.forEach(x => { index[String(x[nav.target.primaryId]).toLowerCase()] = x; });
+  return r => {
+    const id = r[`_${nav.attr.name}_value`];
+    const row = id === null || id === undefined || id === '' ? undefined : index[String(id).toLowerCase()];
+    return row && row[sub] !== undefined ? row[sub] : null;
+  };
+}
+
+/** $expand auf oberster Ebene an Kommas trennen (nicht innerhalb von Klammern). */
+function splitExpand(s: string): string[] {
+  const out: string[] = [];
+  let depth = 0;
+  let cur = '';
+  for (let i = 0; i < s.length; i++) {
+    const ch = s.charAt(i);
+    if (ch === '(') { depth++; }
+    if (ch === ')') { depth--; }
+    if (ch === ',' && depth === 0) { out.push(cur.trim()); cur = ''; continue; }
+    cur += ch;
+  }
+  if (cur.trim()) { out.push(cur.trim()); }
+  return out;
+}
+
 // ---------- $filter ----------
 type Pred = (r: Record<string, unknown>) => boolean;
 interface ITok { k: 'id' | 'str' | 'num' | 'guid' | 'date' | 'lp' | 'rp' | 'comma'; v: string }
@@ -126,7 +180,7 @@ function tokenize(s: string): ITok[] {
     if (d) { out.push({ k: 'date', v: d[0] }); i += d[0].length; continue; }
     const n = /^-?\d+(\.\d+)?/.exec(rest);
     if (n) { out.push({ k: 'num', v: n[0] }); i += n[0].length; continue; }
-    const id = /^[A-Za-z_][A-Za-z0-9_]*/.exec(rest);
+    const id = /^[A-Za-z_][A-Za-z0-9_]*(\/[A-Za-z_][A-Za-z0-9_]*)*/.exec(rest);
     if (id) { out.push({ k: 'id', v: id[0] }); i += id[0].length; continue; }
     throw new ODataError(400, `Syntax error at position ${i} in '${s}'.`);
   }
@@ -177,13 +231,14 @@ function parseFilter(t: ITableDef, s: string): Pred {
       const fn = id.v.toLowerCase();
       p++;
       const field = expect('id').v;
-      attrFor(t, field);
+      const getF = fieldGetter(t, field);
       expect('comma');
       // Platzhalter-Schutz wie in Dataverse: „[x]“ steht für das Zeichen x
       const val = String(literal()).toLowerCase().replace(/\[(.)\]/g, '$1');
       expect('rp');
       return r => {
-        const v = String(r[field] === null || r[field] === undefined ? '' : r[field]).toLowerCase();
+        const raw = getF(r);
+        const v = String(raw === null || raw === undefined ? '' : raw).toLowerCase();
         if (fn === 'contains') { return v.indexOf(val) >= 0; }
         if (fn === 'startswith') { return v.indexOf(val) === 0; }
         if (fn === 'endswith') { return v.length >= val.length && v.substring(v.length - val.length) === val; }
@@ -191,11 +246,11 @@ function parseFilter(t: ITableDef, s: string): Pred {
       };
     }
     const field = id.v;
-    attrFor(t, field);
+    const get = fieldGetter(t, field);
     const op = expect('id').v.toLowerCase();
     const val = literal();
     return r => {
-      const v = r[field] === undefined ? null : r[field];
+      const v = get(r);
       switch (op) {
         case 'eq': return norm(v) === norm(val);
         case 'ne': return norm(v) !== norm(val);
@@ -252,26 +307,13 @@ function collection(t: ITableDef, all: Record<string, unknown>[], q: URLSearchPa
       return 0;
     });
   }
+  const top = Number(q.get('$top') || 0);
+  if (top > 0) {
+    rows = rows.slice(0, top);
+  }
   const skip = Number(q.get('$skiptoken') || 0);
   const pageRows = rows.slice(skip, skip + maxPage);
-  // $expand=<N:N-Navigation>($select=…) – verknüpfte Datensätze je Zeile
-  const expand = /^([a-z_]+)(?:\(\$select=([^)]*)\))?$/i.exec(q.get('$expand') || '');
-  if (q.get('$expand') && (!expand || !t.navs || !t.navs[expand[1]])) {
-    throw new ODataError(400, `Could not find a property named '${q.get('$expand')}' on type 'Microsoft.Dynamics.CRM.${t.logicalName}'.`);
-  }
-  const body: Record<string, unknown> = {
-    value: pageRows.map(r => {
-      const out = project(t, r, select);
-      if (expand) {
-        const home = DATABASES.filter(d => d.tables[t.logicalName] === t)[0];
-        const target = (home && home.tables[t.navs![expand[1]]]) || lookupTarget(t.navs![expand[1]])!;
-        const ids = ((r[`__nav_${expand[1]}`] || []) as unknown[]).map(x => String(x).toLowerCase());
-        const sel = expand[2] ? expand[2].split(',').map(x => x.trim()).filter(Boolean) : undefined;
-        out[expand[1]] = target.rows.filter(x => ids.indexOf(String(x[target.primaryId]).toLowerCase()) >= 0).map(x => project(target, x, sel));
-      }
-      return out;
-    })
-  };
+  const body: Record<string, unknown> = { value: shapeRows(t, pageRows, select, q) };
   if (q.get('$count') === 'true') {
     body['@odata.count'] = Math.min(rows.length, 5000);
   }
@@ -281,6 +323,40 @@ function collection(t: ITableDef, all: Record<string, unknown>[], q: URLSearchPa
     body['@odata.nextLink'] = next.toString();
   }
   return respond(200, body);
+}
+
+/** Zeilen mit $select projizieren und $expand anhängen: N:N-Navigation (Liste) bzw. einwertige Navigation (Lookup → Zeile), je mit ($select=…). */
+function shapeRows(t: ITableDef, pageRows: Record<string, unknown>[], select: string[] | undefined, q: URLSearchParams): Record<string, unknown>[] {
+  const expands = splitExpand(q.get('$expand') || '').map(e => {
+    const m = /^([A-Za-z_][A-Za-z0-9_]*)(?:\((.*)\))?$/.exec(e);
+    if (!m) {
+      throw new ODataError(400, `Could not find a property named '${e}' on type 'Microsoft.Dynamics.CRM.${t.logicalName}'.`);
+    }
+    const selOpt = (m[2] || '').split(';').map(o => o.trim()).filter(o => o.indexOf('$select=') === 0)[0];
+    const sel = selOpt ? selOpt.substring(8).split(',').map(x => x.trim()).filter(Boolean) : undefined;
+    if (t.navs && t.navs[m[1]]) {
+      const target = targetTable(t, t.navs[m[1]])!;
+      return { name: m[1], many: true, target, sel, attr: '' };
+    }
+    const nav = navLookup(t, m[1]);
+    if (sel) { sel.forEach(f => attrFor(nav.target, f)); }
+    return { name: m[1], many: false, target: nav.target, sel, attr: nav.attr.name };
+  });
+  return pageRows.map(r => {
+    const out = project(t, r, select);
+    expands.forEach(x => {
+      if (x.many) {
+        const ids = ((r[`__nav_${x.name}`] || []) as unknown[]).map(v => String(v).toLowerCase());
+        out[x.name] = x.target.rows.filter(v => ids.indexOf(String(v[x.target.primaryId]).toLowerCase()) >= 0).map(v => project(x.target, v, x.sel));
+      } else {
+        const id = r[`_${x.attr}_value`];
+        const row = id === null || id === undefined || id === '' ? undefined
+          : x.target.rows.filter(v => String(v[x.target.primaryId]).toLowerCase() === String(id).toLowerCase())[0];
+        out[x.name] = row ? project(x.target, row, x.sel) : null;
+      }
+    });
+    return out;
+  });
 }
 
 function handle(url: string, headers: { [k: string]: string }): IMockResponse {
@@ -352,7 +428,7 @@ function handle(url: string, headers: { [k: string]: string }): IMockResponse {
   }
 
   // N:N-Navigation, z. B. admin_dlppolicies(<id>)/admin_policy_environments
-  m = /^([a-z_]+)\(([0-9a-f-]{36})\)\/([a-z_]+)$/i.exec(path);
+  m = /^([a-z_][a-z0-9_]*)\(([0-9a-f-]{36})\)\/([a-z_]+)$/i.exec(path);
   if (m) {
     const parent = tableBySet(db, m[1]);
     const target = parent.navs && parent.navs[m[3]];
@@ -368,17 +444,23 @@ function handle(url: string, headers: { [k: string]: string }): IMockResponse {
     return collection(t, t.rows.filter(r => ids.indexOf(String(r[t.primaryId]).toLowerCase()) >= 0), q, url, maxPage);
   }
 
-  m = /^([a-z_]+)\(([0-9a-f-]{36})\)$/i.exec(path);
+  m = /^([a-z_][a-z0-9_]*)\(([0-9a-f-]{36})\)$/i.exec(path);
   if (m) {
     const t = tableBySet(db, m[1]);
     const row = t.rows.filter(r => String(r[t.primaryId]).toLowerCase() === m![2].toLowerCase())[0];
     if (!row) {
       throw new ODataError(404, `${t.logicalName} With Id = ${m[2]} Does Not Exist`);
     }
+    if (q.get('$expand')) {
+      // Einzelner Datensatz mit $select/$expand (z. B. solutions(<id>)?$expand=publisherid(...))
+      const select = q.get('$select') ? q.get('$select')!.split(',').map(s => s.trim()).filter(Boolean) : undefined;
+      if (select) { select.forEach(f => attrFor(t, f)); }
+      return respond(200, shapeRows(t, [row], select, q)[0]);
+    }
     return respond(200, project(t, row, undefined));
   }
 
-  m = /^([a-z_]+)$/i.exec(path);
+  m = /^([a-z_][a-z0-9_]*)$/i.exec(path);
   if (m) {
     const t = tableBySet(db, m[1]);
     const apply = q.get('$apply');
@@ -476,7 +558,7 @@ export function mockPatch(url: string, body: string): Promise<IMockResponse> {
       if (!db) {
         throw new ODataError(404, 'Unbekannte Umgebung');
       }
-      const m = /^([a-z_]+)\(([0-9a-f-]+)\)$/i.exec(decodeURIComponent(u.pathname.replace(/^\/api\/data\/v9\.2\//, '')));
+      const m = /^([a-z_][a-z0-9_]*)\(([0-9a-f-]+)\)$/i.exec(decodeURIComponent(u.pathname.replace(/^\/api\/data\/v9\.2\//, '')));
       if (!m) {
         throw new ODataError(400, 'Ungültiger Pfad');
       }
@@ -558,7 +640,7 @@ export function mockDelete(url: string): Promise<IMockResponse> {
       if (!db) {
         throw new ODataError(404, 'Unbekannte Umgebung');
       }
-      const m = /^([a-z_]+)\(([0-9a-f-]+)\)$/i.exec(decodeURIComponent(u.pathname.replace(/^\/api\/data\/v9\.2\//, '')));
+      const m = /^([a-z_][a-z0-9_]*)\(([0-9a-f-]+)\)$/i.exec(decodeURIComponent(u.pathname.replace(/^\/api\/data\/v9\.2\//, '')));
       if (!m) {
         throw new ODataError(400, 'Ungültiger Pfad');
       }

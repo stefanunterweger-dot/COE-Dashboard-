@@ -1,5 +1,7 @@
 /* Deterministische Beispieldaten im Schema des CoE Starter Kits (Core Components 4.50, „Power Platform Admin View“). */
 
+import { seedSolPurgeFixtures, solPurgeEnvSolution, solPurgeEnvTables } from './solpurge';
+
 export interface IAttr {
   name: string;          // logischer Name (bei Lookups ohne _..._value)
   type: string;          // Dataverse AttributeType
@@ -813,7 +815,12 @@ export const DATABASES: IDatabase[] = [
     withNav(table('admin_solution', 'admin_solutions', 'Solution', 'admin_solutionid', 'admin_name', [
       A('admin_name', 'String', 'Solution Unique Name'), ENV_LK('admin_solutionenvironment'), MAKER_LK('admin_solutioncreator', 'Creator'),
       A('admin_solutionpublisher', 'String', 'Publisher'), A('admin_solutionismanaged', 'Boolean', 'Is Managed'), A('admin_solutiondeleted', 'Boolean', 'Deleted'),
-      A('admin_solutionenvtobjectguidstring', 'String', 'Solution Envt Object Guid String'), A('admin_solutionenvtguid', 'String', 'Solution Envt Guid')
+      A('admin_solutionenvtobjectguidstring', 'String', 'Solution Envt Object Guid String'), A('admin_solutionenvtguid', 'String', 'Solution Envt Guid'),
+      // CoE ≥ 4.4.8: eingetragener Besitzer, echte Daten der Solution im Environment, Name des Erstellers (bleibt, wenn der Maker fehlt)
+      MAKER_LK('admin_solutionowner', 'Owner'), A('admin_solutiondisplayname', 'String', 'Solution Display Name'),
+      A('admin_solutionmodifiedon', 'DateTime', 'Solution Modified On'), A('admin_solutioninstalledon', 'DateTime', 'Solution Installed On'),
+      A('admin_solutioncreatedon', 'DateTime', 'Solution Created On'), A('admin_solutioncreatordisplayname', 'String', 'Solution Creator Display Name'),
+      A('admin_solutiondeletedon', 'DateTime', 'Solution Deleted On')
     ], coeSolutions), { admin_PPSolution_Apps: 'admin_app', admin_PPSolution_Flow: 'admin_flow' }),
     table('admin_aibuildermodel', 'admin_aibuildermodels', 'AI Model', 'admin_aibuildermodelid', 'admin_name', [
       A('admin_name', 'String', 'Name'), MAKER_LK('admin_aicreator', 'Creator'), ENV_LK('admin_aienvironment'), A('admin_aitemplate', 'String', 'Template'),
@@ -823,7 +830,8 @@ export const DATABASES: IDatabase[] = [
       A('admin_displayname', 'String', 'Display Name'), A('admin_userprincipalname', 'String', 'User Principal Name'), A('admin_useremail', 'String', 'User Email'),
       A('admin_department', 'String', 'Department'), A('admin_company', 'String', 'Company'), A('admin_country', 'String', 'Country'), A('admin_city', 'String', 'City'),
       A('admin_jobtitle', 'String', 'Job Title'), A('admin_userisguest', 'Boolean', 'User Is Guest'), A('admin_accountenabled', 'Boolean', 'Account Enabled'),
-      A('admin_numberofapps', 'Integer', 'Number of Apps'), A('admin_numberofflows', 'Integer', 'Number of Flows'), A('admin_numberofenvironments', 'Integer', 'Number of Environments')
+      A('admin_numberofapps', 'Integer', 'Number of Apps'), A('admin_numberofflows', 'Integer', 'Number of Flows'), A('admin_numberofenvironments', 'Integer', 'Number of Environments'),
+      A('admin_makerisorphaned', 'Boolean', 'Maker Is Orphaned'), A('admin_userisserviceprinciple', 'Boolean', 'User Is Service Principle')
     ], makers),
     table('admin_powerplatformuser', 'admin_powerplatformusers', 'Power Platform User', 'admin_powerplatformuserid', 'admin_displayname', [
       A('admin_displayname', 'String', 'Display Name'), A('admin_type', 'String', 'Type'), A('admin_userprincipalname', 'String', 'User Principal Name'),
@@ -931,6 +939,7 @@ import { seedConnectionReferences } from './connections'; // Verbindungen (1.24.
       add(table('appmodule', 'appmodules', 'Modellgesteuerte App', 'appmoduleid', 'name', [A('name', 'String', 'Name')], []));
       add(table('bot', 'bots', 'Copilot', 'botid', 'name', [A('name', 'String', 'Name'), A('statecode', 'Integer', 'Status')], []));
       add(table('powerpagesite', 'powerpagesites', 'Power Pages-Site', 'powerpagesiteid', 'name', [A('name', 'String', 'Name')], []));
+      solPurgeEnvTables(d); // Solution gesamt löschen (1.24.0): Systemtabellen und Metadaten-Spalten im Environment
     }
     seedConnectionReferences(d);
     return d;
@@ -962,6 +971,7 @@ import { seedConnectionReferences } from './connections'; // Verbindungen (1.24.
       return;
     }
     const d = envDb(host);
+    solPurgeEnvSolution(d, sol, envSolId); // Solution-Zeile im Environment (Live-Vorschau des Gesamt-Löschens)
     const comp = (type: number, objectid: unknown): void => {
       d.tables.solutioncomponent.rows.push({ solutioncomponentid: g2(), _solutionid_value: envSolId, componenttype: type, objectid });
     };
@@ -1002,6 +1012,8 @@ import { seedConnectionReferences } from './connections'; // Verbindungen (1.24.
       comp(2, g2());
     }
   });
+  // Beispiel-Kandidaten für „Solutions ohne gültigen Besitzer“ / „Solution gesamt löschen“ (feste Werte, ohne Zufall)
+  seedSolPurgeFixtures({ dbs: DATABASES, envDb, makers, humans, solutions: coeSolutions, apps, flows, environments });
 })();
 
 // ---------- Für die simulierte Graph-API (Lizenzen, Gruppenmitglieder) ----------
