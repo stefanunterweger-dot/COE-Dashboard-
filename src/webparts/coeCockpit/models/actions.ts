@@ -17,8 +17,8 @@ export type ActionCode = 'quarantine' | 'unquarantine' | 'delete' | 'setowner' |
   | 'envmanaged' | 'envunmanaged' | 'envdisable' | 'envenable' | 'envdelete' | 'envtoprod' | 'envtosandbox'
   | 'envadminon' | 'envadminoff' | 'envselfadmin' | 'envsecgroup' | 'envrename' | 'envsharing' | 'envchecker'
   | 'appunshare' | 'appbypasson' | 'appbypassoff' | 'flowrestore' | 'tenantsetting'
-  | 'soldelete' | 'dlpupdate' | 'dlpcreate' | 'dlpdelete';
-export type ResourceType = 'app' | 'flow' | 'environment' | 'solution' | 'dlppolicy' | 'tenant';
+  | 'soldelete' | 'solpurge' | 'conndelete' | 'dlpupdate' | 'dlpcreate' | 'dlpdelete';
+export type ResourceType = 'app' | 'flow' | 'environment' | 'solution' | 'connection' | 'dlppolicy' | 'tenant';
 
 export const ACTION_LABEL: { [c in ActionCode]: string } = {
   quarantine: 'In Quarantäne stellen',
@@ -50,6 +50,8 @@ export const ACTION_LABEL: { [c in ActionCode]: string } = {
   flowrestore: 'Gelöschten Flow wiederherstellen',
   tenantsetting: 'Tenant-Einstellung ändern',
   soldelete: 'Solution löschen',
+  solpurge: 'Solution gesamt löschen (inkl. Inhalt)',
+  conndelete: 'Verbindung löschen',
   dlpupdate: 'DLP-Richtlinie ändern',
   dlpcreate: 'DLP-Richtlinie anlegen',
   dlpdelete: 'DLP-Richtlinie löschen'
@@ -59,7 +61,7 @@ export const ACTION_ICON: { [c in ActionCode]: string } = {
   quarantine: 'Blocked2', unquarantine: 'Unlock', delete: 'Delete', setowner: 'Contact',
   addviewer: 'AddFriend', addeditor: 'AddFriend', removeuser: 'UserRemove', flowoff: 'Pause', flowon: 'Play',
   envmanaged: 'Shield', envunmanaged: 'ShieldAlert', envdisable: 'Blocked2', envenable: 'Play', envdelete: 'Delete',
-  envtoprod: 'Rocket', envtosandbox: 'TestBeaker', soldelete: 'Delete',
+  envtoprod: 'Rocket', envtosandbox: 'TestBeaker', soldelete: 'Delete', solpurge: 'DeleteRows', conndelete: 'PlugDisconnected',
   envadminon: 'Lock', envadminoff: 'Unlock', envselfadmin: 'AddFriend', envsecgroup: 'Group', envrename: 'Rename',
   envsharing: 'Share', envchecker: 'CheckList', appunshare: 'UserRemove', appbypasson: 'SkypeCheck', appbypassoff: 'Cancel',
   flowrestore: 'Undo', tenantsetting: 'Settings',
@@ -86,7 +88,8 @@ export const ACTION_GROUP: { [c in ActionCode]: string } = {
   envmanaged: GROUP_GOVERNANCE, envunmanaged: GROUP_GOVERNANCE, envtoprod: GROUP_GOVERNANCE, envtosandbox: GROUP_GOVERNANCE,
   envrename: GROUP_GOVERNANCE, envsharing: GROUP_GOVERNANCE, envchecker: GROUP_GOVERNANCE, appbypasson: GROUP_GOVERNANCE, appbypassoff: GROUP_GOVERNANCE,
   dlpupdate: GROUP_GOVERNANCE, dlpcreate: GROUP_GOVERNANCE, tenantsetting: GROUP_GOVERNANCE,
-  delete: GROUP_DELETE, envdelete: GROUP_DELETE, soldelete: GROUP_DELETE, dlpdelete: GROUP_DELETE, flowrestore: GROUP_DELETE
+  delete: GROUP_DELETE, envdelete: GROUP_DELETE, soldelete: GROUP_DELETE, solpurge: GROUP_DELETE, conndelete: GROUP_DELETE,
+  dlpdelete: GROUP_DELETE, flowrestore: GROUP_DELETE
 };
 
 /** Aktionen, die sich für mehrere Einträge gesammelt ausführen lassen (je Ressourcentyp, Reihenfolge = Menü). */
@@ -95,12 +98,13 @@ export const BULK_CODES: { [t in ResourceType]?: ActionCode[] } = {
   flow: ['flowoff', 'flowon', 'setowner', 'addeditor', 'delete', 'flowrestore'],
   environment: ['envdisable', 'envenable', 'envadminon', 'envadminoff', 'envselfadmin', 'envsecgroup', 'envmanaged', 'envunmanaged',
     'envsharing', 'envchecker', 'envtoprod', 'envtosandbox', 'envdelete'],
-  solution: ['soldelete']
+  solution: ['soldelete'],
+  connection: ['conndelete']
 };
 /** Sammel-Aktionen mit Zielperson (für alle Einträge dieselbe) */
 export const BULK_PERSON_CODES: ActionCode[] = ['setowner', 'addviewer', 'addeditor'];
 /** Sammel-Aktionen, die mit „LÖSCHEN“ bestätigt werden müssen */
-export const BULK_CONFIRM_CODES: ActionCode[] = ['delete', 'envdelete', 'soldelete'];
+export const BULK_CONFIRM_CODES: ActionCode[] = ['delete', 'envdelete', 'soldelete', 'solpurge', 'conndelete'];
 
 /** Eingaben, die eine Aktion braucht (Einzel- und Sammel-Dialog). */
 export type ActionParamKind = 'text' | 'group' | 'sharing' | 'checker';
@@ -158,6 +162,14 @@ export const ACTION_HINT: { [c in ActionCode]: string } = {
     + 'Administrationsmodus und werden nach 90 Tagen deaktiviert (nicht bei Pay-as-you-go).',
   soldelete: 'Gelöscht wird nur die Solution selbst (der „Container“). Apps, Flows, Tabellen und alle anderen Komponenten bleiben im Environment erhalten '
     + 'und gehören danach nur noch zur Default Solution. Das lässt sich nicht rückgängig machen.',
+  solpurge: 'Die Solution wird mit ihrem Inhalt gelöscht. Verwaltete Solutions werden deinstalliert – Microsoft entfernt dabei alle ihre Komponenten '
+    + 'samt Daten. Bei nicht verwalteten löscht das Cockpit nur Komponenten, die ausschließlich zu dieser Solution gehören und von nichts anderem '
+    + 'verwendet werden (Flows, Apps, Tabellen mit ihren Daten …), danach die Solution selbst. Komponenten anderer Solutions bleiben erhalten. '
+    + 'Verbindungen der Solution werden anschließend nur gelöscht, wenn sie nirgends sonst verwendet werden (Flows, Apps, Solutions). '
+    + 'Unmittelbar vorher prüft das Cockpit alles noch einmal live. Das lässt sich nicht rückgängig machen.',
+  conndelete: 'Die Verbindung wird im Environment gelöscht. Unmittelbar vorher prüft das Cockpit live, dass sie in keinem Flow, keiner App und '
+    + 'keiner Solution (Verbindungsreferenz) mehr verwendet wird. Die Besitzerin bzw. der Besitzer müsste sie bei Bedarf neu anlegen. '
+    + 'Das lässt sich nicht rückgängig machen.',
   dlpupdate: 'Die DLP-Richtlinie wird im Tenant geändert. Apps und Flows, die danach gegen sie verstoßen, werden blockiert bzw. ausgesetzt.',
   dlpcreate: 'Eine neue DLP-Richtlinie wird im Tenant angelegt und gilt sofort für die gewählten Environments.',
   dlpdelete: 'Die DLP-Richtlinie wird im Tenant gelöscht. Ihre Regeln gelten danach nicht mehr. Das lässt sich nicht rückgängig machen.'
@@ -190,6 +202,15 @@ export interface IActionRequest {
   devDelete?: boolean;
   /** Eingaben der Aktion (nicht gespeichert; lesbar steht der Wert in targetName), z. B. neuer Name, Freigabelimit */
   param?: { [key: string]: string };
+}
+
+/**
+ * ResourceId, wie es im Aktionsprotokoll steht (Spalte max. 80 Zeichen). Längere IDs (z. B. Namen von Verbindungen
+ * eigener Connectoren) werden auf ihre letzten 80 Zeichen gekürzt – dort steht der eindeutige Teil (GUID).
+ */
+export function logResourceId(id: string): string {
+  const v = String(id || '');
+  return v.length <= 80 ? v : v.slice(-80);
 }
 
 export interface IActionItem extends IActionRequest {

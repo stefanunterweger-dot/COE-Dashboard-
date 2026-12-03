@@ -38,6 +38,8 @@
         "showPremium2027": true,
         "showUserLicenses": true,
         "showOrphans": true,
+        "showConnections": true,
+        "inactiveMonths": 8,
         "showLicenseOptimization": true,
         "showStorage": true,
         "showMessageCenter": true,

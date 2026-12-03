@@ -1,5 +1,5 @@
 import { SPHttpClient } from '@microsoft/sp-http';
-import { ACTION_LIST_TITLE, ActionCode, ActionStatus, IActionItem, IActionRequest, ResourceType } from '../models/actions';
+import { ACTION_LIST_TITLE, ActionCode, ActionStatus, IActionItem, IActionRequest, ResourceType, logResourceId } from '../models/actions';
 
 /**
  * SharePoint-Seite der Cockpit-Aktionen: Admin-Gruppe, Aktionsliste mit eigenen Berechtigungen,
@@ -226,11 +226,11 @@ export class ActionService {
       Title: `${req.action}: ${req.resourceName}`.slice(0, 255),
       Action: req.action,
       ResourceType: req.resourceType,
-      ResourceId: req.resourceId,
-      CoeRecordId: req.coeRecordId,
+      ResourceId: logResourceId(req.resourceId),
+      CoeRecordId: (req.coeRecordId || '').slice(0, 80),
       ResourceName: req.resourceName.slice(0, 255),
-      EnvironmentId: req.environmentId,
-      TargetUser: req.targetUser || '',
+      EnvironmentId: (req.environmentId || '').slice(0, 120),
+      TargetUser: (req.targetUser || '').slice(0, 255),
       TargetName: (req.targetName || '').slice(0, 255),
       TargetIsGroup: !!req.targetIsGroup,
       Reason: req.reason,

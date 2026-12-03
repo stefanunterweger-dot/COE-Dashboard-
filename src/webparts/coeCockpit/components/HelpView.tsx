@@ -101,7 +101,7 @@ const ACTION_WHERE: { [c in ActionCode]?: string } = {
   quarantine: 'Apps', unquarantine: 'Apps', appunshare: 'Apps', appbypasson: 'Apps', appbypassoff: 'Apps', addviewer: 'Apps',
   delete: 'Apps, Flows', setowner: 'Apps, Flows', addeditor: 'Apps, Flows', removeuser: 'Apps, Flows',
   flowoff: 'Flows', flowon: 'Flows', flowrestore: 'Gelöschte Flows',
-  soldelete: 'Solutions', tenantsetting: 'Tenant-Einstellungen',
+  soldelete: 'Solutions', solpurge: 'Solutions → „Ohne gültigen Besitzer“', conndelete: 'Verbindungen', tenantsetting: 'Tenant-Einstellungen',
   dlpupdate: 'DLP-Auswirkungsanalyse', dlpcreate: 'DLP-Auswirkungsanalyse', dlpdelete: 'DLP-Auswirkungsanalyse'
 };
 
@@ -110,7 +110,7 @@ const ACTION_UNDO: { [c in ActionCode]?: string } = {
   quarantine: 'umkehrbar', unquarantine: 'umkehrbar', flowoff: 'umkehrbar', flowon: 'umkehrbar', envdisable: 'umkehrbar', envenable: 'umkehrbar',
   envadminon: 'umkehrbar', envadminoff: 'umkehrbar', envmanaged: 'umkehrbar', envunmanaged: 'umkehrbar', appbypasson: 'umkehrbar', appbypassoff: 'umkehrbar',
   delete: 'endgültig (Flows 21 Tage wiederherstellbar)', envdelete: 'endgültig (Microsoft: bis 7 Tage im Admin Center wiederherstellbar)',
-  soldelete: 'endgültig', dlpdelete: 'endgültig', envtosandbox: 'umkehrbar', envtoprod: 'umkehrbar'
+  soldelete: 'endgültig', solpurge: 'endgültig', conndelete: 'endgültig', dlpdelete: 'endgültig', envtosandbox: 'umkehrbar', envtoprod: 'umkehrbar'
 };
 
 const isBulk = (c: ActionCode): boolean => Object.keys(BULK_CODES).some(t => ((BULK_CODES as { [t: string]: ActionCode[] })[t] || []).indexOf(c) >= 0);

@@ -147,6 +147,8 @@ const App: React.FC = () => {
     showUserLicenses: true,
     hideAppBar: true,
     showOrphans: true,
+    showConnections: true,
+    inactiveMonths: 8,
     showLicenseOptimization: true,
     showStorage: true,
     showMessageCenter: true,
@@ -288,6 +290,8 @@ const App: React.FC = () => {
           showUserLicenses={p.showUserLicenses}
           hideAppBar={p.hideAppBar}
           showOrphans={p.showOrphans}
+          showConnections={p.showConnections}
+          inactiveMonths={p.inactiveMonths}
           showLicenseOptimization={p.showLicenseOptimization}
           showStorage={p.showStorage}
           showMessageCenter={p.showMessageCenter}

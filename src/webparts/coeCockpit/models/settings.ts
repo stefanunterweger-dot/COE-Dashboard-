@@ -24,6 +24,10 @@ export interface ISettingsValues {
   showPremium2027: boolean;
   showUserLicenses: boolean;
   showOrphans: boolean;
+  /** Ansicht „Verbindungen“ (live, inkl. „Nicht mehr genutzt“) */
+  showConnections: boolean;
+  /** Ab wie vielen Monaten ohne Nutzung Solutions/Verbindungen als „nicht mehr genutzt“ gelten (Standard 8) */
+  inactiveMonths: number;
   showLicenseOptimization: boolean;
   showStorage: boolean;
   showMessageCenter: boolean;
@@ -81,4 +85,13 @@ export interface IWebPartSettings {
   onUploadImage?: (kind: string, file: File) => Promise<string>;
   /** Bereits hochgeladene Bilder */
   onListImages?: () => Promise<IAssetImage[]>;
+}
+
+/** Auswahl „Monate ohne Nutzung“ (Einstellungen) */
+export const INACTIVE_MONTH_OPTIONS = [3, 6, 8, 12, 18, 24];
+export const DEFAULT_INACTIVE_MONTHS = 8;
+/** Gültiger Wert für „Monate ohne Nutzung“ (1–60, sonst Standard 8). */
+export function inactiveMonthsOf(v: unknown): number {
+  const n = Math.round(Number(v));
+  return n >= 1 && n <= 60 ? n : DEFAULT_INACTIVE_MONTHS;
 }

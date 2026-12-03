@@ -47,6 +47,10 @@ import { USER_LICENSES_KEY } from '../models/userLicenses';
 import { UserLicensesView } from './UserLicensesView';
 import { ORPHANS_KEY } from '../models/orphans';
 import { OrphansView } from './OrphansView';
+import { CONNECTIONS_KEY } from '../models/connections';
+import { ConnectionsView } from './ConnectionsView';
+import { SolutionCleanupView } from './SolutionCleanupView';
+import { inactiveMonthsOf } from '../models/settings';
 import { LICENSE_OPT_KEY } from '../models/licenseOptimization';
 import { LicenseOptimizationView } from './LicenseOptimizationView';
 import { STORAGE_KEY } from '../models/storage';
@@ -127,6 +131,10 @@ export interface ICoeCockpitProps {
   hideAppBar?: boolean;
   /** „Verwaiste Ressourcen“ (Standard: an) */
   showOrphans?: boolean;
+  /** Ansicht „Verbindungen“ (live) und Knopf in „Connectors“ */
+  showConnections?: boolean;
+  /** Monate ohne Nutzung, ab denen Solutions/Verbindungen als „nicht mehr genutzt“ gelten (Standard 8) */
+  inactiveMonths?: number;
   /** „Lizenz-Optimierung“ (Standard: an) */
   showLicenseOptimization?: boolean;
   /** „Dataverse-Speicher“ (Standard: an) */
@@ -512,6 +520,10 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
   const [envHistoryTick, setEnvHistoryTick] = React.useState<number>(0);
   /** Mehrfachauswahl in der Tabelle (Sammel-Aktionen) und der offene Sammel-Dialog */
   const [bulkSel, setBulkSel] = React.useState<{ [id: string]: true }>({});
+  /** Solutions: eigene Ansicht „Ohne gültigen Besitzer“ statt der Tabelle */
+  const [solutionCleanup, setSolutionCleanup] = React.useState(false);
+  /** Verbindungen: Schnellfilter beim Öffnen (Knopf in „Connectors“) */
+  const [connJump, setConnJump] = React.useState<{ filter: 'unused' | 'all'; seq: number }>({ filter: 'all', seq: 0 });
   const [bulk, setBulk] = React.useState<{ code: ActionCode; records: IRecord[]; total: number; logicalName: string } | undefined>(undefined);
   const [bulkLoading, setBulkLoading] = React.useState<boolean>(false);
   const refreshActions = React.useCallback((): void => {
@@ -776,6 +788,7 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
       || (props.showCopilotCredits && (activeKey === CREDITS_KEY || activeKey === BILLING_KEY))
       || (props.showPremium2027 !== false && activeKey === PREMIUM_KEY) || (props.showUserLicenses !== false && activeKey === USER_LICENSES_KEY)
       || (props.showOrphans !== false && activeKey === ORPHANS_KEY) || (props.showLicenseOptimization !== false && activeKey === LICENSE_OPT_KEY)
+      || (props.showConnections !== false && activeKey === CONNECTIONS_KEY)
       || (props.showStorage !== false && activeKey === STORAGE_KEY) || (props.showMessageCenter !== false && activeKey === MESSAGES_KEY)
       || (props.showDlp !== false && activeKey === DLP_KEY) || (props.showPipelineHosts !== false && activeKey === PIPELINES_KEY)
       || activeKey === HELP_KEY;
@@ -791,7 +804,7 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
   }, [tablesSig, props.showDefaultEnvironment, props.showDevEnvironments, props.showOverview, props.showSecurity, props.showCopilotCredits, props.pipelinesHostUrl, defaultSig, !!activeTable,
     // ausgeschaltete Ansichten: der aktive Reiter fällt auf die erste Tabelle zurück
     props.showActions, props.showPremium2027, props.showUserLicenses, props.showOrphans, props.showLicenseOptimization, props.showStorage,
-    props.showMessageCenter, props.showDlp, props.showPipelineHosts]);
+    props.showMessageCenter, props.showDlp, props.showPipelineHosts, props.showConnections]);
 
   React.useEffect(() => {
     if (activeKey && isDefaultEnvKey(activeKey)) {
@@ -814,6 +827,7 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
     setPanelStack(prev => (prev.length && prev[0].table.key === (activeTable && activeTable.key) ? prev : []));
     setBulkSel({});
     setSort(activeTable && activeTable.defaultSort ? { ...activeTable.defaultSort } : undefined);
+    setSolutionCleanup(false);
   }, [activeKey, activeTableSig]);
 
   // Datensätze des aktiven Reiters laden
@@ -1629,6 +1643,9 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
   const inPremium = props.showPremium2027 !== false && activeKey === PREMIUM_KEY;
   const inUserLicenses = props.showUserLicenses !== false && activeKey === USER_LICENSES_KEY;
   const inOrphans = props.showOrphans !== false && activeKey === ORPHANS_KEY;
+  const inConnections = props.showConnections !== false && activeKey === CONNECTIONS_KEY;
+  const inSolutionCleanup = solutionCleanup && !!activeTable && activeTable.logicalName === 'admin_solution' && !activeTable.unavailable;
+  const inactiveMonths = inactiveMonthsOf(props.inactiveMonths);
   const inLicenseOpt = props.showLicenseOptimization !== false && activeKey === LICENSE_OPT_KEY;
   const inStorage = props.showStorage !== false && activeKey === STORAGE_KEY;
   const inMessages = props.showMessageCenter !== false && activeKey === MESSAGES_KEY;
@@ -1639,6 +1656,11 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
   const orphanActHint = canAct ? '' : !props.showActions ? 'Aktionen sind in den Webpart-Einstellungen ausgeschaltet.'
     : !isGroupMember ? `Neu zuweisen, deaktivieren und löschen dürfen Mitglieder der SharePoint-Gruppe „${props.actionsGroup}“ mit aktiver Rolle „Power Platform Administrator“.`
       : !adminRoleActive ? 'Neu zuweisen, Deaktivieren und Löschen sind ausgeblendet, weil die Rolle „Power Platform Administrator“ gerade nicht aktiv ist (PIM).'
+        : 'Die Aktionsliste ist noch nicht eingerichtet (Webpart-Einstellungen → Aktionen).';
+  /** Warum Verbindungen bzw. Solutions nicht gelöscht werden dürfen (leer = dürfen). */
+  const deleteActHint = canAct ? '' : !props.showActions ? 'Aktionen sind in den Webpart-Einstellungen ausgeschaltet.'
+    : !isGroupMember ? `Löschen dürfen Mitglieder der SharePoint-Gruppe „${props.actionsGroup}“ mit aktiver Rolle „Power Platform Administrator“.`
+      : !adminRoleActive ? 'Löschen ist ausgeblendet, weil die Rolle „Power Platform Administrator“ gerade nicht aktiv ist (PIM).'
         : 'Die Aktionsliste ist noch nicht eingerichtet (Webpart-Einstellungen → Aktionen).';
   /** Pipelines aller Hosts – für die Februar-Auswertung (Pipeline-Ziele müssen Managed bleiben) */
   const loadPipelines = React.useCallback(
@@ -1770,6 +1792,27 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
         openActions={actionItems}
       />
     )
+    : inConnections && service
+    ? (
+      <ConnectionsView
+        service={service}
+        factory={props.aadHttpClientFactory}
+        tokenFactory={props.aadTokenProviderFactory}
+        reloadKey={String(reloadTick)}
+        inactiveMonths={inactiveMonths}
+        initialFilter={connJump.filter}
+        filterSeq={connJump.seq}
+        roleActive={adminRoleActive}
+        canAct={canAct}
+        actHint={deleteActHint}
+        actions={actionService}
+        direct={directActions}
+        requestedBy={props.currentUser.displayName}
+        openActions={actionItems}
+        onActionsChanged={refreshActions}
+        onOpenEnvironment={id => openRelated('admin_environment', id)}
+      />
+    )
     : inUserLicenses
     ? <UserLicensesView graphFactory={props.msGraphClientFactory} reloadKey={String(refreshTick)} refreshAt={refreshAt} />
     : inPremium && service
@@ -1826,6 +1869,27 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
         )
       : inActionLog
         ? <ActionLogView items={actionItems} loading={actionLoading} problem={actionProblem || (actionSetup && !actionSetup.listExists ? 'Die Liste „CoE Cockpit Aktionen“ ist noch nicht eingerichtet (Webpart-Eigenschaften → Aktionen).' : '')} onRefresh={refreshActions} />
+        : inSolutionCleanup && service
+          ? (
+            <SolutionCleanupView
+              service={service}
+              factory={props.aadHttpClientFactory}
+              tokenFactory={props.aadTokenProviderFactory}
+              maxRecords={maxRecords}
+              reloadKey={String(reloadTick)}
+              inactiveMonths={inactiveMonths}
+              roleActive={adminRoleActive}
+              canAct={canAct}
+              actHint={deleteActHint}
+              actions={actionService}
+              direct={directActions}
+              requestedBy={props.currentUser.displayName}
+              openActions={actionItems}
+              onActionsChanged={refreshActions}
+              onOpen={(logical, id) => openRelated(logical, id)}
+              onBack={() => setSolutionCleanup(false)}
+            />
+          )
         : inDevView ? renderDevEnvironments() : inDefaultView ? renderDefaultEnvironment() : renderBody());
 
   /** Reiter „Betroffen ab 15.12.“: Hinweis-Banner mit Frist, Kacheln als Schnellfilter, darunter die Tabelle. */
@@ -2025,6 +2089,20 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
             <button type="button" className={styles.textButton} onClick={() => { setFilters({}); setSearch(''); setPage(0); }}>
               Alle zurücksetzen
             </button>
+          )}
+          {activeTable.logicalName === 'admin_connector' && props.showConnections !== false && (
+            <ActionButton className={styles.toolButton} iconProps={{ iconName: 'PlugDisconnected' }} data-conn-unused-link="1"
+              title="Verbindungen live prüfen: welche werden in keinem Flow, keiner App und keiner Solution mehr verwendet?"
+              onClick={() => { setConnJump(j => ({ filter: 'unused', seq: j.seq + 1 })); setActiveKey(CONNECTIONS_KEY); }}>
+              Nicht mehr genutzte Verbindungen
+            </ActionButton>
+          )}
+          {activeTable.logicalName === 'admin_solution' && (
+            <ActionButton className={styles.toolButton} iconProps={{ iconName: 'UserRemove' }} data-sol-cleanup-open="1"
+              title={`Solutions ohne (gültigen) Besitzer bzw. Maker, die seit über ${inactiveMonths} Monaten nicht mehr genutzt wurden`}
+              onClick={() => setSolutionCleanup(true)}>
+              Ohne gültigen Besitzer
+            </ActionButton>
           )}
           <span className={styles.grow} />
           {showKpis && !special && kpiFolded && design.kpiLayout === 'bar' && (
@@ -2487,12 +2565,26 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
     ? [{ key: MESSAGES_KEY, title: 'Was ändert Microsoft?', icon: 'Megaphone', group: START_GROUP, active: !!inMessages, onClick: () => setActiveKey(MESSAGES_KEY) }]
     : []).concat(tables.map(t => ({
     key: t.key, title: t.title, icon: t.icon || 'Table', group: t.group || DEFAULT_GROUP,
-    count: countFor(t), active: t.key === activeKey, onClick: () => setActiveKey(t.key),
+    count: countFor(t), active: t.key === activeKey, onClick: () => { setSolutionCleanup(false); setActiveKey(t.key); },
     // Hinweis-Punkt bei Handlungsbedarf (nur bereits geladene Kennzahlen, keine zusätzlichen Abfragen)
     hint: design.navHints && t.kpi && kpis[t.key] && (kpis[t.key].highlight || 0) > 0
       ? { tone: t.kpi.tone, label: `${formatCount(kpis[t.key].highlight || 0)} ${t.kpi.highlightLabel || ''}`.trim() }
       : undefined
   })));
+  if (props.showConnections !== false) {
+    // direkt hinter „Connectors“ (gleiche Gruppe), sonst ans Ende des Inventars
+    const connTable = tables.filter(t => t.logicalName === 'admin_connector')[0];
+    const connItem: INavItem = {
+      key: CONNECTIONS_KEY, title: 'Verbindungen', icon: 'PlugConnected', group: (connTable && connTable.group) || DEFAULT_GROUP,
+      active: !!inConnections, onClick: () => setActiveKey(CONNECTIONS_KEY)
+    };
+    const at = connTable ? navItems.map(n => n.key).indexOf(connTable.key) : -1;
+    if (at >= 0) {
+      navItems.splice(at + 1, 0, connItem);
+    } else {
+      navItems.push(connItem);
+    }
+  }
   if (props.showDefaultEnvironment) {
     navItems.push({ key: '_default', title: 'Default Environment', icon: 'Home', group: ANALYSIS_GROUP, active: !!inDefaultView, onClick: () => setActiveKey(lastDefaultKey) });
   }

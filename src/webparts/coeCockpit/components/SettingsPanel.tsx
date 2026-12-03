@@ -6,7 +6,7 @@ import { TextField } from '@fluentui/react/lib/TextField';
 import { DefaultButton, PrimaryButton } from '@fluentui/react/lib/Button';
 import { Icon } from '@fluentui/react/lib/Icon';
 import styles from './CoeCockpit.module.scss';
-import { ISettingsValues, IWebPartSettings } from '../models/settings';
+import { DEFAULT_INACTIVE_MONTHS, INACTIVE_MONTH_OPTIONS, ISettingsValues, IWebPartSettings } from '../models/settings';
 import { ACTION_LIST_TITLE } from '../models/actions';
 import { parseAddresses } from '../models/notification';
 import { isValidEnvironmentUrl } from '../utils/format';
@@ -252,6 +252,18 @@ export const SettingsPanel: React.FC<ISettingsPanelProps> = props => {
             </Row>
             <Row label="Verwaiste Ressourcen" description="Apps und Flows ohne Besitzer (CoE) – gesammelt neu zuweisen (nur Gruppenmitglieder mit aktiver Rolle).">
               <Toggle checked={v.showOrphans} onChange={(_e, c) => set({ showOrphans: !!c })} />
+            </Row>
+            <Row label="Verbindungen" description="Alle Verbindungen eines Environments live (Admin-APIs) mit Filter „Nicht mehr genutzt“ – löschen nur, wenn sie in keinem Flow, keiner App und keiner Solution mehr verwendet werden.">
+              <Toggle checked={v.showConnections} onChange={(_e, c) => set({ showConnections: !!c })} />
+            </Row>
+            <Row label="Monate ohne Nutzung" description="Ab wann Solutions (Knopf „Ohne gültigen Besitzer“) und Verbindungen als „nicht mehr genutzt“ gelten.">
+              <Dropdown
+                ariaLabel="Monate ohne Nutzung"
+                options={INACTIVE_MONTH_OPTIONS.map(n => ({ key: n, text: `${n} Monate` }))}
+                selectedKey={v.inactiveMonths}
+                onChange={(_e, o) => set({ inactiveMonths: o ? Number(o.key) : DEFAULT_INACTIVE_MONTHS })}
+                styles={{ root: { minWidth: 140 } }}
+              />
             </Row>
             <Row label="Lizenz-Optimierung" description="Premium-Lizenzen ohne Nutzung: Lizenzen live (Graph), Nutzung aus dem CoE-Audit-Log und den Flows.">
               <Toggle checked={v.showLicenseOptimization} onChange={(_e, c) => set({ showLicenseOptimization: !!c })} />

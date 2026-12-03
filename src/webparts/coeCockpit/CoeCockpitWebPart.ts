@@ -21,7 +21,7 @@ import CoeCockpit, { ICoeCockpitProps } from './components/CoeCockpit';
 import { ITableConfig } from './models/ITableConfig';
 import { getDefaultTables } from './models/defaultTables';
 import { TABLES_SCHEMA, upgradeTables } from './models/tableUpgrades';
-import { ISettingsValues, IWebPartSettings } from './models/settings';
+import { INACTIVE_MONTH_OPTIONS, ISettingsValues, IWebPartSettings, inactiveMonthsOf } from './models/settings';
 import { IMailTemplateOverrides } from './models/mailTemplates';
 import { IDesignSettings, normalizeDesign } from './models/design';
 import { AssetService } from './services/AssetService';
@@ -61,6 +61,8 @@ export interface ICoeCockpitWebPartProps {
   showPremium2027: boolean;
   showUserLicenses: boolean;
   showOrphans: boolean;
+  showConnections: boolean;
+  inactiveMonths: number;
   showLicenseOptimization: boolean;
   showStorage: boolean;
   showMessageCenter: boolean;
@@ -160,6 +162,8 @@ export default class CoeCockpitWebPart extends BaseClientSideWebPart<ICoeCockpit
       showPremium2027: this.properties.showPremium2027 !== false,
       showUserLicenses: this.properties.showUserLicenses !== false,
       showOrphans: this.properties.showOrphans !== false,
+      showConnections: this.properties.showConnections !== false,
+      inactiveMonths: inactiveMonthsOf(this.properties.inactiveMonths),
       showLicenseOptimization: this.properties.showLicenseOptimization !== false,
       showStorage: this.properties.showStorage !== false,
       showMessageCenter: this.properties.showMessageCenter !== false,
@@ -244,6 +248,8 @@ export default class CoeCockpitWebPart extends BaseClientSideWebPart<ICoeCockpit
         showPremium2027: p.showPremium2027 !== false,
         showUserLicenses: p.showUserLicenses !== false,
         showOrphans: p.showOrphans !== false,
+        showConnections: p.showConnections !== false,
+        inactiveMonths: inactiveMonthsOf(p.inactiveMonths),
         showLicenseOptimization: p.showLicenseOptimization !== false,
         showStorage: p.showStorage !== false,
         showMessageCenter: p.showMessageCenter !== false,
@@ -744,6 +750,12 @@ export default class CoeCockpitWebPart extends BaseClientSideWebPart<ICoeCockpit
                 PropertyPaneToggle('showLicenseOptimization', { label: 'Ansicht „Lizenz-Optimierung“ anzeigen', checked: this.properties.showLicenseOptimization !== false }),
                 PropertyPaneToggle('showStorage', { label: 'Ansicht „Dataverse-Speicher“ anzeigen', checked: this.properties.showStorage !== false }),
                 PropertyPaneToggle('showOrphans', { label: 'Ansicht „Verwaiste Ressourcen“ anzeigen', checked: this.properties.showOrphans !== false }),
+                PropertyPaneToggle('showConnections', { label: 'Ansicht „Verbindungen“ anzeigen', checked: this.properties.showConnections !== false }),
+                PropertyPaneDropdown('inactiveMonths', {
+                  label: 'Monate ohne Nutzung (Solutions/Verbindungen „nicht mehr genutzt“)',
+                  options: INACTIVE_MONTH_OPTIONS.map(n => ({ key: n, text: `${n} Monate` })),
+                  selectedKey: inactiveMonthsOf(this.properties.inactiveMonths)
+                }),
                 PropertyPaneToggle('showMessageCenter', { label: 'Ansicht „Was ändert Microsoft?“ anzeigen (Message Center)', checked: this.properties.showMessageCenter !== false }),
                 PropertyPaneToggle('showDlp', { label: 'Ansicht „DLP-Auswirkungsanalyse“ anzeigen', checked: this.properties.showDlp !== false }),
                 PropertyPaneToggle('showPipelineHosts', { label: 'Ansicht „Pipelines-Hosts“ anzeigen (alle Hosts, nur lesen)', checked: this.properties.showPipelineHosts !== false }),
