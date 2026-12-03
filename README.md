@@ -33,7 +33,7 @@ protokolliert jede in einer SharePoint-Liste; nur „Solution löschen“ läuft
 | Was ändert Microsoft? (live) | Start → „Was ändert Microsoft?“: Meldungen des **Microsoft 365 Message Centers** zur Power Platform (Power Apps, Power Automate, Copilot Studio, Dataverse, Power Pages, Power BI) live aus Microsoft Graph. Kacheln **Handlung nötig** (mit nächster Frist), **wichtige Änderungen**, **neu** (7 Tage); Filter nach Dienst, Sortierung nach Frist, Suche. Der Meldungstext wird in einem abgeschotteten Rahmen ohne Skripte angezeigt; Links ins Message Center und zur Roadmap. Berechtigung `ServiceMessage.Read.All` (Skript `-MessageCenter`); lesen dürfen u. a. Power Platform Administrator, Globaler Leser und „Leseberechtigter für Nachrichtencenter“. |
 | Verwaiste Ressourcen | Auswertungen → „Verwaiste Ressourcen“: Apps und Flows, deren Besitzer laut CoE nicht mehr im Unternehmen ist, und **nicht verwaltete Solutions**, deren Ersteller laut CoE ausgeschieden ist (Maker „Account Enabled“ = Nein) – nach ehemaligem Besitzer gruppiert, **Filter nach Environment**, Kacheln für aktive Flows, Einträge in Solutions und verwaiste Solutions. **Sammel-Aktionen** auf die Auswahl: **Neuen Besitzer zuweisen** (Apps: neuer Besitzer; Flows: neuer Mitbesitzer; setzt im CoE „verwaist“ zurück), **Deaktivieren** (Apps in Quarantäne, Flows ausschalten – Solutions lassen sich nicht deaktivieren) und **Löschen** (Apps und Flows direkt, nach denselben Regeln wie die Einzel-Aktion: nie Teil einer Solution, ggf. erst nach Quarantäne/Ausschalten; Solutions nur nicht verwaltete, als Auftrag an den Flow; Bestätigung mit „LÖSCHEN“). Einträge, für die eine Aktion nicht erlaubt ist, werden mit Grund übersprungen. Jede Aktion steht im Aktionsprotokoll. Nur für Mitglieder der Admin-Gruppe mit aktiver Rolle; max. 100 pro Durchlauf, Anhalten möglich; CSV-Export. |
 | Verbindungen (live) | Inventar → **„Verbindungen“** (direkt hinter Connectors; in „Connectors“ der Knopf **„Nicht mehr genutzte Verbindungen“**): alle Verbindungen (Connections) eines Environments – oder aller Environments – **live** aus den Admin-Schnittstellen mit **Nutzungsprüfung**: Flows (jeder Flow einzeln), Apps (Connector-Ebene) und die Dataverse-Tabelle „Verbindungsreferenz“ (Solutions: Solution-Flows, Copilot Studio, AI Builder, Desktop-Flows). Kacheln: Nicht mehr genutzt, In Verwendung, Ungenutzt aber jung, Nicht prüfbar, Fehlerhaft. **Löschen** einzeln oder gesammelt (max. 100 je Durchlauf) – nur „nicht mehr genutzt“ (nirgends verwendet **und** älter als „Monate ohne Nutzung“, Standard 8), mit Grund und „LÖSCHEN“; unmittelbar vorher wird jedes Environment **frisch** geprüft. Was sich nicht sicher prüfen lässt, ist nie löschbar. Siehe [Verbindungen](#verbindungen-live--nicht-mehr-genutzte-finden-und-löschen). |
-| Solutions ohne gültigen Besitzer | Inventar → Solutions → **„Ohne gültigen Besitzer“**: Solutions ohne Ersteller, mit gelöschtem/deaktiviertem Ersteller oder ungültigem Besitzer, die seit **„Monate ohne Nutzung“** (Standard 8) nicht mehr genutzt wurden (Kacheln: ungenutzt, kürzlich genutzt, Nutzung unklar). **„Gesamt löschen“** (max. 25 je Lauf): Live-Vorschau im Ziel-Environment („wird gelöscht“, „bleibt“, „gesperrt“ mit Gründen), dann Löschen **inklusive Inhalt** – verwaltete per Deinstallation, nicht verwaltete Komponente für Komponente und zuletzt die Solution; danach frei gewordene Verbindungen nur, wenn sie nirgends sonst verwendet werden. Siehe [Solutions ohne gültigen Besitzer](#solutions-ohne-gültigen-besitzer-bereinigen). |
+| Solutions ohne gültigen Besitzer | Inventar → Solutions → **„Ohne gültigen Besitzer“**: Solutions ohne Ersteller, mit gelöschtem/deaktiviertem Ersteller oder ungültigem Besitzer, die seit **„Monate ohne Nutzung“** (Standard 8) nicht mehr genutzt wurden (Kacheln: ungenutzt, kürzlich genutzt, Nutzung unklar). **„Gesamt löschen“** (max. 25 je Lauf): Live-Vorschau im Ziel-Environment („wird gelöscht“, „bleibt“, „gesperrt“ mit Gründen; Ersteller live geprüft; Datenverlust je Solution eigens bestätigen), dann Löschen **inklusive Inhalt** – verwaltete per Deinstallation, nicht verwaltete Komponente für Komponente und zuletzt die Solution; danach frei gewordene Verbindungen nur, wenn sie nirgends sonst verwendet werden. Siehe [Solutions ohne gültigen Besitzer](#solutions-ohne-gültigen-besitzer-bereinigen). |
 | Lizenz-Optimierung | Lizenzen & Kapazität → „Lizenz-Optimierung“: Wer hat eine Power-Platform-Premium-Lizenz (Power Apps Premium, Power Automate Premium, Plan 2 …; live aus Microsoft Graph), nutzt sie aber nicht? Power Apps gilt als genutzt bei einem Start einer **Premium-App** im Zeitraum (CoE-Audit-Log, Lizenzklasse laut CoE), Power Automate bei einem **eingeschalteten eigenen Flow** (CoE). Zeitraum 30/60/90/180 Tage, Status ungenutzt/teilweise/genutzt, **mögliche Einsparung** pro Monat und Jahr mit anpassbaren Listenpreisen (im Browser gespeichert), CSV-Export. Näherung – vor dem Entziehen nachfragen. |
 | Dataverse-Speicher | Lizenzen & Kapazität → „Dataverse-Speicher“: **Kontingent des Tenants** für Datenbank, Datei und Log live aus der Power Platform API (`licensing/tenantCapacity`) mit Ampel (ab 80 % gelb, ab 100 % rot) und Statusmeldung von Microsoft; **Verbrauch je Environment** aus dem CoE (Environment-Kapazität) mit Anteil am Kontingent, Filter nach Typ, Suche, CSV, Klick öffnet das Environment. Ohne Power Platform API bleibt der Verbrauch laut CoE sichtbar. |
 | DLP-Auswirkungsanalyse | Governance → „DLP-Auswirkungsanalyse“ – wie die CoE-App **„Data Policy Impact Analysis“**: **angewendete Richtlinien live** (Name, Gilt für, Standardgruppe, Business/Non-Business/Blockiert, erstellt/geändert von) mit Filter „Richtlinien für Environment“, **Entwürfe** und **Aufgabenliste** aus dem CoE. Befehle **Bearbeiten/Analysieren, Kopieren, Im Admin Center öffnen, Löschen, Neue Richtlinie**. Assistent: Name → Connectors (Gruppen wechseln, Standardgruppe, nicht blockierbare gesperrt) → Geltungsbereich → Environments → **Auswirkung** (betroffene Apps und Flows laut CoE, „neu betroffen“ vs. „bereits betroffen“, CSV, „Zur Aufgabenliste“) → Überprüfen (alle Änderungen) → **Als Entwurf speichern** (CoE) oder **Änderungen übernehmen / Als neue Richtlinie anlegen** (direkt im Tenant, mit Protokoll). Bearbeiten, Kopieren, Neue Richtlinie und Löschen nur für Gruppenmitglieder mit **aktiver** Admin-Rolle – ohne aktive Rolle nur die Liste (Stand aus dem CoE). Details unter [DLP-Auswirkungsanalyse](#dlp-auswirkungsanalyse). |
@@ -435,11 +435,22 @@ liegen 15 Minuten im Webpart und 6 Stunden im Browser der jeweiligen Person („
    gelesen werden müssen; höchstens 2.000 je Environment. Nutzt ein Flow die Verbindungen der Ausführenden („Invoker“), gelten alle
    Verbindungen dieses Connectors als verwendet.
 4. **Dataverse-Tabelle „Verbindungsreferenz“** – Solution-Flows, Copilot Studio, AI Builder, virtuelle Tabellen, Desktop-Flows. Vollständig nur mit
-   organisationsweiter Leseberechtigung.
+   organisationsweiter Leseberechtigung. Ob und unter welcher Adresse das Environment ein Dataverse hat, fragt das Cockpit **live** bei Microsoft
+   (Verwaltungsschnittstelle) nach – eine fehlende oder veraltete Adresse im CoE führt nicht dazu, dass Verbindungsreferenzen übersprungen werden
+   (abweichende CoE-Adresse → Hinweis; Status nicht abrufbar → „nicht prüfbar“).
+5. **Copilot-Agenten:** Verbindungsreferenzen ohne feste Verbindung machen alle Verbindungen ihres Connectors „nicht prüfbar“ (die Verbindung wird
+   erst zur Laufzeit je Person gewählt). Gibt es im Environment Copilot-Agenten, gilt das für alle Connectoren aus Verbindungsreferenzen – ist die
+   Zuordnung Agent ↔ Referenz lesbar, nur für deren Connectoren. Ist die Agenten-Tabelle nicht lesbar, ist das ganze Environment „nicht prüfbar“.
+
+Die Hinweisbox zeigt, wie viele Flows gelesen bzw. einzeln geprüft wurden (bis 50.000 Flows je Environment, auch über regionale
+Microsoft-Server). Ein seit dem letzten CoE-Lauf geänderter Flow, der sich nicht lesen lässt, macht das Environment „nicht prüfbar“. Drosselt
+Microsoft, wartet das Cockpit (bis 60 s je Versuch, gemeinsame Pause für alle Abrufe derselben Schnittstelle) – eine Prüfung dauert dann
+länger, statt „nicht prüfbar“ zu melden.
 
 **Einstufung:**
 - **In Verwendung** – von einem Flow, einer Verbindungsreferenz oder (über den Connector) von einer App genutzt; Gründe in der Spalte „Nutzung“.
-- **Ungenutzt, jünger als N Monate** – nirgends verwendet, aber innerhalb der Frist erstellt oder geändert (Einstellung „Monate ohne Nutzung“, Standard 8).
+- **Ungenutzt, jünger als N Monate** – nirgends verwendet, aber innerhalb der Frist erstellt oder geändert (Einstellung „Monate ohne Nutzung“, Standard 8;
+  eine geänderte Frist stuft die angezeigten Ergebnisse sofort neu ein, ohne neue Prüfung).
 - **Nicht prüfbar** – eine Teilprüfung war unvollständig oder nicht lesbar (Liste abgeschnitten, Flow nicht lesbar, keine Dataverse-Berechtigung,
   Verknüpfung App → Flow über „Power Automate“ (`shared_logicflows`), kein Datum). **Nie löschbar.**
 - **Nicht mehr genutzt** – nachweislich nirgends verwendet **und** älter als die Frist. Nur diese sind auswählbar.
@@ -447,8 +458,10 @@ liegen 15 Minuten im Webpart und 6 Stunden im Browser der jeweiligen Person („
 
 **Löschen:** einzeln (Zeilen-Knopf) oder gesammelt (Auswahl, max. 100 je Durchlauf) → Grund (mind. 5 Zeichen) und „LÖSCHEN“ → das Cockpit prüft
 die aktive Admin-Rolle und danach **jedes betroffene Environment frisch**. Gelöscht wird nur, was weiterhin „nicht mehr genutzt“ ist; alles andere
-wird mit Grund übersprungen (z. B. „Inzwischen verwendet: Flow …“). Eine bereits gelöschte Verbindung zählt als erledigt. Jede Löschung steht im
-Aktionsprotokoll (Code `conndelete`). Löschen ist endgültig – wer die Verbindung später doch braucht, legt sie neu an.
+wird mit Grund übersprungen (z. B. „Inzwischen verwendet: Flow …“). „Anhalten“ wirkt sofort, auch während der Live-Prüfung (nicht bearbeitete
+Verbindungen: „Angehalten – nicht gelöscht“). Antwortet Microsoft beim Löschen mit „nicht gefunden“ (404), gleicht das Cockpit mit der
+Verbindungsliste ab: nur wenn die Verbindung dort wirklich fehlt, gilt sie als „bereits gelöscht“ (erledigt), sonst Fehler. Während einer Prüfung ist
+„Löschen“ in der Zeile gesperrt. Jede Löschung steht im Aktionsprotokoll (Code `conndelete`). Löschen ist endgültig – wer die Verbindung später doch braucht, legt sie neu an.
 
 **Berechtigungen:** wie die übrigen Admin-Aktionen (Admin-Gruppe, aktive Rolle Power Platform Administrator, Zustimmung für die Power-Apps- und
 Power-Automate-Schnittstellen) – keine neuen API-Berechtigungen. Für eine vollständige Prüfung zusätzlich in jedem Environment mit Dataverse eine
@@ -458,26 +471,42 @@ organisationsweite Leseberechtigung auf „Verbindungsreferenz“ (z. B. Systema
 
 **Wo:** Inventar → Solutions → Knopf **„Ohne gültigen Besitzer“** (eigene Bereinigungsansicht).
 
-**Kandidaten (laut CoE):** kein Ersteller, Ersteller gelöscht bzw. nicht mehr in Entra, Ersteller deaktiviert oder eingetragener Besitzer ungültig.
-Ist ein gültiger Besitzer eingetragen, ist die Solution kein Kandidat. System-, Microsoft-, CDS-Default- und CoE-Solutions erscheinen nie.
+**Kandidaten (laut CoE):** Ersteller im CoE nicht erfasst, Ersteller gelöscht bzw. nicht mehr in Entra, Ersteller deaktiviert oder eingetragener
+Besitzer ungültig. Ist ein gültiger Besitzer eingetragen, ist die Solution kein Kandidat. Ist Ersteller oder Besitzer ein **Dienstprinzipal bzw.
+Anwendungsbenutzer**, gilt er als gültig – die Solution erscheint als „nicht bearbeitbar“. System-, Microsoft-, CDS-Default- und CoE-Solutions sind
+schon in der Abfrage ausgeschlossen; Solutions in Environments, die das CoE nicht (mehr) kennt, werden separat genannt und nicht gezählt.
 
 **Nutzung:** „ungenutzt“ heißt: seit **„Monate ohne Nutzung“** (Einstellung, Standard 8) wurden weder die Solution noch ihre Apps/Flows geändert und
-keine ihrer Apps gestartet. Ist ein Flow eingeschaltet oder erfasst das CoE keine App-Starts, steht **„Nutzung unklar“** – solche Solutions sind nicht
-auswählbar. Die CoE-Daten können bis zu ~7 Tage alt sein.
+keine ihrer Apps gestartet. **„Nutzung unklar“** (nicht auswählbar), wenn ein Flow eingeschaltet ist, das CoE keine App-Starts erfasst, der
+Audit-Log-Abgleich veraltet ist (jüngster erfasster App-Start älter als 14 Tage), App-Starts erst seit kürzerer Zeit als der Frist erfasst werden oder
+eine verwaltete Solution laut CoE keine Apps/Flows enthält. Bei Model-driven Apps (das CoE erfasst ihre Starts nicht) prüft die Live-Vorschau über
+ihre Tabellen. Die CoE-Daten können bis zu ~7 Tage alt sein.
 
 **Gesamt löschen (max. 25 je Lauf):**
 1. **Live-Vorschau** je Solution im Ziel-Environment (mit der eigenen Anmeldung, als **Systemadministrator** – fehlt die Rolle, hilft „Mich als
-   Systemadministrator hinzufügen“): „wird gelöscht“ (mit Anzahl der Tabellendatensätze), „bleibt“ (auch in anderer Solution, nur angepasst/verwaltet,
-   reiner Verweis wie die Tabelle Konto) und **„gesperrt“** mit Gründen (z. B. Flow eingeschaltet, Daten kürzlich geändert, wird von außen verwendet,
-   Patch/Upgrade, über 300 Komponenten, nicht unterstützte Komponenten wie Plug-ins, Copilot, Power Pages). Im Zweifel wird nicht gelöscht.
-2. Grund (mind. 5 Zeichen) und „LÖSCHEN“ → Start; „Stopp“ hält nach der laufenden Solution an.
-3. **Verwaltete** Solutions entfernt Microsofts Deinstallation (`UninstallSolutionAsync`, das Cockpit wartet bis zu 30 Minuten auf das Ergebnis).
-   **Nicht verwaltete:** Das Cockpit löscht den eigenen Inhalt (Flows, Apps, Tabellen samt Daten, Spalten, Umgebungsvariablen,
-   Verbindungsreferenzen …) in fester Reihenfolge und **zuletzt die Solution**. Hat sich eine Solution seit der Vorschau geändert, wird sie nicht gelöscht.
-4. **Verbindungen** der gelöschten Verbindungsreferenzen werden danach frisch geprüft und nur gelöscht, wenn sie nirgends sonst verwendet werden
+   Systemadministrator hinzufügen“; solange das läuft, ist „Löschen“ gesperrt): „wird gelöscht“ (mit Anzahl der Datensätze), „bleibt“ und
+   **„gesperrt“** mit Gründen. Im Zweifel wird nicht gelöscht:
+   - **Ersteller live geprüft:** gesperrt, wenn er im Environment noch aktiv ist, ein Anwendungsbenutzer, SYSTEM/INTEGRATION oder nicht lesbar ist.
+   - **Bleibt:** Komponenten, die auch in einer anderen Solution liegen (auch der „Common Data Services Default Solution“), nur angepasste/verwaltete,
+     reine Verweise (z. B. Tabelle Konto) – und **alles, was zu einer bleibenden Tabelle gehört** (Spalten, Formulare, Ansichten, Schlüssel, auch an
+     Systemtabellen), sowie der Wert einer bleibenden Umgebungsvariable.
+   - **Gesperrt** u. a.: Flow eingeschaltet, Daten kürzlich geändert, wird von außen verwendet, Beziehung legt eine Nachschlagespalte an einer bleibenden
+     Tabelle an, **Sicherheitsrolle Benutzern/Teams zugewiesen** (auch Kopien in Geschäftsbereichen), Model-driven App arbeitet auf einer bleibenden
+     Tabelle, Patch/Upgrade, über 300 Komponenten, Komponenten ohne prüfbare Nutzung (Plug-ins, Copilot-Agenten, eigene Connectors, Power Pages,
+     KI-Modelle …) – **auch bei verwalteten Solutions**, Anzahl der Datensätze nicht ermittelbar.
+2. **Datenverlust bestätigen:** Gehen Daten verloren (Tabellen oder Spalten mit Datensätzen – bei verwalteten Solutions auch eigene Spalten an
+   bleibenden Tabellen), muss das **je Solution mit einem eigenen Häkchen** bestätigt werden (Hinweis: lesende Nutzung durch Power BI, Integrationen
+   oder Apps außerhalb von Solutions kann das Cockpit nicht prüfen). Ohne Häkchen wird die Solution übersprungen; die Bestätigung steht im Protokoll.
+3. Grund (mind. 5 Zeichen) und „LÖSCHEN“ → Start; „Stopp“ hält nach der laufenden Solution an. Sind alle gewählten Solutions bereits gelöscht, heißt
+   der Knopf „CoE nachziehen (n)“ (ohne „LÖSCHEN“).
+4. **Verwaltete** Solutions entfernt Microsofts Deinstallation (`UninstallSolutionAsync`, das Cockpit wartet bis zu 30 Minuten auf das Ergebnis).
+   **Nicht verwaltete:** Das Cockpit löscht den eigenen Inhalt (Flows, Apps, Tabellen samt Daten, Spalten eigener Tabellen, Umgebungsvariablen,
+   Verbindungsreferenzen …) **in der Reihenfolge der Abhängigkeiten** und **zuletzt die Solution**. Hat sich eine Solution seit der Vorschau geändert
+   (auch die Zahl der Datensätze), wird sie nicht gelöscht. Lehnt Microsoft einen Schritt ab, hält das Cockpit an und nennt den Grund.
+5. **Verbindungen** der gelöschten Verbindungsreferenzen werden danach frisch geprüft und nur gelöscht, wenn sie nirgends sonst verwendet werden
    (sonst „Verbindung behalten: … (Grund)“ im Ergebnis).
-5. Das Cockpit markiert die Solution im CoE als gelöscht (ohne CoE-Schreibrechte holt das der nächste CoE-Lauf nach) und protokolliert alles in
-   „CoE Cockpit Aktionen“ (Code `solpurge`, Verbindungen `conndelete`).
+6. Das Cockpit markiert die Solution im CoE als gelöscht (ohne CoE-Schreibrechte holt das der nächste CoE-Lauf nach), lädt die Solutions-Tabelle
+   neu und protokolliert alles in „CoE Cockpit Aktionen“ (Code `solpurge`, Verbindungen `conndelete`).
 
 **Nicht umkehrbar:** Gelöschte Tabellendaten lassen sich nur über eine Wiederherstellung des Environments (Backup) zurückholen.
 
