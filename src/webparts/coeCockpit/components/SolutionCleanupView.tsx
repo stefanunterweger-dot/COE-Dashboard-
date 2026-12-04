@@ -60,7 +60,8 @@ export interface ISolutionCleanupViewProps {
 const PAGE = 300;
 /** Höchstens so viele Solutions je Lauf */
 const MAX_RUN = 25;
-type TileFilter = 'all' | SolUsage;
+/** Nutzungs-Kacheln zählen nur bearbeitbare Kandidaten; „blocked“ = nicht bearbeitbare (Hinweiszeile) */
+type TileFilter = 'all' | SolUsage | 'blocked';
 interface IDone { status: IPurgeOutcome['status']; text: string }
 const USAGE_TONE: { [u in SolUsage]: 'success' | 'warning' | 'neutral' } = { unused: 'warning', recent: 'success', unclear: 'neutral' };
 
@@ -111,8 +112,16 @@ export const SolutionCleanupView: React.FC<ISolutionCleanupViewProps> = props =>
   const haystack = React.useMemo(() => items.map(i => `${i.displayName} ${i.uniqueName} ${i.envName} ${creatorLabel(i)} ${i.creator ? i.creator.upn : ''} ${i.publisher}`.toLowerCase()), [items]);
   const base = React.useMemo(() => items.filter((i, n) => (!reason || i.reasons.indexOf(reason) >= 0)
     && (!envFilter || i.envCoeId === envFilter) && (!q || haystack[n].indexOf(q) >= 0)), [items, haystack, reason, envFilter, q]);
-  const visible = React.useMemo(() => base.filter(i => tile === 'all' || usage[i.coeId].usage === tile), [base, tile, usage]);
-  const count = (u: SolUsage): number => base.filter(i => usage[i.coeId].usage === u).length;
+  const visible = React.useMemo(() => base.filter(i => tile === 'all' || (tile === 'blocked' ? !!i.blocked : !i.blocked && usage[i.coeId].usage === tile)),
+    [base, tile, usage]);
+  /** Nutzungs-Kacheln: nur Kandidaten, die sich bearbeiten lassen – nicht bearbeitbare stehen in der Hinweiszeile */
+  const count = (u: SolUsage): number => base.filter(i => !i.blocked && usage[i.coeId].usage === u).length;
+  const blockedItems = React.useMemo(() => base.filter(i => !!i.blocked), [base]);
+  const blockedReasons = React.useMemo(() => {
+    const m: { [k: string]: number } = {};
+    blockedItems.forEach(i => { const k = i.blockedShort || 'sonstiger Grund'; m[k] = (m[k] || 0) + 1; });
+    return Object.keys(m).sort((a, b) => m[b] - m[a]).map(k => `${k}: ${formatNumber(m[k])}`).join(', ');
+  }, [blockedItems]);
 
   const openFor = (i: ISolCandidate): boolean => hasOpenRequest(props.openActions, logResourceId(i.envSolutionId));
   const finished = (i: ISolCandidate): boolean => !!done[i.coeId] && done[i.coeId].status === 'Erledigt';
@@ -297,6 +306,14 @@ export const SolutionCleanupView: React.FC<ISolutionCleanupViewProps> = props =>
                 (mehr) kennt (gelöscht?) – nicht in der Liste und nicht in den Kacheln{data.envMissingNames.length ? `: ${data.envMissingNames.join(', ')}` : ''}.
               </div>
             )}
+            {blockedItems.length > 0 && (
+              <div className={styles.muted} data-sol-blocked-count={blockedItems.length}>
+                <Icon iconName="Blocked2" /> {formatNumber(blockedItems.length)} nicht bearbeitbar ({blockedReasons}) – nicht in den Nutzungs-Kacheln.{' '}
+                <button type="button" className={styles.textButton} onClick={() => setTile('blocked')} data-sol-show-blocked="1">
+                  {tile === 'blocked' ? 'werden angezeigt' : 'anzeigen'}
+                </button>
+              </div>
+            )}
             {data.ownerOverrides > 0 && (
               <div className={styles.muted} data-sol-owner-override={data.ownerOverrides}>
                 <Icon iconName="Contact" /> {formatNumber(data.ownerOverrides)} {data.ownerOverrides === 1 ? 'Solution hat' : 'Solutions haben'} einen gültigen eingetragenen Besitzer – keine Kandidaten.
@@ -373,10 +390,13 @@ export const SolutionCleanupView: React.FC<ISolutionCleanupViewProps> = props =>
               eingetragener Besitzer ungültig (CoE ab 4.4.8). Ein gültiger eingetragener Besitzer schlägt einen ungültigen Ersteller; Dienstprinzipale
               (Anwendungsbenutzer) zählen als gültige Besitzer. Ungenutzt = Solution, Apps (geändert, gestartet) und Flows (geändert) seit mehr als {months} Monaten
               unverändert; eingeschaltete Flows, nicht (aktuell bzw. nicht lange genug) erfasste App-Starts und verwaltete Solutions ohne Apps/Flows laut CoE gelten
-              als „Nutzung unklar“. Vor dem Löschen prüft das Cockpit live, ob der Ersteller im Environment ein echter, deaktivierter Benutzer ist. Löschen:
+              als „Nutzung unklar“; App-Starts zählen erst ab dem Zeitpunkt, ab dem das CoE sie lückenlos erfasst (Audit-Log-Lücken verschieben ihn). Die Nutzungs-Kacheln
+              zählen nur bearbeitbare Solutions. Vor dem Löschen prüft das Cockpit live, ob der Ersteller im Environment ein echter, deaktivierter Benutzer ist – auch
+              wenn laut CoE nur der eingetragene Besitzer ungültig ist (ist der Ersteller noch aktiv, bitte ihn als Besitzer eintragen). Löschen:
               verwaltete Solutions werden deinstalliert, bei nicht verwalteten löscht das Cockpit nur Inhalt, der ausschließlich zu dieser Solution gehört und von
-              nichts anderem verwendet wird; Spalten, Formulare und Ansichten bleibender Tabellen bleiben. Gehen Daten verloren, ist je Solution eine eigene
-              Bestätigung nötig.
+              nichts anderem verwendet wird; Spalten, Formulare und Ansichten bleibender Tabellen bleiben. Ausführbare Webressourcen (JS, HTML …), N:N-Beziehungen
+              und Alternativschlüssel an bleibenden Tabellen sperren. Gehen Daten verloren, ist je Solution eine eigene Bestätigung nötig; Werte von
+              Umgebungsvariablen stehen vor dem Löschen im Aktionsprotokoll (Geheimnisse ohne Wert).
             </div>
           </section>
         </>
@@ -459,11 +479,15 @@ const PurgeDialog: React.FC<{
     setRows(prev => prev.map(r => (r.item.coeId === coeId ? { ...r, ...patch } : r)));
   };
 
-  /** Vorschau nacheinander (je Environment nie zwei gleichzeitig); während eines Laufs bleibt die Phase unverändert */
+  /**
+   * Vorschau nacheinander (je Environment nie zwei gleichzeitig); während eines Laufs bleibt die Phase unverändert.
+   * Jede (auch eine Teil-)Vorschau hebt die LÖSCHEN-Bestätigung auf – sie gilt nur für die Menge, die beim Eintippen zu sehen war.
+   */
   const check = async (only?: (r: IPlanRow) => boolean): Promise<void> => {
     if (runningRef.current) {
       return;
     }
+    setConfirm('');
     setPhase('check');
     const list = rowsRef.current.filter(r => !only || only(r));
     let n = 0;

@@ -531,13 +531,47 @@ function handle(url: string, headers: { [k: string]: string }): IMockResponse {
   throw new ODataError(404, `Resource not found for the segment '${path}'.`);
 }
 
+/**
+ * Testhilfe (Vorschau-Tests): window.__coeMockOdata = { delay?(url), status?(url), strip?(url) } – je GET (URL dekodiert übergeben):
+ * eigene Verzögerung in ms, Fehlerstatus statt Antwort bzw. Felder, die aus der Antwort entfernt werden (z. B. '@odata.count').
+ * undefined = Standard. Nur für Prüffälle in den Vorschau-Tests, ohne Wirkung, solange nicht gesetzt.
+ */
+interface IMockOdataHooks {
+  delay?(url: string): number | undefined;
+  status?(url: string): number | undefined;
+  strip?(url: string): string[] | undefined;
+}
+
 /** Antwort mit kurzer Verzögerung wie ein echter Server. */
 export function mockGet(url: string, headers: { [k: string]: string }): Promise<IMockResponse> {
-  const delay = 220 + Math.random() * 420;
+  const hooks = (window as unknown as { __coeMockOdata?: IMockOdataHooks }).__coeMockOdata;
+  let plain = url;
+  try {
+    plain = decodeURIComponent(url);
+  } catch {
+    // URL bleibt kodiert
+  }
+  const custom = hooks && hooks.delay ? hooks.delay(plain) : undefined;
+  const delay = typeof custom === 'number' ? custom : 220 + Math.random() * 420;
   return new Promise((resolve, reject) => {
     setTimeout(() => {
       try {
-        resolve(handle(url, headers));
+        const status = hooks && hooks.status ? hooks.status(plain) : undefined;
+        if (status) {
+          resolve(respond(status, { error: { code: '0x80060888', message: `Simulierter Fehler ${status} (Vorschau-Test)` } }));
+          return;
+        }
+        const res = handle(url, headers);
+        const strip = hooks && hooks.strip ? hooks.strip(plain) : undefined;
+        if (strip && strip.length && res.ok) {
+          res.json().then(body => {
+            const copy = { ...(body as Record<string, unknown>) };
+            strip.forEach(k => { delete copy[k]; });
+            resolve(respond(res.status, copy));
+          }, reject);
+          return;
+        }
+        resolve(res);
       } catch (e) {
         if (e instanceof ODataError) {
           resolve(respond(e.status, { error: { code: '0x80060888', message: e.message } }));
