@@ -95,10 +95,15 @@ export function solPurgeEnvTables(d: IDatabase): void {
   add(table('environmentvariablevalue', 'environmentvariablevalues', 'Umgebungsvariablenwert', 'environmentvariablevalueid', 'schemaname', [
     A('schemaname', 'String', 'Schemaname'), A('ismanaged', 'Boolean', 'Verwaltet')
   ]));
-  ensureAttrs(d.tables.environmentvariablevalue, [A('environmentvariabledefinitionid', 'Lookup', 'Umgebungsvariable', 'environmentvariabledefinition')]);
+  ensureAttrs(d.tables.environmentvariablevalue, [A('environmentvariabledefinitionid', 'Lookup', 'Umgebungsvariable', 'environmentvariabledefinition'),
+    A('value', 'Memo', 'Wert')]);
+  // Standardwert und Typ (100000005 = Geheimnis) – stehen vor dem Löschen im Protokoll (Geheimnisse ohne Wert)
+  ensureAttrs(d.tables.environmentvariabledefinition, [A('defaultvalue', 'Memo', 'Standardwert'), A('type', 'Integer', 'Typ')]);
   add(table('webresource', 'webresourceset', 'Webressource', 'webresourceid', 'name', [
     A('name', 'String', 'Name'), A('displayname', 'String', 'Anzeigename'), A('ismanaged', 'Boolean', 'Verwaltet')
   ]));
+  // Art der Webressource (1 HTML, 2 CSS, 3 JS, 5 PNG, 11 SVG …) – ausführbare Arten sperren
+  ensureAttrs(d.tables.webresource, [A('webresourcetype', 'Integer', 'Typ')]);
   add(table('systemform', 'systemforms', 'Formular', 'formid', 'name', [A('name', 'String', 'Name'), A('objecttypecode', 'String', 'Tabelle'), A('ismanaged', 'Boolean', 'Verwaltet')]));
   add(table('savedquery', 'savedqueries', 'Ansicht', 'savedqueryid', 'name', [A('name', 'String', 'Name'), A('returnedtypecode', 'String', 'Tabelle'), A('ismanaged', 'Boolean', 'Verwaltet')]));
   add(table('savedqueryvisualization', 'savedqueryvisualizations', 'Diagramm', 'savedqueryvisualizationid', 'name', [
@@ -163,9 +168,14 @@ export function solPurgeEnvSolution(d: IDatabase, sol: Row, envSolId: string): v
 
 // ---------- Metadaten und Funktionen je Environment ----------
 interface IMetaAttr { id: string; logical: string; label: string; custom: boolean; managed: boolean; type?: string }
-/** Beziehung: 1:N = a hat die Nachschlagespalte (ReferencingEntity), b ist das Ziel; N:N = a/b (Entity1/Entity2) */
-interface IMetaRel { id: string; schema: string; kind: '1n' | 'nn'; a: string; b: string; custom: boolean; managed: boolean }
-interface IMetaTable { id: string; logical: string; set: string; label: string; custom: boolean; managed: boolean; attrs: IMetaAttr[] }
+/**
+ * Beziehung: 1:N = a hat die Nachschlagespalte (ReferencingEntity, Spalte refAttr), b ist das Ziel; N:N = a/b (Entity1/Entity2),
+ * Zwischentabelle intersect
+ */
+interface IMetaRel { id: string; schema: string; kind: '1n' | 'nn'; a: string; b: string; custom: boolean; managed: boolean; refAttr?: string; intersect?: string }
+/** Alternativschlüssel einer Tabelle */
+interface IMetaKey { id: string; logical: string; schema: string; label: string }
+interface IMetaTable { id: string; logical: string; set: string; label: string; custom: boolean; managed: boolean; attrs: IMetaAttr[]; keys?: IMetaKey[] }
 interface IDep { id: string; type: number }
 interface IEnvMeta {
   tables: IMetaTable[];
@@ -184,6 +194,8 @@ const OPS: { [id: string]: { host: string; uniq: string; polls: number } } = {};
 let opCount = 0;
 /** Testfall: DELETE dieser Objekt-IDs mit diesem Status ablehnen (z. B. 400 = Abhängigkeit) */
 const FAIL_DELETE: { [id: string]: number } = {};
+/** Testfall: RetrieveTotalRecordCount meldet für diese Tabellen 0 (Momentaufnahme veraltet), obwohl sie Datensätze haben */
+const STALE_COUNT: { [logical: string]: boolean } = {};
 /** Unterkomponenten einer Tabelle (gehen mit ihr) – zählen beim Löschen der Tabelle nicht als Abhängigkeit */
 const SUB_TYPES = [2, 14, 24, 26, 59, 60];
 
@@ -413,11 +425,13 @@ export function seedSolPurgeFixtures(s: ISolPurgeSeed): void {
     statecode: 0, createdon: ago(900), modifiedon: ago(400)
   };
   comp(dA, s1, CONNREF_TYPE, CMP(30), 0, { type: 'Connection Reference', name: 'Office 365 Outlook (Reisekosten)' });
-  push(dA, 'environmentvariabledefinition', { environmentvariabledefinitionid: CMP(40), schemaname: 'cr8a1_GenehmigerEmail', displayname: 'Genehmiger-E-Mail', ismanaged: false });
+  push(dA, 'environmentvariabledefinition', { environmentvariabledefinitionid: CMP(40), schemaname: 'cr8a1_GenehmigerEmail', displayname: 'Genehmiger-E-Mail', ismanaged: false,
+    type: 100000000, defaultvalue: 'genehmigung@contoso.com' });
   comp(dA, s1, 380, CMP(40), 0, { type: 'Environment Variable Definition', name: 'Genehmiger-E-Mail' });
-  push(dA, 'environmentvariablevalue', { environmentvariablevalueid: CMP(41), schemaname: 'cr8a1_GenehmigerEmail', ismanaged: false, _environmentvariabledefinitionid_value: CMP(40) });
+  push(dA, 'environmentvariablevalue', { environmentvariablevalueid: CMP(41), schemaname: 'cr8a1_GenehmigerEmail', ismanaged: false, _environmentvariabledefinitionid_value: CMP(40),
+    value: 'reise-genehmigung@contoso.com' });
   comp(dA, s1, 381, CMP(41), 0, { type: 'Environment Variable Value', name: 'cr8a1_GenehmigerEmail' });
-  push(dA, 'webresource', { webresourceid: CMP(50), name: 'cr8a1_/img/logo.png', displayname: 'Logo Reisekosten', ismanaged: false });
+  push(dA, 'webresource', { webresourceid: CMP(50), name: 'cr8a1_/img/logo.png', displayname: 'Logo Reisekosten', webresourcetype: 5, ismanaged: false });
   comp(dA, s1, 61, CMP(50), 0, { type: 'Web Resource', name: 'Logo Reisekosten' });
   comp(dA, ENVSOL(50), 61, CMP(50), 0);
   // Datentabelle der eigenen Tabelle (jüngste Änderung vor 380 Tagen)
@@ -428,7 +442,7 @@ export function seedSolPurgeFixtures(s: ISolPurgeSeed): void {
   const s2 = ENVSOL(2);
   push(dA, 'workflow', { workflowid: f2.admin_flowid, name: f2.admin_displayname, category: 5, statecode: 0, ismanaged: false, modifiedon: ago(500) });
   comp(dA, s2, 29, String(f2.admin_flowid), 0, { type: 'Workflow', name: String(f2.admin_displayname) });
-  push(dA, 'environmentvariabledefinition', { environmentvariabledefinitionid: CMP(60), schemaname: 'cr8a1_Lagerort', displayname: 'Lagerort', ismanaged: false });
+  push(dA, 'environmentvariabledefinition', { environmentvariabledefinitionid: CMP(60), schemaname: 'cr8a1_Lagerort', displayname: 'Lagerort', ismanaged: false, type: 100000000, defaultvalue: 'Wien' });
   comp(dA, s2, 380, CMP(60), 0, { type: 'Environment Variable Definition', name: 'Lagerort' });
   push(dA, 'workflow', { workflowid: CMP(61), name: 'Inventur-Export (andere Solution)', category: 5, statecode: 1, ismanaged: false, modifiedon: ago(10) });
 
@@ -476,7 +490,7 @@ export function seedSolPurgeFixtures(s: ISolPurgeSeed): void {
       ] }
     ],
     rels: [
-      { id: META_ID(21), schema: 'cr8a1_reiseantrag_account', kind: '1n', a: 'cr8a1_reiseantrag', b: 'account', custom: true, managed: false }
+      { id: META_ID(21), schema: 'cr8a1_reiseantrag_account', kind: '1n', a: 'cr8a1_reiseantrag', b: 'account', custom: true, managed: false, refAttr: 'cr8a1_kontoid' }
     ],
     deps: {
       // Verbindungsreferenz und Umgebungsvariable werden vom Flow derselben Solution verwendet (innerhalb der Löschmenge)
@@ -499,12 +513,13 @@ export function seedSolPurgeFixtures(s: ISolPurgeSeed): void {
       { id: META_ID(40), logical: 'evt_veranstaltung', set: 'evt_veranstaltungs', label: 'Veranstaltung', custom: true, managed: true, attrs: [
         { id: META_ID(44), logical: 'evt_veranstaltungid', label: 'Veranstaltung', custom: true, managed: true },
         { id: META_ID(45), logical: 'evt_name', label: 'Name', custom: true, managed: true }
-      ] },
+      ], keys: [{ id: META_ID(54), logical: 'evt_eventnummer', schema: 'evt_Eventnummer', label: 'Eventnummer' }] },
       { id: META_ID(43), logical: 'account', set: 'accounts', label: 'Konto', custom: false, managed: true, attrs: [
         { id: META_ID(46), logical: 'accountid', label: 'Konto', custom: false, managed: true },
         { id: META_ID(47), logical: 'name', label: 'Kontoname', custom: false, managed: true },
-        { id: META_ID(41), logical: 'evt_eventbudget', label: 'Eventbudget', custom: true, managed: true, type: 'Money' }
-      ] }
+        { id: META_ID(41), logical: 'evt_eventbudget', label: 'Eventbudget', custom: true, managed: true, type: 'Money' },
+        { id: META_ID(55), logical: 'evt_eventnotiz', label: 'Eventnotiz', custom: true, managed: true, type: 'Memo' }
+      ], keys: [{ id: META_ID(53), logical: 'evt_kontonummer', schema: 'evt_Kontonummer', label: 'Kontonummer (Event-Import)' }] }
     ],
     rels: [],
     deps: {},
@@ -514,6 +529,25 @@ export function seedSolPurgeFixtures(s: ISolPurgeSeed): void {
   META[dC.host.toLowerCase()] = { tables: [], rels: [], deps: {}, uninstallDeps: {}, noRoleUntil: String(envC.admin_environmentname), connrefs: [] };
   ensureFixtureRows(dA.host);
   const metaA = META[dA.host.toLowerCase()];
+  const metaB = META[dB.host.toLowerCase()];
+  /** Beziehung als Komponente einer Solution hinzufügen bzw. (an = false) entfernen */
+  const relComp = (d: IDatabase, meta: IEnvMeta, sol: string, on: boolean, r: IMetaRel): void => {
+    uncomp(d, sol, r.id);
+    meta.rels = meta.rels.filter(x => x.id !== r.id);
+    if (on) {
+      meta.rels.push(r);
+      comp(d, sol, 10, r.id, 0, { type: 'Relationship', name: r.schema });
+    }
+  };
+  /** Webressource in „Reisekosten“ hinzufügen bzw. entfernen */
+  const webRes = (on: boolean, n: number, name: string, display: string, type: number | null): void => {
+    dropRow(dA, 'webresource', 'webresourceid', CMP(n));
+    uncomp(dA, s1, CMP(n));
+    if (on) {
+      push(dA, 'webresource', { webresourceid: CMP(n), name, displayname: display, webresourcetype: type, ismanaged: false });
+      comp(dA, s1, 61, CMP(n), 0, { type: 'Web Resource', name: display });
+    }
+  };
 
   // ---------- Prüffälle (window.__solPurgeMock.scenario(name, an)) – jeweils ab- und wieder zuschaltbar ----------
   const solRow = (d: IDatabase, id: string): Row | undefined => (d.tables.solution ? d.tables.solution.rows.filter(r => String(r.solutionid).toLowerCase() === id.toLowerCase())[0] : undefined);
@@ -610,8 +644,99 @@ export function seedSolPurgeFixtures(s: ISolPurgeSeed): void {
       delete dB.tables.account;
       if (on) {
         comp(dB, s12, 2, META_ID(41), 0, { type: 'Attribute', name: 'Eventbudget', entity: 'account' });
-        dB.tables.account = table('account', 'accounts', 'Konto', 'accountid', 'name', [A('name', 'String', 'Kontoname'), A('evt_eventbudget', 'Money', 'Eventbudget')],
-          Array.from({ length: 4 }, (_x, i) => ({ accountid: fid('5011c900', i + 1), name: `Kunde ${i + 1}`, evt_eventbudget: i < 3 ? 1000 * (i + 1) : null, statecode: 0, createdon: ago(900), modifiedon: ago(500 + i) })));
+        dB.tables.account = table('account', 'accounts', 'Konto', 'accountid', 'name', [A('name', 'String', 'Kontoname'), A('evt_eventbudget', 'Money', 'Eventbudget'),
+          A('evt_eventnotiz', 'Memo', 'Eventnotiz'), A('evt_kontonummer', 'String', 'Kontonummer')],
+          Array.from({ length: 4 }, (_x, i) => ({
+            accountid: fid('5011c900', i + 1), name: `Kunde ${i + 1}`, evt_eventbudget: i < 3 ? 1000 * (i + 1) : null, evt_eventnotiz: i < 2 ? `Notiz ${i + 1}` : null,
+            evt_kontonummer: `K-${1000 + i}`, statecode: 0, createdon: ago(900), modifiedon: ago(500 + i)
+          })));
+      }
+    },
+    /** … zweite Spalte „Eventnotiz“ an „Konto“ (2 Datensätze mit Wert) – zwei Datenverlust-Einträge (feste Reihenfolge, Hash stabil) */
+    managedColumn2: on => {
+      uncomp(dB, s12, META_ID(55));
+      if (on) {
+        comp(dB, s12, 2, META_ID(55), 0, { type: 'Attribute', name: 'Eventnotiz', entity: 'account' });
+      }
+    },
+    /** „Eventplaner“: N:N-Beziehung zwischen den bleibenden Tabellen „Konto“ und „Kontakt“ */
+    managedNN: on => relComp(dB, metaB, s12, on, { id: META_ID(48), schema: 'evt_account_contact', kind: 'nn', a: 'account', b: 'contact', custom: true, managed: true,
+      intersect: 'evt_account_contact' }),
+    /** „Eventplaner“: N:N-Beziehung zwischen „Veranstaltung“ (geht mit) und der bleibenden Tabelle „Konto“ */
+    managedNNEvt: on => relComp(dB, metaB, s12, on, { id: META_ID(49), schema: 'evt_veranstaltung_account', kind: 'nn', a: 'evt_veranstaltung', b: 'account', custom: true,
+      managed: true, intersect: 'evt_veranstaltung_account' }),
+    /** „Eventplaner“: 1:N mit Nachschlagespalte an der bleibenden Tabelle „Konto“ (Spalte nicht als Komponente der Solution erfasst) */
+    managedLookup: on => relComp(dB, metaB, s12, on, { id: META_ID(51), schema: 'evt_veranstaltung_account_haupt', kind: '1n', a: 'account', b: 'evt_veranstaltung', custom: true,
+      managed: true, refAttr: 'evt_hauptveranstaltung' }),
+    /** „Eventplaner“: 1:N mit Nachschlagespalte an „Veranstaltung“ (geht mit) – ohne eigene Prüfung */
+    managedLookupOwn: on => relComp(dB, metaB, s12, on, { id: META_ID(52), schema: 'evt_account_veranstaltung', kind: '1n', a: 'evt_veranstaltung', b: 'account', custom: true,
+      managed: true, refAttr: 'evt_kontoid' }),
+    /** „Eventplaner“: Alternativschlüssel an der bleibenden Tabelle „Konto“ (Upsert-Integrationen) */
+    managedKey: on => {
+      uncomp(dB, s12, META_ID(53));
+      if (on) {
+        comp(dB, s12, 14, META_ID(53), 0, { type: 'Entity Key', name: 'Kontonummer (Event-Import)', entity: 'account' });
+      }
+    },
+    /** „Eventplaner“: Alternativschlüssel an „Veranstaltung“ (geht mit) */
+    managedKeyOwn: on => {
+      uncomp(dB, s12, META_ID(54));
+      if (on) {
+        comp(dB, s12, 14, META_ID(54), 0, { type: 'Entity Key', name: 'Eventnummer', entity: 'evt_veranstaltung' });
+      }
+    },
+    /** „Reisekosten“: ausführbare Webressource (JavaScript) */
+    webResourceJs: on => webRes(on, 51, 'cr8a1_/js/reiseantrag.js', 'Formularskript Reiseantrag', 3),
+    /** „Reisekosten“: Bild-Webressource (SVG), nur in dieser Solution */
+    webResourceImg: on => webRes(on, 52, 'cr8a1_/img/hintergrund.svg', 'Hintergrundbild', 11),
+    /** „Reisekosten“: Webressource ohne lesbare Art */
+    webResourceNoType: on => webRes(on, 53, 'cr8a1_/daten/vorlage', 'Vorlage', null),
+    /** „Reisekosten“: Umgebungsvariable vom Typ „Geheimnis“ mit Wert (darf nie ins Protokoll) */
+    envSecret: on => {
+      dropRow(dA, 'environmentvariabledefinition', 'environmentvariabledefinitionid', CMP(42));
+      dropRow(dA, 'environmentvariablevalue', 'environmentvariablevalueid', CMP(43));
+      uncomp(dA, s1, CMP(42));
+      uncomp(dA, s1, CMP(43));
+      if (on) {
+        push(dA, 'environmentvariabledefinition', { environmentvariabledefinitionid: CMP(42), schemaname: 'cr8a1_ApiSchluessel', displayname: 'API-Schlüssel', ismanaged: false,
+          type: 100000005, defaultvalue: null });
+        comp(dA, s1, 380, CMP(42), 0, { type: 'Environment Variable Definition', name: 'API-Schlüssel' });
+        push(dA, 'environmentvariablevalue', { environmentvariablevalueid: CMP(43), schemaname: 'cr8a1_ApiSchluessel', ismanaged: false, _environmentvariabledefinitionid_value: CMP(42),
+          value: 'GEHEIM-reise-api-7f3c9' });
+        comp(dA, s1, 381, CMP(43), 0, { type: 'Environment Variable Value', name: 'cr8a1_ApiSchluessel' });
+      }
+    },
+    /** RetrieveTotalRecordCount veraltet: meldet 0 für „Reiseantrag“ und „Veranstaltung“, obwohl Datensätze vorhanden sind */
+    staleCount: on => ['cr8a1_reiseantrag', 'evt_veranstaltung'].forEach(n => { if (on) { STALE_COUNT[n] = true; } else { delete STALE_COUNT[n]; } }),
+    /** „Altdaten-Archiv“: Canvas App „Archiv-Suche“ (im Environment und im CoE, nicht in der CoE-Zuordnung der Solution), zuletzt vor 300 Tagen gestartet */
+    archivApp: on => {
+      dropRow(dA, 'canvasapp', 'canvasappid', RES(31));
+      uncomp(dA, s11, RES(31));
+      const i = s.apps.map(a => String(a.admin_appid)).indexOf(RES(31));
+      if (i >= 0) {
+        s.apps.splice(i, 1);
+      }
+      if (on) {
+        push(dA, 'canvasapp', { canvasappid: RES(31), displayname: 'Archiv-Suche', name: 'cr8a1_archivsuche_3c41e', ismanaged: false });
+        comp(dA, s11, 300, RES(31), 0, { type: 'Canvas App', name: 'Archiv-Suche' });
+        app(31, envA, 'Archiv-Suche', mOrph, 300, 320);
+      }
+    },
+    /** DELETE der Canvas App „Archiv-Suche“ lehnt Dataverse ab (400) – die Power-Apps-Verwaltung meldet Erfolg, Dataverse zieht nicht nach */
+    canvasFail: on => { const id = RES(31).toLowerCase(); if (on) { FAIL_DELETE[id] = 400; } else { delete FAIL_DELETE[id]; } },
+    /** Audit-Log-Lücke: keine App-Starts zwischen 170 und 60 Tagen (diese Starts liegen nun 175 Tage zurück) */
+    auditGap: on => {
+      if (on) {
+        remember('auditGap', s.apps.map(a => a.admin_applastlaunchedon));
+        s.apps.forEach(a => {
+          const t = a.admin_applastlaunchedon ? Date.parse(String(a.admin_applastlaunchedon)) : NaN;
+          if (t < NOW - 60 * DAY && t > NOW - 170 * DAY) {
+            a.admin_applastlaunchedon = ago(175);
+          }
+        });
+      } else if (saved.auditGap) {
+        const old = restore('auditGap') as unknown[];
+        s.apps.forEach((a, i) => { if (i < old.length) { a.admin_applastlaunchedon = old[i]; } });
       }
     },
     /** … ein Konto mit Eventbudget wurde vor 10 Tagen geändert */
@@ -821,7 +946,8 @@ export function mockSolPurge(method: string, url: string, body?: string): Promis
     }
     if (/^RetrieveTotalRecordCount\(EntityNames=@p1\)$/i.test(path)) {
       const names = (p1.match(/'([^']+)'/g) || []).map(x => x.replace(/'/g, ''));
-      return answer(respond(200, { EntityRecordCountCollection: { Count: names.length, IsReadOnly: false, Keys: names, Values: names.map(n => (d.tables[n.toLowerCase()] ? d.tables[n.toLowerCase()].rows.length : 0)) } }));
+      const count = (n: string): number => (STALE_COUNT[n.toLowerCase()] || !d.tables[n.toLowerCase()] ? 0 : d.tables[n.toLowerCase()].rows.length);
+      return answer(respond(200, { EntityRecordCountCollection: { Count: names.length, IsReadOnly: false, Keys: names, Values: names.map(count) } }));
     }
     let m = /^EntityDefinitions\(([0-9a-f-]{36})\)(\/Attributes)?$/i.exec(path);
     if (m) {
@@ -832,7 +958,15 @@ export function mockSolPurge(method: string, url: string, body?: string): Promis
       if (m[2]) {
         return answer(respond(200, { value: t.attrs.map(a => ({ MetadataId: a.id, LogicalName: a.logical })) }));
       }
-      return answer(respond(200, { MetadataId: t.id, LogicalName: t.logical, EntitySetName: t.set, IsCustomEntity: t.custom, IsManaged: t.managed, DisplayName: label(t.label) }));
+      return answer(respond(200, { MetadataId: t.id, LogicalName: t.logical, EntitySetName: t.set, PrimaryIdAttribute: `${t.logical}id`, IsCustomEntity: t.custom,
+        IsManaged: t.managed, DisplayName: label(t.label) }));
+    }
+    m = /^EntityDefinitions\(LogicalName='([^']+)'\)\/Keys\(([0-9a-f-]{36})\)$/i.exec(path);
+    if (m) {
+      const t = tableByName(m[1]);
+      const k = t ? (t.keys || []).filter(x => x.id.toLowerCase() === m![2].toLowerCase())[0] : undefined;
+      return answer(k && t ? respond(200, { MetadataId: k.id, LogicalName: k.logical, SchemaName: k.schema, EntityLogicalName: t.logical, DisplayName: label(k.label) })
+        : notFound(`EntityKey With Id = ${m[2]}`));
     }
     m = /^EntityDefinitions\(LogicalName='([^']+)'\)\/Attributes\(([0-9a-f-]{36})\)$/i.exec(path);
     if (m) {
@@ -844,7 +978,8 @@ export function mockSolPurge(method: string, url: string, body?: string): Promis
     m = /^EntityDefinitions\(LogicalName='([^']+)'\)$/i.exec(path);
     if (m && /MetadataId|IsCustomEntity/.test(u.searchParams.get('$select') || '') && tableByName(m[1])) {
       const t = tableByName(m[1])!;
-      return answer(respond(200, { MetadataId: t.id, LogicalName: t.logical, EntitySetName: t.set, IsCustomEntity: t.custom, IsManaged: t.managed, DisplayName: label(t.label) }));
+      return answer(respond(200, { MetadataId: t.id, LogicalName: t.logical, EntitySetName: t.set, PrimaryIdAttribute: `${t.logical}id`, IsCustomEntity: t.custom,
+        IsManaged: t.managed, DisplayName: label(t.label) }));
     }
     m = /^RelationshipDefinitions\(([0-9a-f-]{36})\)$/i.exec(path);
     if (m) {
@@ -854,8 +989,10 @@ export function mockSolPurge(method: string, url: string, body?: string): Promis
       }
       const base: Row = { MetadataId: r.id, SchemaName: r.schema, IsCustomRelationship: r.custom, IsManaged: r.managed };
       return answer(respond(200, r.kind === 'nn'
-        ? { ...base, '@odata.type': '#Microsoft.Dynamics.CRM.ManyToManyRelationshipMetadata', RelationshipType: 'ManyToManyRelationship', Entity1LogicalName: r.a, Entity2LogicalName: r.b }
-        : { ...base, '@odata.type': '#Microsoft.Dynamics.CRM.OneToManyRelationshipMetadata', RelationshipType: 'OneToManyRelationship', ReferencingEntity: r.a, ReferencedEntity: r.b }));
+        ? { ...base, '@odata.type': '#Microsoft.Dynamics.CRM.ManyToManyRelationshipMetadata', RelationshipType: 'ManyToManyRelationship', Entity1LogicalName: r.a, Entity2LogicalName: r.b,
+          IntersectEntityName: r.intersect || r.schema.toLowerCase() }
+        : { ...base, '@odata.type': '#Microsoft.Dynamics.CRM.OneToManyRelationshipMetadata', RelationshipType: 'OneToManyRelationship', ReferencingEntity: r.a, ReferencedEntity: r.b,
+          ReferencingAttribute: r.refAttr || `${r.b}id`, ReferencedAttribute: `${r.b}id` }));
     }
     m = /^GlobalOptionSetDefinitions\(([0-9a-f-]{36})\)$/i.exec(path);
     if (m) {

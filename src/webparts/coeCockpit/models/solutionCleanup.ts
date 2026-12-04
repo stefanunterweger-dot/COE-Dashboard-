@@ -3,6 +3,7 @@ import { IRecord } from './ITableConfig';
 import { envSolutionId } from './actions';
 import { SYSTEM_SOLUTIONS } from './orphans';
 import { ICoeEnv, loadCoeEnvs, normEnv } from './pipelineHosts';
+import { INACTIVE_MONTH_OPTIONS } from './settings';
 
 /**
  * „Solutions ohne gültigen Besitzer“: Kandidaten aus dem CoE-Inventar – Solutions (verwaltet und nicht verwaltet), deren Ersteller
@@ -12,7 +13,8 @@ import { ICoeEnv, loadCoeEnvs, normEnv } from './pipelineHosts';
  * System-, Microsoft- und CoE-Solutions schließt schon die Abfrage aus (sonst verbrauchen sie bei vielen Environments das Kontingent);
  * die Seiten sind stabil sortiert. Ersteller bzw. Besitzer als Dienstprinzipal sperren (das CoE stuft sie oft fälschlich als ungültig ein).
  * Die Nutzung ist eine Einschätzung aus dem CoE (bis zu ~7 Tage alt) – vor dem Löschen prüft solutionPurge.ts alles live
- * (auch den Ersteller im Environment).
+ * (auch den Ersteller im Environment). App-Starts gelten nur ab dem Zeitpunkt als bekannt, ab dem das CoE sie lückenlos erfasst
+ * (Abdeckungsprüfung in Abschnitten zu 30 Tagen – eine Audit-Log-Lücke verschiebt diesen Zeitpunkt).
  */
 export const SOLUTION_CLEANUP_KEY = 'solutioncleanup';
 
@@ -85,6 +87,8 @@ export interface ISolCandidate {
   contentProblem: string;
   /** Warum sich die Solution nicht bearbeiten lässt (z. B. Environment unbekannt) – unabhängig von der Nutzung */
   blocked: string;
+  /** Kurzform des Sperrgrunds (Hinweiszeile „n nicht bearbeitbar (…)“) */
+  blockedShort?: string;
   record: IRecord;
 }
 
@@ -110,7 +114,7 @@ export interface ISolCleanupData {
   truncated: boolean;
   /** werden App-Starts im CoE (aktuell) erfasst? undefined = nicht prüfbar; false auch bei veralteter Audit-Log-Synchronisierung */
   launchesTracked: boolean | undefined;
-  /** ältester im CoE erfasster App-Start (ISO) – ab dann sind Starts bekannt; '' = unbekannt */
+  /** ab hier sind App-Starts lückenlos erfasst (ältester erfasster Start bzw. Ende der jüngsten Audit-Log-Lücke, ISO); '' = unbekannt */
   launchesSince: string;
   /** Solutions in Environments, die das CoE nicht (mehr) kennt – nicht in der Liste und nicht in den Kacheln */
   envMissing: number;
@@ -123,6 +127,10 @@ export interface ISolCleanupData {
 const str = (v: unknown): string => (v === null || v === undefined ? '' : String(v));
 /** Ist der jüngste erfasste App-Start älter, gilt die Audit-Log-Synchronisierung des CoE als veraltet */
 export const LAUNCH_STALE_DAYS = 14;
+/** Abdeckungsprüfung der App-Starts: Abschnittslänge (Tage) und gleichzeitige Abfragen */
+const COVERAGE_DAYS = 30;
+const COVERAGE_POOL = 5;
+const DAY_MS = 86400000;
 const GUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** Stichtag: heute minus N Monate */
@@ -373,21 +381,27 @@ export async function loadSolutionCandidates(service: DataverseService, maxRecor
         + 'Löschbar nur, wenn die Live-Vorschau im Environment einen echten, deaktivierten Benutzer als Ersteller findet.');
     }
     let blocked = '';
+    let blockedShort = '';
     if (spnBlocked) {
       blocked = 'Ersteller bzw. Besitzer ist ein Dienstprinzipal/Anwendungsbenutzer – zählt als gültiger Besitzer, nicht bearbeitbar.';
+      blockedShort = 'Dienstprinzipal';
     } else if (!env) {
-      blocked = 'Environment im CoE nicht gefunden (gelöscht?) – nicht bearbeitbar.';
+      // nur hier ohne gelesene Environment-Liste (bei gelesener Liste ist die Solution oben als „Environment unbekannt“ ausgewiesen)
+      blocked = envsLoaded ? 'Environment im CoE nicht gefunden (gelöscht?) – nicht bearbeitbar.' : 'Environments konnten nicht gelesen werden – bitte neu laden.';
+      blockedShort = envsLoaded ? 'Environment unbekannt' : 'Environments nicht lesbar';
     } else if (!envUrl) {
       blocked = 'Für das Environment ist im CoE keine Dataverse-URL erfasst – nicht bearbeitbar.';
+      blockedShort = 'ohne Dataverse-URL';
     } else if (!solId || !GUID_RE.test(solId)) {
       blocked = 'Die ID der Solution im Environment ist im CoE nicht erfasst – nicht bearbeitbar.';
+      blockedShort = 'Solution-ID fehlt';
     }
     items.push({
       coeId: id, envSolutionId: solId, uniqueName, displayName, publisher, managed: row.admin_solutionismanaged === true,
       envCoeId, envName: (env && env.displayName) || str(row['_admin_solutionenvironment_value@OData.Community.Display.V1.FormattedValue']) || '(unbekannt)',
       envId: env ? env.name : '', envUrl, reasons, creator, creatorFormer: str(row.admin_solutioncreatordisplayname), owner: ownerSet ? owner : undefined,
       warnings: warn, modifiedOn: str(row.admin_solutionmodifiedon), installedOn: str(row.admin_solutioninstalledon), createdOn: str(row.admin_solutioncreatedon),
-      apps: [], flows: [], contentProblem: '', blocked, record: { ...row, __envurl: envUrl }
+      apps: [], flows: [], contentProblem: '', blocked, blockedShort: blockedShort || undefined, record: { ...row, __envurl: envUrl }
     });
   });
   if (!solHas.admin_solutionmodifiedon && !solHas.admin_solutioninstalledon) {
@@ -458,9 +472,69 @@ export async function loadSolutionCandidates(service: DataverseService, maxRecor
     launchesTracked = undefined;
     warnings.push(`Ob das CoE App-Starts erfasst, ist nicht prüfbar – Solutions mit Apps gelten als „Nutzung unklar“: ${errText(e)}`);
   }
+  // Lücken in der Erfassung (z. B. Audit-Log-Flow monatelang ausgefallen): App-Starts gelten erst ab dem Ende der jüngsten Lücke als bekannt
+  if (launchesTracked === true && launchesSince && !isNaN(Date.parse(launchesSince))) {
+    if (onProgress) {
+      onProgress('Erfassung der App-Starts wird geprüft …');
+    }
+    const cov = await launchCoverage(service, launchesSince);
+    if (cov.error) {
+      launchesTracked = undefined;
+      warnings.push(`Ob das CoE App-Starts lückenlos erfasst, ist nicht prüfbar – Solutions mit Apps gelten als „Nutzung unklar“: ${cov.error}`);
+    } else if (cov.gapEnd) {
+      launchesSince = cov.gapEnd;
+      warnings.push(`Audit-Log-Lücke: zwischen ${dayText(cov.gapStart)} und ${dayText(cov.gapEnd)} keine App-Starts erfasst – App-Starts gelten erst ab `
+        + `${dayText(cov.gapEnd)} als lückenlos. Solutions mit Apps, deren Frist in diese Zeit reicht, gelten als „Nutzung unklar“.`);
+    }
+  }
   return {
     items, hidden, hiddenNames, ownerOverrides, warnings, truncated, launchesTracked, launchesSince, envMissing, envMissingNames, ownerColumn, loadedAt: new Date()
   };
+}
+
+const dayText = (iso: string): string => new Date(iso).toLocaleDateString('de-AT', { day: '2-digit', month: '2-digit', year: 'numeric' });
+
+/**
+ * Abdeckung der App-Starts im CoE: von max(ältester Start, heute − größte wählbare Frist) bis heute − LAUNCH_STALE_DAYS in Abschnitten
+ * zu 30 Tagen je eine Abfrage „gibt es eine App mit letztem Start in diesem Abschnitt?“. Leere Abschnitte = Lücke; Ergebnis ist die
+ * jüngste Lücke (zusammenhängende leere Abschnitte). Unabhängig von der eingestellten Frist (kein Neuladen bei geänderter Frist).
+ * Eine nicht lesbare Abfrage → error (nicht prüfbar).
+ */
+async function launchCoverage(service: DataverseService, since: string, now: Date = new Date()): Promise<{ gapStart: string; gapEnd: string; error: string }> {
+  const from = Math.max(Date.parse(since), usageCutoff(Math.max.apply(Math, INACTIVE_MONTH_OPTIONS), now).getTime());
+  const to = now.getTime() - LAUNCH_STALE_DAYS * DAY_MS;
+  const sections: { a: number; b: number; empty?: boolean }[] = [];
+  for (let a = from; a < to; a += COVERAGE_DAYS * DAY_MS) {
+    sections.push({ a, b: Math.min(a + COVERAGE_DAYS * DAY_MS, to) });
+  }
+  let error = '';
+  await pool(sections, COVERAGE_POOL, async s => {
+    if (error) {
+      return;
+    }
+    try {
+      const filter = `admin_applastlaunchedon ge ${new Date(s.a).toISOString()} and admin_applastlaunchedon lt ${new Date(s.b).toISOString()}`;
+      const page = await service.raw<IPage>(`admin_apps?$select=admin_appid&$filter=${encodeURIComponent(filter)}&$top=1`, 1);
+      s.empty = !(page.value || []).length;
+    } catch (e) {
+      error = errText(e);
+    }
+  });
+  if (error) {
+    return { gapStart: '', gapEnd: '', error };
+  }
+  let i = sections.length - 1;
+  while (i >= 0 && !sections[i].empty) {
+    i--;
+  }
+  if (i < 0) {
+    return { gapStart: '', gapEnd: '', error: '' };
+  }
+  const end = sections[i].b;
+  while (i > 0 && sections[i - 1].empty) {
+    i--;
+  }
+  return { gapStart: new Date(sections[i].a).toISOString(), gapEnd: new Date(end).toISOString(), error: '' };
 }
 
 const later = (a: string, b: string): boolean => !!a && (!b || Date.parse(a) > Date.parse(b));
@@ -508,7 +582,7 @@ export function evaluateUsage(c: ISolCandidate, months: number, launchesTracked:
   } else if (canvas && launchesTracked !== true) {
     unclear = 'App-Starts werden im CoE nicht (aktuell) erfasst.';
   } else if (canvas && !sinceOk) {
-    unclear = `App-Starts erst seit ${launchesSince && !isNaN(Date.parse(launchesSince)) ? fmt(launchesSince) : 'unbekannt'} erfasst – kürzer als ${months} Monate.`;
+    unclear = `App-Starts erst seit ${launchesSince && !isNaN(Date.parse(launchesSince)) ? fmt(launchesSince) : 'unbekannt'} lückenlos erfasst – kürzer als ${months} Monate.`;
   } else if (c.managed && !c.apps.length && !c.flows.length) {
     unclear = 'Inhalt ohne Apps/Flows laut CoE – Nutzung nicht ableitbar.';
   } else if (!last) {
