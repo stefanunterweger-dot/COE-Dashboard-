@@ -17,7 +17,7 @@ import { hasOpenRequest, IActionItem, IActionRequest, logResourceId } from '../m
 import {
   creatorLabel, evaluateUsage, ISolCandidate, ISolCleanupData, IUsageResult, loadSolutionCandidates, REASON_LABEL, REASON_SHORT, SOL_REASONS, SolReason, SolUsage, USAGE_LABEL
 } from '../models/solutionCleanup';
-import { dataLossText, executePurge, IPurgeContext, IPurgeOutcome, IPurgePlan, planSummary, previewPurge } from '../models/solutionPurge';
+import { dataLossText, executePurge, IPurgeContext, IPurgeOutcome, IPurgePlan, planSummary, previewPurge, PROTOCOL_TEXT_MAX } from '../models/solutionPurge';
 import { ActionService } from '../services/ActionService';
 import { DataverseService } from '../services/DataverseService';
 import { DirectActionService } from '../services/DirectActionService';
@@ -596,7 +596,7 @@ const PurgeDialog: React.FC<{
           outcome = { status: 'Fehler', text: e instanceof Error ? e.message : String(e), deleted: [], remaining: [], connections: [], coeUpdated: false };
         }
         let text = outcome.text;
-        const logged = await props.actions.complete(id, outcome.status, text.slice(0, 4000)).then(() => true, () => false);
+        const logged = await props.actions.complete(id, outcome.status, text.slice(0, PROTOCOL_TEXT_MAX)).then(() => true, () => false);
         if (!logged) {
           text += ' (Aktionsprotokoll nicht abgeschlossen – Eintrag steht noch auf „In Arbeit“)';
         }

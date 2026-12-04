@@ -3,7 +3,7 @@ import { IRecord } from './ITableConfig';
 import { envSolutionId } from './actions';
 import { SYSTEM_SOLUTIONS } from './orphans';
 import { ICoeEnv, loadCoeEnvs, normEnv } from './pipelineHosts';
-import { INACTIVE_MONTH_OPTIONS } from './settings';
+import { MAX_INACTIVE_MONTHS } from './settings';
 
 /**
  * „Solutions ohne gültigen Besitzer“: Kandidaten aus dem CoE-Inventar – Solutions (verwaltet und nicht verwaltet), deren Ersteller
@@ -481,10 +481,10 @@ export async function loadSolutionCandidates(service: DataverseService, maxRecor
     if (cov.error) {
       launchesTracked = undefined;
       warnings.push(`Ob das CoE App-Starts lückenlos erfasst, ist nicht prüfbar – Solutions mit Apps gelten als „Nutzung unklar“: ${cov.error}`);
-    } else if (cov.gapEnd) {
-      launchesSince = cov.gapEnd;
+    } else if (cov.safeFrom) {
+      launchesSince = cov.safeFrom;
       warnings.push(`Audit-Log-Lücke: zwischen ${dayText(cov.gapStart)} und ${dayText(cov.gapEnd)} keine App-Starts erfasst – App-Starts gelten erst ab `
-        + `${dayText(cov.gapEnd)} als lückenlos. Solutions mit Apps, deren Frist in diese Zeit reicht, gelten als „Nutzung unklar“.`);
+        + `${dayText(cov.safeFrom)} als lückenlos. Solutions mit Apps, deren Frist in diese Zeit reicht, gelten als „Nutzung unklar“.`);
     }
   }
   return {
@@ -495,17 +495,26 @@ export async function loadSolutionCandidates(service: DataverseService, maxRecor
 const dayText = (iso: string): string => new Date(iso).toLocaleDateString('de-AT', { day: '2-digit', month: '2-digit', year: 'numeric' });
 
 /**
- * Abdeckung der App-Starts im CoE: von max(ältester Start, heute − größte wählbare Frist) bis heute − LAUNCH_STALE_DAYS in Abschnitten
- * zu 30 Tagen je eine Abfrage „gibt es eine App mit letztem Start in diesem Abschnitt?“. Leere Abschnitte = Lücke; Ergebnis ist die
- * jüngste Lücke (zusammenhängende leere Abschnitte). Unabhängig von der eingestellten Frist (kein Neuladen bei geänderter Frist).
- * Eine nicht lesbare Abfrage → error (nicht prüfbar).
+ * Abdeckung der App-Starts im CoE: von max(ältester Start, heute − größte zulässige Frist) bis heute − LAUNCH_STALE_DAYS in Abschnitten
+ * zu 30 Tagen (rückwärts ab dem jüngsten Ende gebildet; ein Rest unter 30 Tagen wird mit dem ältesten Abschnitt zusammengelegt, damit kein
+ * sehr kurzer Abschnitt eine scheinbare Lücke meldet) je eine Abfrage „gibt es eine App mit letztem Start in diesem Abschnitt?“.
+ * Leere Abschnitte = Lücke. Ergebnis ist die jüngste Lücke: gapStart/gapEnd = die leeren Abschnitte (für den Hinweis), safeFrom = Ende des
+ * ersten belegten Abschnitts danach – die Lücke kann bis in diesen Abschnitt hineinreichen, erst danach ist die Erfassung sicher lückenlos.
+ * Unabhängig von der eingestellten Frist (kein Neuladen bei geänderter Frist). Eine nicht lesbare Abfrage → error (nicht prüfbar).
  */
-async function launchCoverage(service: DataverseService, since: string, now: Date = new Date()): Promise<{ gapStart: string; gapEnd: string; error: string }> {
-  const from = Math.max(Date.parse(since), usageCutoff(Math.max.apply(Math, INACTIVE_MONTH_OPTIONS), now).getTime());
+async function launchCoverage(service: DataverseService, since: string, now: Date = new Date()): Promise<{ gapStart: string; gapEnd: string; safeFrom: string; error: string }> {
+  const none = { gapStart: '', gapEnd: '', safeFrom: '', error: '' };
+  const from = Math.max(Date.parse(since), usageCutoff(MAX_INACTIVE_MONTHS, now).getTime());
   const to = now.getTime() - LAUNCH_STALE_DAYS * DAY_MS;
+  const step = COVERAGE_DAYS * DAY_MS;
   const sections: { a: number; b: number; empty?: boolean }[] = [];
-  for (let a = from; a < to; a += COVERAGE_DAYS * DAY_MS) {
-    sections.push({ a, b: Math.min(a + COVERAGE_DAYS * DAY_MS, to) });
+  for (let b = to; b > from; b -= step) {
+    sections.unshift({ a: Math.max(from, b - step), b });
+  }
+  if (sections.length > 1 && sections[0].b - sections[0].a < step) {
+    // Rest am Anfang kürzer als 30 Tage → mit dem nächsten Abschnitt zusammenlegen
+    sections[1].a = sections[0].a;
+    sections.shift();
   }
   let error = '';
   await pool(sections, COVERAGE_POOL, async s => {
@@ -521,20 +530,22 @@ async function launchCoverage(service: DataverseService, since: string, now: Dat
     }
   });
   if (error) {
-    return { gapStart: '', gapEnd: '', error };
+    return { gapStart: '', gapEnd: '', safeFrom: '', error };
   }
   let i = sections.length - 1;
   while (i >= 0 && !sections[i].empty) {
     i--;
   }
   if (i < 0) {
-    return { gapStart: '', gapEnd: '', error: '' };
+    return none;
   }
   const end = sections[i].b;
+  // Erst nach dem belegten Abschnitt hinter der Lücke gilt die Erfassung als sicher (die Lücke kann hineinreichen); jüngster Abschnitt leer → bis „heute − 14 Tage“
+  const safeFrom = i + 1 < sections.length ? sections[i + 1].b : end;
   while (i > 0 && sections[i - 1].empty) {
     i--;
   }
-  return { gapStart: new Date(sections[i].a).toISOString(), gapEnd: new Date(end).toISOString(), error: '' };
+  return { gapStart: new Date(sections[i].a).toISOString(), gapEnd: new Date(end).toISOString(), safeFrom: new Date(safeFrom).toISOString(), error: '' };
 }
 
 const later = (a: string, b: string): boolean => !!a && (!b || Date.parse(a) > Date.parse(b));

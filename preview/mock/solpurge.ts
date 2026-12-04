@@ -706,6 +706,46 @@ export function seedSolPurgeFixtures(s: ISolPurgeSeed): void {
         comp(dA, s1, 381, CMP(43), 0, { type: 'Environment Variable Value', name: 'cr8a1_ApiSchluessel' });
       }
     },
+    /** „Reisekosten“: 9 weitere Umgebungsvariablen mit sehr langen Werten (Protokoll darf die Werte trotz 4.000-Zeichen-Grenze nicht verlieren) */
+    envLong: on => {
+      for (let i = 0; i < 9; i++) {
+        const def = CMP(200 + i);
+        const val = CMP(220 + i);
+        dropRow(dA, 'environmentvariabledefinition', 'environmentvariabledefinitionid', def);
+        dropRow(dA, 'environmentvariablevalue', 'environmentvariablevalueid', val);
+        uncomp(dA, s1, def);
+        uncomp(dA, s1, val);
+        if (on) {
+          const long = (k: string): string => `${k}-${i}: ` + new Array(60).join('https://contoso.sharepoint.com/sites/reise/Lists/Konfiguration ');
+          push(dA, 'environmentvariabledefinition', { environmentvariabledefinitionid: def, schemaname: `cr8a1_Konfig${i}`, displayname: `Konfiguration ${i}`, ismanaged: false,
+            type: 100000000, defaultvalue: long('standard') });
+          comp(dA, s1, 380, def, 0, { type: 'Environment Variable Definition', name: `Konfiguration ${i}` });
+          push(dA, 'environmentvariablevalue', { environmentvariablevalueid: val, schemaname: `cr8a1_Konfig${i}`, ismanaged: false, _environmentvariabledefinitionid_value: def,
+            value: long('aktuell') });
+          comp(dA, s1, 381, val, 0, { type: 'Environment Variable Value', name: `cr8a1_Konfig${i}` });
+        }
+      }
+    },
+    /** Audit-Log-Lücke, die mitten in einem 30-Tage-Abschnitt endet: keine erfassten Starts zwischen 300 und 78 Tagen, eine App vor 77 Tagen gestartet */
+    auditGapMid: on => {
+      const i = s.apps.map(a => String(a.admin_appid)).indexOf(RES(32));
+      if (i >= 0) {
+        s.apps.splice(i, 1);
+      }
+      if (on) {
+        remember('auditGapMid', s.apps.map(a => a.admin_applastlaunchedon));
+        s.apps.forEach(a => {
+          const t = a.admin_applastlaunchedon ? Date.parse(String(a.admin_applastlaunchedon)) : NaN;
+          if (t < NOW - 78 * DAY && t > NOW - 300 * DAY) {
+            a.admin_applastlaunchedon = ago(305);
+          }
+        });
+        app(32, envA, 'Kantinenplan', valid, 77, 100);
+      } else if (saved.auditGapMid) {
+        const old = restore('auditGapMid') as unknown[];
+        s.apps.forEach((a, k) => { if (k < old.length) { a.admin_applastlaunchedon = old[k]; } });
+      }
+    },
     /** RetrieveTotalRecordCount veraltet: meldet 0 für „Reiseantrag“ und „Veranstaltung“, obwohl Datensätze vorhanden sind */
     staleCount: on => ['cr8a1_reiseantrag', 'evt_veranstaltung'].forEach(n => { if (on) { STALE_COUNT[n] = true; } else { delete STALE_COUNT[n]; } }),
     /** „Altdaten-Archiv“: Canvas App „Archiv-Suche“ (im Environment und im CoE, nicht in der CoE-Zuordnung der Solution), zuletzt vor 300 Tagen gestartet */

@@ -71,6 +71,12 @@ const EXEC_WEBRESOURCES: { [t: number]: string } = { 1: 'HTML', 3: 'JS', 4: 'XML
 const ENV_SECRET_TYPE = 100000005;
 /** Höchstlänge eines Umgebungsvariablen-Werts im Protokoll */
 const ENV_VALUE_MAX = 200;
+/** Kürzere Werte, wenn der Umgebungsvariablen-Teil sonst zu lang fürs Protokoll wird. */
+const ENV_VALUE_SHORT = 60;
+/** Höchstlänge des Ergebnistexts im Aktionsprotokoll (SolutionCleanupView kürzt darauf). */
+export const PROTOCOL_TEXT_MAX = 4000;
+/** Höchstlänge des Umgebungsvariablen-Teils, damit er im Protokoll immer vollständig Platz hat. */
+const ENV_TEXT_MAX = 2400;
 /**
  * Verwaltete Solutions: Komponententypen, deren Nutzung das Cockpit prüft bzw. die keine eigene Laufzeitnutzung haben
  * (Metadaten, Oberfläche). Alles andere (Plug-ins, Dienstendpunkte, Connectors, KI-Modelle, Copilot, Power Pages …) sperrt.
@@ -1482,7 +1488,7 @@ export async function executePurge(ctx: IPurgeContext, approved: IPurgePlan, run
     await deleteUnmanaged(ctx, svc, c, fresh, run, out);
   }
   if (out.status !== 'Erledigt') {
-    out.text = [out.text, envText].filter(Boolean).join(' ');
+    out.text = withTail(out.text, envText);
     return out;
   }
   out.coeUpdated = await markCoeDeleted(ctx.coe, c.coeId);
@@ -1519,15 +1525,31 @@ export async function executePurge(ctx: IPurgeContext, approved: IPurgePlan, run
     }
   }
   const keep = fresh.keeps.map(k => `${k.typeName} „${k.name}“ (${k.reason})`);
+  // Reihenfolge: Wichtiges zuerst (das Aktionsprotokoll speichert höchstens PROTOCOL_TEXT_MAX Zeichen) – die lange Liste des Gelöschten zuletzt
   out.text = [
-    c.managed ? 'Verwaltete Solution deinstalliert.' : `Gelöscht: ${out.deleted.length ? out.deleted.join(', ') : 'kein Inhalt'}; danach die Solution selbst.`,
+    c.managed ? 'Verwaltete Solution deinstalliert.' : 'Solution samt Inhalt gelöscht.',
     fresh.dataLoss.length ? `Datenverlust bestätigt: ${dataLossText(fresh)}.` : '',
-    keep.length ? `Bleibt: ${keep.slice(0, 15).join(', ')}${keep.length > 15 ? ` und ${keep.length - 15} weitere` : ''}.` : '',
+    envText,
     out.connections.length ? out.connections.join('; ') + '.' : '',
     out.coeUpdated ? 'CoE-Inventar nachgezogen.' : 'CoE-Inventar nicht nachgezogen (keine Schreibrechte) – der nächste CoE-Lauf erkennt die Löschung.',
-    envText
+    keep.length ? `Bleibt: ${keep.slice(0, 15).join(', ')}${keep.length > 15 ? ` und ${keep.length - 15} weitere` : ''}.` : '',
+    c.managed ? '' : `Gelöscht: ${out.deleted.length ? out.deleted.join(', ') : 'kein Inhalt'}; danach die Solution selbst.`
   ].filter(Boolean).join(' ');
+  if (envText && out.text.indexOf(envText) + envText.length > PROTOCOL_TEXT_MAX) {
+    // Sehr langer Datenverlust-Text davor: Werte der Umgebungsvariablen trotzdem vollständig ins Protokoll
+    out.text = withTail(out.text.replace(` ${envText}`, ''), envText);
+  }
   return out;
+}
+
+/** Haupttext so kürzen, dass der Zusatz (z. B. Werte der Umgebungsvariablen) im Protokoll vollständig erhalten bleibt. */
+function withTail(main: string, tail: string): string {
+  if (!tail) {
+    return main;
+  }
+  const room = PROTOCOL_TEXT_MAX - tail.length - 2;
+  const head = main.length > room ? `${main.slice(0, Math.max(0, room - 1))}…` : main;
+  return [head, tail].filter(Boolean).join(' ');
 }
 
 /**
@@ -1535,9 +1557,10 @@ export async function executePurge(ctx: IPurgeContext, approved: IPurgePlan, run
  * Geheimnisse (und Variablen unbekannten Typs) ohne Wert. Nicht lesbar → Hinweis, kein Abbruch.
  */
 async function envVarText(svc: DataverseService, defs: IPurgeComponent[]): Promise<string> {
+  let valueMax = ENV_VALUE_MAX;
   const clip = (v: string): string => {
     const t = v.replace(/\s+/g, ' ').trim();
-    return t.length > ENV_VALUE_MAX ? `${t.slice(0, ENV_VALUE_MAX)}…` : t;
+    return t.length > valueMax ? `${t.slice(0, valueMax)}…` : t;
   };
   const quote = (v: unknown): string => (str(v) ? `„${clip(str(v))}“` : '(leer)');
   try {
@@ -1550,7 +1573,7 @@ async function envVarText(svc: DataverseService, defs: IPurgeComponent[]): Promi
       values = values.concat(await svc.query('environmentvariablevalues', ['environmentvariablevalueid', 'value', '_environmentvariabledefinitionid_value'],
         part.map(id => `_environmentvariabledefinitionid_value eq ${id}`).join(' or '), 500));
     }
-    const parts = defs.map(d => {
+    const build = (): string[] => defs.map(d => {
       const id = d.objectId.toLowerCase();
       const r = rows.filter(x => str(x.environmentvariabledefinitionid).toLowerCase() === id)[0];
       if (!r) {
@@ -1567,7 +1590,18 @@ async function envVarText(svc: DataverseService, defs: IPurgeComponent[]): Promi
       const current = values.filter(v => str(v._environmentvariabledefinitionid_value).toLowerCase() === id);
       return `${schema}: Standardwert ${quote(r.defaultvalue)}, aktueller Wert ${current.length ? current.map(v => quote(v.value)).join(' / ') : '(keiner)'}`;
     });
-    return `Umgebungsvariablen (Werte vor dem Löschen): ${parts.join('; ')}.`;
+    const prefix = 'Umgebungsvariablen (Werte vor dem Löschen): ';
+    let text = `${prefix}${build().join('; ')}.`;
+    if (text.length > ENV_TEXT_MAX) {
+      // Viele bzw. lange Werte: je Wert kürzer, damit alle Variablen ins Protokoll passen
+      valueMax = ENV_VALUE_SHORT;
+      text = `${prefix}${build().join('; ')}.`;
+    }
+    if (text.length > ENV_TEXT_MAX) {
+      const more = ' … (weitere Werte nicht protokolliert – Text zu lang)';
+      text = `${text.slice(0, ENV_TEXT_MAX - more.length)}${more}`;
+    }
+    return text;
   } catch (e) {
     return `Umgebungsvariablen: Werte nicht lesbar (${errText(e)}).`;
   }

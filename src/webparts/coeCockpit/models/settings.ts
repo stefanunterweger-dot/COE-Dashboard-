@@ -90,8 +90,10 @@ export interface IWebPartSettings {
 /** Auswahl „Monate ohne Nutzung“ (Einstellungen) */
 export const INACTIVE_MONTH_OPTIONS = [3, 6, 8, 12, 18, 24];
 export const DEFAULT_INACTIVE_MONTHS = 8;
+/** Größter zulässiger Wert für „Monate ohne Nutzung“ (auch per Seiten-/Webpart-Eigenschaft) */
+export const MAX_INACTIVE_MONTHS = 60;
 /** Gültiger Wert für „Monate ohne Nutzung“ (1–60, sonst Standard 8). */
 export function inactiveMonthsOf(v: unknown): number {
   const n = Math.round(Number(v));
-  return n >= 1 && n <= 60 ? n : DEFAULT_INACTIVE_MONTHS;
+  return n >= 1 && n <= MAX_INACTIVE_MONTHS ? n : DEFAULT_INACTIVE_MONTHS;
 }
