@@ -590,13 +590,16 @@ const PurgeDialog: React.FC<{
           outcome = await executePurge(ctx, plan, {
             reason: reason.trim(), pollMs: ACTION_TIMING.pollMs, onProgress: t => setCurrent({ n: step, name: item.displayName, text: t }),
             runDeps: { actions: props.actions, direct: props.direct, requestedBy: props.requestedBy, tokenFactory: props.tokenFactory },
-            dataLossConfirmed: plan.dataLoss.length > 0 && confirmed[item.coeId]
+            dataLossConfirmed: plan.dataLoss.length > 0 && confirmed[item.coeId],
+            // Werte der Umgebungsvariablen vor dem ersten Lösch- bzw. Deinstallationsschritt dauerhaft ins Protokoll (Eintrag bleibt „In Arbeit“)
+            onEnvValues: t => props.actions.progress(id, ('Wird ausgeführt … ' + t).slice(0, PROTOCOL_TEXT_MAX))
           });
         } catch (e) {
           outcome = { status: 'Fehler', text: e instanceof Error ? e.message : String(e), deleted: [], remaining: [], connections: [], coeUpdated: false };
         }
+        // Anzeige (Ergebnisliste, Tooltip, CSV) mit dem vollständigen Text; das Protokoll mit der nach Wichtigkeit begrenzten Fassung
         let text = outcome.text;
-        const logged = await props.actions.complete(id, outcome.status, text.slice(0, PROTOCOL_TEXT_MAX)).then(() => true, () => false);
+        const logged = await props.actions.complete(id, outcome.status, (outcome.logText || outcome.text).slice(0, PROTOCOL_TEXT_MAX)).then(() => true, () => false);
         if (!logged) {
           text += ' (Aktionsprotokoll nicht abgeschlossen – Eintrag steht noch auf „In Arbeit“)';
         }

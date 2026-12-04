@@ -3,7 +3,7 @@ import { IRecord } from './ITableConfig';
 import { envSolutionId } from './actions';
 import { SYSTEM_SOLUTIONS } from './orphans';
 import { ICoeEnv, loadCoeEnvs, normEnv } from './pipelineHosts';
-import { MAX_INACTIVE_MONTHS } from './settings';
+import { INACTIVE_MONTH_OPTIONS, MAX_INACTIVE_MONTHS } from './settings';
 
 /**
  * „Solutions ohne gültigen Besitzer“: Kandidaten aus dem CoE-Inventar – Solutions (verwaltet und nicht verwaltet), deren Ersteller
@@ -14,7 +14,7 @@ import { MAX_INACTIVE_MONTHS } from './settings';
  * die Seiten sind stabil sortiert. Ersteller bzw. Besitzer als Dienstprinzipal sperren (das CoE stuft sie oft fälschlich als ungültig ein).
  * Die Nutzung ist eine Einschätzung aus dem CoE (bis zu ~7 Tage alt) – vor dem Löschen prüft solutionPurge.ts alles live
  * (auch den Ersteller im Environment). App-Starts gelten nur ab dem Zeitpunkt als bekannt, ab dem das CoE sie lückenlos erfasst
- * (Abdeckungsprüfung in Abschnitten zu 30 Tagen – eine Audit-Log-Lücke verschiebt diesen Zeitpunkt).
+ * (Abdeckungsprüfung in Abschnitten zu 7 Tagen für die jüngsten 24 Monate, davor 30 Tage – eine Audit-Log-Lücke verschiebt diesen Zeitpunkt).
  */
 export const SOLUTION_CLEANUP_KEY = 'solutioncleanup';
 
@@ -127,9 +127,14 @@ export interface ISolCleanupData {
 const str = (v: unknown): string => (v === null || v === undefined ? '' : String(v));
 /** Ist der jüngste erfasste App-Start älter, gilt die Audit-Log-Synchronisierung des CoE als veraltet */
 export const LAUNCH_STALE_DAYS = 14;
-/** Abdeckungsprüfung der App-Starts: Abschnittslänge (Tage) und gleichzeitige Abfragen */
+/**
+ * Abdeckungsprüfung der App-Starts: Abschnittslänge (Tage) in den jüngsten COVERAGE_FINE_MONTHS Monaten (größte wählbare Frist) bzw. davor,
+ * und gleichzeitige Abfragen (nur $top=1). Kürzere Abschnitte erkennen auch Ausfälle, die über eine Abschnittsgrenze reichen.
+ */
+const COVERAGE_DAYS_FINE = 7;
 const COVERAGE_DAYS = 30;
-const COVERAGE_POOL = 5;
+const COVERAGE_FINE_MONTHS = INACTIVE_MONTH_OPTIONS.reduce((m, x) => Math.max(m, x), 0);
+const COVERAGE_POOL = 8;
 const DAY_MS = 86400000;
 const GUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -496,23 +501,29 @@ const dayText = (iso: string): string => new Date(iso).toLocaleDateString('de-AT
 
 /**
  * Abdeckung der App-Starts im CoE: von max(ältester Start, heute − größte zulässige Frist) bis heute − LAUNCH_STALE_DAYS in Abschnitten
- * zu 30 Tagen (rückwärts ab dem jüngsten Ende gebildet; ein Rest unter 30 Tagen wird mit dem ältesten Abschnitt zusammengelegt, damit kein
- * sehr kurzer Abschnitt eine scheinbare Lücke meldet) je eine Abfrage „gibt es eine App mit letztem Start in diesem Abschnitt?“.
- * Leere Abschnitte = Lücke. Ergebnis ist die jüngste Lücke: gapStart/gapEnd = die leeren Abschnitte (für den Hinweis), safeFrom = Ende des
- * ersten belegten Abschnitts danach – die Lücke kann bis in diesen Abschnitt hineinreichen, erst danach ist die Erfassung sicher lückenlos.
+ * zu 7 Tagen für die jüngsten 24 Monate (größte wählbare Frist), davor zu 30 Tagen (rückwärts ab dem jüngsten Ende gebildet; ein Rest am
+ * Anfang, kürzer als sein Abschnitt, wird mit dem nächsten zusammengelegt, damit kein sehr kurzer Abschnitt eine scheinbare Lücke meldet)
+ * je eine Abfrage „gibt es eine App mit letztem Start in diesem Abschnitt?“. Leere Abschnitte = Lücke. Ergebnis ist die jüngste Lücke:
+ * gapStart/gapEnd = die leeren Abschnitte (für den Hinweis), safeFrom = Ende des ersten belegten Abschnitts danach – die Lücke kann bis in
+ * diesen Abschnitt hineinreichen, erst danach ist die Erfassung sicher lückenlos.
+ * Grenze: erkannt wird nur ein Ausfall, der mindestens einen ganzen Abschnitt leer lässt – Ausfälle unter etwa zwei Wochen nicht sicher
+ * (in sehr kleinen Tenants kann umgekehrt eine ruhige Woche als Lücke erscheinen; das macht Solutions mit Apps nur „Nutzung unklar“).
  * Unabhängig von der eingestellten Frist (kein Neuladen bei geänderter Frist). Eine nicht lesbare Abfrage → error (nicht prüfbar).
  */
 async function launchCoverage(service: DataverseService, since: string, now: Date = new Date()): Promise<{ gapStart: string; gapEnd: string; safeFrom: string; error: string }> {
   const none = { gapStart: '', gapEnd: '', safeFrom: '', error: '' };
   const from = Math.max(Date.parse(since), usageCutoff(MAX_INACTIVE_MONTHS, now).getTime());
   const to = now.getTime() - LAUNCH_STALE_DAYS * DAY_MS;
-  const step = COVERAGE_DAYS * DAY_MS;
-  const sections: { a: number; b: number; empty?: boolean }[] = [];
-  for (let b = to; b > from; b -= step) {
-    sections.unshift({ a: Math.max(from, b - step), b });
+  // jüngste 24 Monate in 7-Tage-Abschnitten, davor 30 Tage
+  const fineFrom = usageCutoff(COVERAGE_FINE_MONTHS, now).getTime();
+  const sections: { a: number; b: number; len: number; empty?: boolean }[] = [];
+  for (let b = to; b > from;) {
+    const len = (b > fineFrom ? COVERAGE_DAYS_FINE : COVERAGE_DAYS) * DAY_MS;
+    sections.unshift({ a: Math.max(from, b - len), b, len });
+    b -= len;
   }
-  if (sections.length > 1 && sections[0].b - sections[0].a < step) {
-    // Rest am Anfang kürzer als 30 Tage → mit dem nächsten Abschnitt zusammenlegen
+  if (sections.length > 1 && sections[0].b - sections[0].a < sections[0].len) {
+    // Rest am Anfang kürzer als sein Abschnitt → mit dem nächsten Abschnitt zusammenlegen
     sections[1].a = sections[0].a;
     sections.shift();
   }

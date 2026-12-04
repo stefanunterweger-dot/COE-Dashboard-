@@ -261,6 +261,28 @@ export class ActionService {
     }
   }
 
+  /**
+   * Zwischenstand einer direkt ausgeführten Aktion ins Protokoll schreiben – nur das Ergebnis; Status bleibt „In Arbeit“, kein
+   * Abschlusszeitpunkt (z. B. Werte der Umgebungsvariablen vor dem ersten Löschschritt). Zweiter Versuch bei Fehlern wie complete().
+   */
+  public async progress(id: number, result: string): Promise<void> {
+    const send = async (): Promise<void> => {
+      const res = await this._client.post(`${this._list}/items(${id})`, SPHttpClient.configurations.v1, {
+        headers: { ...JSON_HEADERS, 'IF-MATCH': '*', 'X-HTTP-Method': 'MERGE' },
+        body: JSON.stringify({ Result: result })
+      });
+      if (!res.ok) {
+        throw new ActionError(await this._message(res), res.status);
+      }
+    };
+    try {
+      await send();
+    } catch {
+      await new Promise(resolve => setTimeout(resolve, 1500));
+      await send();
+    }
+  }
+
   public async get(id: number): Promise<IActionItem | undefined> {
     const it = await this._get<IListItem>(`${this._list}/items(${id})?$select=${SELECT}`);
     return it ? toItem(it) : undefined;

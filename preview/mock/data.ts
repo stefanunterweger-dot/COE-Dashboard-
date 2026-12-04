@@ -314,7 +314,8 @@ const userRoles = lazyRows(() => {
       out.push({ ...COMMON(), admin_powerplatformuserroleid: guid(), admin_name: role, admin_resourcetype: kind, admin_rolename: role, _admin_powerplatformuser_value: principal.admin_powerplatformuserid, _admin_environment_value: envId, ...link });
     }
   };
-  apps.forEach(a => add(a, 'App', a._admin_appowner_value));
+  // synthetische Abdeckungs-Apps (solpurge.ts, gelöscht, ohne Besitzer) auslassen – sonst ändern sich alle folgenden Zufallsdaten
+  apps.forEach(a => { if (!a.__coverage) { add(a, 'App', a._admin_appowner_value); } });
   flows.forEach(f => add(f, 'Flow', f._admin_flowcreator_value));
   return out;
 });
@@ -330,7 +331,7 @@ const connectionRefs = lazyRows(() => {
       out.push({ ...COMMON(), admin_connectionreferenceid: guid(), admin_name: String(c.admin_name), _admin_app_value: appId, _admin_flow_value: flowId, _admin_connector_value: c.admin_connectorid, admin_flow_connectionreferencesource: flowId ? pick(['Trigger', 'Aktion', 'Trigger, Aktion']) : null });
     }
   };
-  apps.forEach(a => add(a.admin_appid, null));
+  apps.forEach(a => { if (!a.__coverage) { add(a.admin_appid, null); } });
   flows.forEach(f => add(null, f.admin_flowid));
   return out;
 });
@@ -362,7 +363,7 @@ const flowActions = lazyRows(() => {
 const auditLog = lazyRows(() => {
   const out: Record<string, unknown>[] = [];
   apps.slice(0, 3000).forEach(a => {
-    if (!a.admin_applastlaunchedon) { return; }
+    if (!a.admin_applastlaunchedon || a.__coverage) { return; }
     const n = Math.round(60 / Math.pow(int(1, 400), 0.8));
     for (let i = 0; i < n; i++) {
       const u = pick(humans);

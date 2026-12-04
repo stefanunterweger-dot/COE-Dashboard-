@@ -532,14 +532,27 @@ function handle(url: string, headers: { [k: string]: string }): IMockResponse {
 }
 
 /**
- * Testhilfe (Vorschau-Tests): window.__coeMockOdata = { delay?(url), status?(url), strip?(url) } – je GET (URL dekodiert übergeben):
- * eigene Verzögerung in ms, Fehlerstatus statt Antwort bzw. Felder, die aus der Antwort entfernt werden (z. B. '@odata.count').
+ * Testhilfe (Vorschau-Tests): window.__coeMockOdata = { delay?(url), status?(url), body?(url), strip?(url) } – je GET (URL dekodiert übergeben):
+ * eigene Verzögerung in ms, Fehlerstatus statt Antwort, Rohtext dieser Fehlerantwort statt JSON (z. B. HTML-Fehlerseite eines Gateways;
+ * mit „Retry-After: 0“, damit Wiederholungen nicht warten) bzw. Felder, die aus der Antwort entfernt werden (z. B. '@odata.count').
  * undefined = Standard. Nur für Prüffälle in den Vorschau-Tests, ohne Wirkung, solange nicht gesetzt.
  */
 interface IMockOdataHooks {
   delay?(url: string): number | undefined;
   status?(url: string): number | undefined;
+  body?(url: string): string | undefined;
   strip?(url: string): string[] | undefined;
+}
+
+/** Fehlerantwort mit Rohtext (kein JSON) und „Retry-After: 0“ */
+function rawError(status: number, text: string): IMockResponse {
+  return {
+    ok: false,
+    status,
+    headers: { get: (name: string) => (/^retry-after$/i.test(name) ? '0' : null) },
+    json: () => Promise.reject(new SyntaxError('Antwort ist kein JSON')),
+    text: () => Promise.resolve(text)
+  };
 }
 
 /** Antwort mit kurzer Verzögerung wie ein echter Server. */
@@ -558,7 +571,8 @@ export function mockGet(url: string, headers: { [k: string]: string }): Promise<
       try {
         const status = hooks && hooks.status ? hooks.status(plain) : undefined;
         if (status) {
-          resolve(respond(status, { error: { code: '0x80060888', message: `Simulierter Fehler ${status} (Vorschau-Test)` } }));
+          const raw = hooks && hooks.body ? hooks.body(plain) : undefined;
+          resolve(raw !== undefined ? rawError(status, raw) : respond(status, { error: { code: '0x80060888', message: `Simulierter Fehler ${status} (Vorschau-Test)` } }));
           return;
         }
         const res = handle(url, headers);

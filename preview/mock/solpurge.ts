@@ -2,8 +2,11 @@
    Funktionen (Rollenprüfung, RetrieveDependenciesFor…, RetrieveTotalRecordCount, UninstallSolutionAsync, asyncoperations)
    und Beispiel-Kandidaten im CoE. Keine Zufallszahlen – alle IDs und Daten sind fest, die übrigen Beispieldaten bleiben unverändert.
    Testhilfe: window.__solPurgeMock.touch('<uniquename>') ändert die Version (Hash der Vorschau), window.__solPurgeMock.calls protokolliert,
-   window.__solPurgeMock.scenario('<name>', an?) schaltet Prüffälle zu bzw. ab (siehe SCENARIOS unten).
-   DELETEs beachten Abhängigkeiten (RetrieveDependenciesForDelete): Steht eine abhängige Komponente noch, lehnt die Simulation mit 400 ab. */
+   window.__solPurgeMock.scenario('<name>', an?) schaltet Prüffälle zu bzw. ab (siehe SCENARIOS unten),
+   window.__solPurgeMock.failDelete('<objectId>', status?) lässt das DELETE dieser Komponente mit dem Status scheitern (ohne Status: wieder normal;
+   5xx mit „Retry-After: 0“, damit die Wiederholungen nicht warten).
+   DELETEs beachten Abhängigkeiten (RetrieveDependenciesForDelete): Steht eine abhängige Komponente noch, lehnt die Simulation mit 400 ab.
+   Für die Abdeckungsprüfung der App-Starts (7-Tage-Abschnitte) gibt es synthetische, gelöschte Apps ohne Environment und Solution (siehe unten). */
 import type { IAttr, IDatabase, ITableDef } from './data';
 import type { IMockResponse } from './odata';
 
@@ -200,7 +203,10 @@ const STALE_COUNT: { [logical: string]: boolean } = {};
 const SUB_TYPES = [2, 14, 24, 26, 59, 60];
 
 interface ISolPurgeWindow {
-  __solPurgeMock?: { calls: string[]; touch: (uniq: string) => boolean; scenario: (name: string, on?: boolean) => boolean; scenarios: string[] };
+  __solPurgeMock?: {
+    calls: string[]; touch: (uniq: string) => boolean; scenario: (name: string, on?: boolean) => boolean; scenarios: string[];
+    failDelete: (objectId: string, status?: number) => void;
+  };
   __coeDeletes?: string[];
   __coeAdminCalls?: { method: string; url: string; body: unknown }[];
   __coeDenyHosts?: string[];
@@ -315,6 +321,21 @@ export function seedSolPurgeFixtures(s: ISolPurgeSeed): void {
   const f6 = flow(16, envA, 'Fuhrpark – Fahrtenbuch', mOrph, 'Started', 400);
   const f11 = flow(21, envA, 'Altdaten – Export', mOrph, 'Stopped', 700);
   const f12 = flow(22, envB, 'Eventplaner – Anmeldung', mDis, 'Stopped', 470);
+
+  // Synthetische App-Starts für die Abdeckungsprüfung (Abschnitte zu 7 Tagen): alle 5 Tage ein Start zwischen 16 und 416 Tagen – die
+  // Zufalls-Apps werden jenseits von ~400 Tagen dünn, der Standardmock hätte sonst eine scheinbare Audit-Log-Lücke vor dem ältesten Start
+  // (Reisekosten-App, 420 Tage). Im CoE gelöscht (admin_appdeleted, statecode 1), ohne Environment, Besitzer und Solution: erscheinen in
+  // keiner Liste und Kachel; data.ts lässt sie bei den Zufallsdaten (Rollen, Verbindungen, Audit-Log) aus (__coverage).
+  for (let k = 1, days = 16; days <= 416; k++, days += 5) {
+    s.apps.push({
+      admin_appid: fid('5011e100', k), admin_displayname: `Abdeckung ${k} (gelöscht)`, _admin_appowner_value: null, _admin_appenvironment_value: null,
+      admin_appenvironmentid: null, admin_powerappstype: 597910000, cr5d5_appisorphaned: 'No', admin_applastlaunchedon: ago(days), admin_appmodifiedon: ago(days),
+      admin_appcreatedon: null, admin_appdeleted: true, admin_appplanclassification: null, admin_appsharedusers: 0, admin_appsharedgroups: 0,
+      admin_launchesinthepast30days: null, admin_issolutionapp: false, admin_appsharedwithtenant: false, admin_appsharedguestuser: false,
+      admin_dlppoliciesviolated: null, admin_appisquarantined: false, admin_quarantineapp: false, admin_appconnections: null,
+      statecode: 1, createdon: ago(days + 30), modifiedon: ago(days), __coverage: true
+    });
+  }
 
   coeSol({ n: 1, uniq: 'ContosoReisekosten', name: 'Reisekosten', e: envA, creator: mOrph, modified: 410, apps: [a1], flows: [f1] });
   coeSol({ n: 2, uniq: 'ContosoLagerbestand', name: 'Lagerbestand', e: envA, creator: mDis, modified: 520, flows: [f2] });
@@ -726,6 +747,67 @@ export function seedSolPurgeFixtures(s: ISolPurgeSeed): void {
         }
       }
     },
+    /** „Reisekosten“: 30 weitere Umgebungsvariablen mit langen Werten – selbst auf 30 Zeichen gekürzt passen nicht alle Werte ins Protokoll */
+    envMany: on => {
+      for (let i = 0; i < 30; i++) {
+        const def = CMP(500 + i);
+        const val = CMP(530 + i);
+        dropRow(dA, 'environmentvariabledefinition', 'environmentvariabledefinitionid', def);
+        dropRow(dA, 'environmentvariablevalue', 'environmentvariablevalueid', val);
+        uncomp(dA, s1, def);
+        uncomp(dA, s1, val);
+        if (on) {
+          const nr = String(i + 1).padStart(2, '0');
+          const long = (k: string): string => `${k}-${nr}: ` + new Array(8).join('https://contoso.sharepoint.com/sites/reise/Lists/Einstellungen ');
+          push(dA, 'environmentvariabledefinition', { environmentvariabledefinitionid: def, schemaname: `cr8a1_Einstellung${nr}`, displayname: `Einstellung ${nr}`,
+            ismanaged: false, type: 100000000, defaultvalue: long('standard') });
+          comp(dA, s1, 380, def, 0, { type: 'Environment Variable Definition', name: `Einstellung ${nr}` });
+          push(dA, 'environmentvariablevalue', { environmentvariablevalueid: val, schemaname: `cr8a1_Einstellung${nr}`, ismanaged: false, _environmentvariabledefinitionid_value: def,
+            value: long('aktuell') });
+          comp(dA, s1, 381, val, 0, { type: 'Environment Variable Value', name: `cr8a1_Einstellung${nr}` });
+        }
+      }
+    },
+    /** „Reisekosten“: 120 Bild-Webressourcen (PNG) mit langen Namen – viele Komponenten (Texte bei einem Abbruch, Protokoll höchstens 4.000 Zeichen) */
+    manyWebRes: on => {
+      for (let i = 1; i <= 120; i++) {
+        const nr = String(i).padStart(3, '0');
+        webRes(on, 299 + i, `cr8a1_/img/belege/belegvorlage_reisekostenabrechnung_${nr}.png`, `Belegvorlage Reisekostenabrechnung Abteilung ${nr}`, 5);
+      }
+    },
+    /** „Eventplaner“ (verwaltet): Umgebungsvariable mit Wert – die Deinstallation entfernt sie (Werte stehen vorab im Protokoll) */
+    managedEnvVar: on => {
+      dropRow(dB, 'environmentvariabledefinition', 'environmentvariabledefinitionid', CMP(160));
+      dropRow(dB, 'environmentvariablevalue', 'environmentvariablevalueid', CMP(161));
+      uncomp(dB, s12, CMP(160));
+      uncomp(dB, s12, CMP(161));
+      if (on) {
+        push(dB, 'environmentvariabledefinition', { environmentvariabledefinitionid: CMP(160), schemaname: 'evt_Anmeldeschluss', displayname: 'Anmeldeschluss', ismanaged: true,
+          type: 100000000, defaultvalue: '14 Tage vor Beginn' });
+        comp(dB, s12, 380, CMP(160), 0, { type: 'Environment Variable Definition', name: 'Anmeldeschluss' });
+        push(dB, 'environmentvariablevalue', { environmentvariablevalueid: CMP(161), schemaname: 'evt_Anmeldeschluss', ismanaged: true, _environmentvariabledefinitionid_value: CMP(160),
+          value: '21 Tage vor Beginn' });
+        comp(dB, s12, 381, CMP(161), 0, { type: 'Environment Variable Value', name: 'evt_Anmeldeschluss' });
+      }
+    },
+    /**
+     * Audit-Log-Ausfall von 72 bis 17 Tagen (diese Starts liegen nun 73 Tage zurück): jeder 30-Tage-Abschnitt (14–44, 44–74 Tage) hat noch
+     * Starts – erst 7-Tage-Abschnitte erkennen den Ausfall
+     */
+    auditGapSpan: on => {
+      if (on) {
+        remember('auditGapSpan', s.apps.map(a => a.admin_applastlaunchedon));
+        s.apps.forEach(a => {
+          const t = a.admin_applastlaunchedon ? Date.parse(String(a.admin_applastlaunchedon)) : NaN;
+          if (t < NOW - 17 * DAY && t > NOW - 72 * DAY) {
+            a.admin_applastlaunchedon = ago(73);
+          }
+        });
+      } else if (saved.auditGapSpan) {
+        const old = restore('auditGapSpan') as unknown[];
+        s.apps.forEach((a, k) => { if (k < old.length) { a.admin_applastlaunchedon = old[k]; } });
+      }
+    },
     /** Audit-Log-Lücke, die mitten in einem 30-Tage-Abschnitt endet: keine erfassten Starts zwischen 300 und 78 Tagen, eine App vor 77 Tagen gestartet */
     auditGapMid: on => {
       const i = s.apps.map(a => String(a.admin_appid)).indexOf(RES(32));
@@ -884,7 +966,15 @@ export function seedSolPurgeFixtures(s: ISolPurgeSeed): void {
       fn(on);
       return true;
     },
-    scenarios: Object.keys(SCENARIOS)
+    scenarios: Object.keys(SCENARIOS),
+    failDelete: (objectId: string, status?: number): void => {
+      const id = objectId.toLowerCase();
+      if (status) {
+        FAIL_DELETE[id] = status;
+      } else {
+        delete FAIL_DELETE[id];
+      }
+    }
   };
 }
 
@@ -912,12 +1002,12 @@ function ensureFixtureRows(host: string): void {
 }
 
 // ---------- Anfragen ----------
-function respond(status: number, body?: unknown): IMockResponse {
+function respond(status: number, body?: unknown, headers?: { [name: string]: string }): IMockResponse {
   const text = body === undefined ? '' : JSON.stringify(body);
   return {
     ok: status >= 200 && status < 300,
     status,
-    headers: { get: () => null },
+    headers: { get: (name: string) => (headers && headers[name.toLowerCase()]) || null },
     json: () => Promise.resolve(text ? JSON.parse(text) : undefined),
     text: () => Promise.resolve(text)
   };
@@ -1070,6 +1160,10 @@ export function mockSolPurge(method: string, url: string, body?: string): Promis
     const rec = /^([a-z_][a-z0-9_]*)\(([0-9a-f-]{36})\)$/i.exec(path);
     if (rec && meta) {
       const id = rec[2].toLowerCase();
+      if (FAIL_DELETE[id] >= 500) {
+        // vorübergehender Fehler (z. B. 503): „Retry-After: 0“, damit die Wiederholungen des Webparts nicht warten
+        return answer(respond(FAIL_DELETE[id], { error: { code: '0x80040265', message: 'Der Dienst ist vorübergehend nicht verfügbar (Vorschau).' } }, { 'retry-after': '0' }));
+      }
       if (FAIL_DELETE[id]) {
         return answer(respond(FAIL_DELETE[id], { error: { code: '0x8004f01f', message: 'Die Komponente kann nicht gelöscht werden – sie wird von einer anderen Komponente verwendet (Vorschau).' } }));
       }
