@@ -322,11 +322,11 @@ export function seedSolPurgeFixtures(s: ISolPurgeSeed): void {
   const f11 = flow(21, envA, 'Altdaten – Export', mOrph, 'Stopped', 700);
   const f12 = flow(22, envB, 'Eventplaner – Anmeldung', mDis, 'Stopped', 470);
 
-  // Synthetische App-Starts für die Abdeckungsprüfung (Abschnitte zu 7 Tagen): alle 5 Tage ein Start zwischen 16 und 416 Tagen – die
+  // Synthetische App-Starts für die Abdeckungsprüfung (Abschnitte zu 7 Tagen, bis heute − 2 Tage): alle 5 Tage ein Start zwischen 1 und 416 Tagen – die
   // Zufalls-Apps werden jenseits von ~400 Tagen dünn, der Standardmock hätte sonst eine scheinbare Audit-Log-Lücke vor dem ältesten Start
   // (Reisekosten-App, 420 Tage). Im CoE gelöscht (admin_appdeleted, statecode 1), ohne Environment, Besitzer und Solution: erscheinen in
   // keiner Liste und Kachel; data.ts lässt sie bei den Zufallsdaten (Rollen, Verbindungen, Audit-Log) aus (__coverage).
-  for (let k = 1, days = 16; days <= 416; k++, days += 5) {
+  for (let k = 1, days = 1; days <= 416; k++, days += 5) {
     s.apps.push({
       admin_appid: fid('5011e100', k), admin_displayname: `Abdeckung ${k} (gelöscht)`, _admin_appowner_value: null, _admin_appenvironment_value: null,
       admin_appenvironmentid: null, admin_powerappstype: 597910000, cr5d5_appisorphaned: 'No', admin_applastlaunchedon: ago(days), admin_appmodifiedon: ago(days),
@@ -791,8 +791,8 @@ export function seedSolPurgeFixtures(s: ISolPurgeSeed): void {
       }
     },
     /**
-     * Audit-Log-Ausfall von 72 bis 17 Tagen (diese Starts liegen nun 73 Tage zurück): jeder 30-Tage-Abschnitt (14–44, 44–74 Tage) hat noch
-     * Starts – erst 7-Tage-Abschnitte erkennen den Ausfall
+     * Audit-Log-Ausfall von 72 bis 17 Tagen (diese Starts liegen nun 73 Tage zurück): mit 30-Tage-Abschnitten ab heute − 14 Tage (14–44, 44–74 Tage)
+     * hätte jeder Abschnitt noch Starts – die 7-Tage-Abschnitte erkennen den Ausfall
      */
     auditGapSpan: on => {
       if (on) {
@@ -805,6 +805,24 @@ export function seedSolPurgeFixtures(s: ISolPurgeSeed): void {
         });
       } else if (saved.auditGapSpan) {
         const old = restore('auditGapSpan') as unknown[];
+        s.apps.forEach((a, k) => { if (k < old.length) { a.admin_applastlaunchedon = old[k]; } });
+      }
+    },
+    /**
+     * Kürzlich beendeter Audit-Log-Ausfall: keine erfassten Starts zwischen 19 und 2 Tagen (diese Starts liegen nun 20 Tage zurück), danach wieder
+     * Starts – mit dem früheren Prüfende heute − 14 Tage unerkannt, mit heute − 2 Tage erkannt
+     */
+    auditGapRecent: on => {
+      if (on) {
+        remember('auditGapRecent', s.apps.map(a => a.admin_applastlaunchedon));
+        s.apps.forEach(a => {
+          const t = a.admin_applastlaunchedon ? Date.parse(String(a.admin_applastlaunchedon)) : NaN;
+          if (t < NOW - 2 * DAY && t > NOW - 19 * DAY) {
+            a.admin_applastlaunchedon = ago(20);
+          }
+        });
+      } else if (saved.auditGapRecent) {
+        const old = restore('auditGapRecent') as unknown[];
         s.apps.forEach((a, k) => { if (k < old.length) { a.admin_applastlaunchedon = old[k]; } });
       }
     },

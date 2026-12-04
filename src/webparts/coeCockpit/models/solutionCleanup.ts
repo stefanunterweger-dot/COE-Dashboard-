@@ -135,6 +135,11 @@ const COVERAGE_DAYS_FINE = 7;
 const COVERAGE_DAYS = 30;
 const COVERAGE_FINE_MONTHS = INACTIVE_MONTH_OPTIONS.reduce((m, x) => Math.max(m, x), 0);
 const COVERAGE_POOL = 8;
+/**
+ * Ende der Abdeckungsprüfung: heute − 2 Tage (Puffer für die Verzögerung der Audit-Log-Synchronisierung). Bis heute − LAUNCH_STALE_DAYS
+ * reichte nicht: ein kürzlich beendeter Ausfall von bis zu ~3 Wochen bliebe sonst unerkannt.
+ */
+const COVERAGE_END_DAYS = 2;
 const DAY_MS = 86400000;
 const GUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -500,20 +505,21 @@ export async function loadSolutionCandidates(service: DataverseService, maxRecor
 const dayText = (iso: string): string => new Date(iso).toLocaleDateString('de-AT', { day: '2-digit', month: '2-digit', year: 'numeric' });
 
 /**
- * Abdeckung der App-Starts im CoE: von max(ältester Start, heute − größte zulässige Frist) bis heute − LAUNCH_STALE_DAYS in Abschnitten
+ * Abdeckung der App-Starts im CoE: von max(ältester Start, heute − größte zulässige Frist) bis heute − COVERAGE_END_DAYS in Abschnitten
  * zu 7 Tagen für die jüngsten 24 Monate (größte wählbare Frist), davor zu 30 Tagen (rückwärts ab dem jüngsten Ende gebildet; ein Rest am
  * Anfang, kürzer als sein Abschnitt, wird mit dem nächsten zusammengelegt, damit kein sehr kurzer Abschnitt eine scheinbare Lücke meldet)
  * je eine Abfrage „gibt es eine App mit letztem Start in diesem Abschnitt?“. Leere Abschnitte = Lücke. Ergebnis ist die jüngste Lücke:
  * gapStart/gapEnd = die leeren Abschnitte (für den Hinweis), safeFrom = Ende des ersten belegten Abschnitts danach – die Lücke kann bis in
  * diesen Abschnitt hineinreichen, erst danach ist die Erfassung sicher lückenlos.
- * Grenze: erkannt wird nur ein Ausfall, der mindestens einen ganzen Abschnitt leer lässt – Ausfälle unter etwa zwei Wochen nicht sicher
- * (in sehr kleinen Tenants kann umgekehrt eine ruhige Woche als Lücke erscheinen; das macht Solutions mit Apps nur „Nutzung unklar“).
+ * Grenze: erkannt wird nur ein Ausfall, der mindestens einen ganzen Abschnitt leer lässt – in den jüngsten 24 Monaten Ausfälle unter etwa
+ * zwei Wochen nicht sicher, davor unter etwa zwei Monaten; die letzten zwei Tage werden nicht geprüft (in sehr kleinen Tenants kann
+ * umgekehrt eine ruhige Woche als Lücke erscheinen; das macht Solutions mit Apps nur „Nutzung unklar“).
  * Unabhängig von der eingestellten Frist (kein Neuladen bei geänderter Frist). Eine nicht lesbare Abfrage → error (nicht prüfbar).
  */
 async function launchCoverage(service: DataverseService, since: string, now: Date = new Date()): Promise<{ gapStart: string; gapEnd: string; safeFrom: string; error: string }> {
   const none = { gapStart: '', gapEnd: '', safeFrom: '', error: '' };
   const from = Math.max(Date.parse(since), usageCutoff(MAX_INACTIVE_MONTHS, now).getTime());
-  const to = now.getTime() - LAUNCH_STALE_DAYS * DAY_MS;
+  const to = now.getTime() - COVERAGE_END_DAYS * DAY_MS;
   // jüngste 24 Monate in 7-Tage-Abschnitten, davor 30 Tage
   const fineFrom = usageCutoff(COVERAGE_FINE_MONTHS, now).getTime();
   const sections: { a: number; b: number; len: number; empty?: boolean }[] = [];
@@ -551,7 +557,7 @@ async function launchCoverage(service: DataverseService, since: string, now: Dat
     return none;
   }
   const end = sections[i].b;
-  // Erst nach dem belegten Abschnitt hinter der Lücke gilt die Erfassung als sicher (die Lücke kann hineinreichen); jüngster Abschnitt leer → bis „heute − 14 Tage“
+  // Erst nach dem belegten Abschnitt hinter der Lücke gilt die Erfassung als sicher (die Lücke kann hineinreichen); jüngster Abschnitt leer → bis „heute − 2 Tage“
   const safeFrom = i + 1 < sections.length ? sections[i + 1].b : end;
   while (i > 0 && sections[i - 1].empty) {
     i--;

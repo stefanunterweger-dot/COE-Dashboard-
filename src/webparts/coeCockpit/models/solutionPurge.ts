@@ -1669,7 +1669,7 @@ function composeTexts(c: ISolCandidate, plan: IPurgePlan, out: IPurgeOutcome, do
       log = log ? `${log} ${part}` : part;
     }
   };
-  add(fitList('', out.connections.map(x => clip(x, LOG_ERROR_MAX)), room(), '.', '; '));
+  add(fitList('', out.connections.map(x => logError(x)), room(), '.', '; '));
   add(coe);
   add(fitList('Bleibt: ', keep, room()));
   if (!c.managed) {

@@ -613,6 +613,15 @@ const PurgeDialog: React.FC<{
     }
   };
 
+  /** Ergebnisliste des Dialogs als CSV (vollständige Texte – nach dem Schließen stehen gelöschte Solutions nicht mehr in der Tabelle) */
+  const exportResults = (): void => {
+    const esc = (v: string): string => (/[;"\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
+    const lines = ['Solution;Name;Environment;Status;Ergebnis'].concat(results.map(r => [r.item.displayName, r.item.uniqueName, r.item.envName, r.status, r.text].map(esc).join(';')));
+    downloadText(`Solutions bereinigt – Ergebnisse_${new Date().toISOString().slice(0, 10)}.csv`, '\ufeff' + lines.join('\r\n'), 'text/csv;charset=utf-8');
+  };
+  /** Ergebnisse mit Werten von Umgebungsvariablen – vollständig nur hier (das Protokoll kürzt bei vielen bzw. langen Werten) */
+  const hasEnvValues = results.some(r => r.text.indexOf('Umgebungsvariablen (Werte vor dem Löschen):') >= 0);
+
   const checking = phase === 'check';
   const okCount = results.filter(r => r.status === 'Erledigt').length;
   const confirmOk = confirm.trim().toUpperCase() === 'LÖSCHEN';
@@ -745,6 +754,12 @@ const PurgeDialog: React.FC<{
             ))}
           </div>
         )}
+        {phase === 'done' && hasEnvValues && (
+          <MessageBar messageBarType={MessageBarType.warning} isMultiline={true} data-sol-env-hint="1">
+            Die vollständigen Werte der Umgebungsvariablen stehen nur in dieser Ergebnisliste – im Aktionsprotokoll sind sie bei vielen oder langen Werten
+            gekürzt, und gelöschte Solutions verschwinden nach dem Schließen aus der Tabelle. Vor dem Schließen mit „Ergebnisse als CSV“ sichern.
+          </MessageBar>
+        )}
       </div>
       <DialogFooter>
         {(phase === 'check' || phase === 'confirm') && (
@@ -752,6 +767,9 @@ const PurgeDialog: React.FC<{
             onClick={() => { run().catch(() => setPhase('done')); }} title={runTitle} />
         )}
         {phase === 'running' && <DefaultButton text="Nach dieser Solution anhalten" iconProps={{ iconName: 'Stop' }} onClick={() => { stopRef.current = true; }} />}
+        {phase !== 'running' && results.length > 0 && (
+          <DefaultButton text="Ergebnisse als CSV" iconProps={{ iconName: 'ExcelDocument' }} onClick={exportResults} data-sol-results-csv="1" />
+        )}
         {phase !== 'running' && <DefaultButton text={phase === 'done' ? 'Schließen' : 'Abbrechen'} onClick={() => { closedRef.current = true; props.onClose(changed); }} />}
       </DialogFooter>
     </Dialog>
