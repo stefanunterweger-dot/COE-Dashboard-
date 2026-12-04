@@ -199,18 +199,20 @@ function fitList(prefix: string, items: string[], max: number, end: string = '.'
   if (!items.length) {
     return '';
   }
-  const full = `${prefix}${items.join(sep)}${end}`;
-  if (full.length <= max) {
-    return full;
+  // Längen der Anfänge einmal aufsummieren (linear – auch bei Tausenden Einträgen kein Einfrieren)
+  const lens: number[] = [0];
+  items.forEach((x, i) => lens.push(lens[i] + x.length + (i > 0 ? sep.length : 0)));
+  if (prefix.length + lens[items.length] + end.length <= max) {
+    return `${prefix}${items.join(sep)}${end}`;
   }
-  for (let n = items.length - 1; n >= 0; n--) {
-    const t = n > 0 ? `${prefix}${items.slice(0, n).join(sep)} und ${items.length - n} weitere${end}`
-      : `${prefix}${items.length} ${items.length === 1 ? 'Eintrag' : 'Einträge'}${end}`;
-    if (t.length <= max) {
-      return t;
+  for (let n = items.length - 1; n > 0; n--) {
+    const tail = ` und ${items.length - n} weitere${end}`;
+    if (prefix.length + lens[n] + tail.length <= max) {
+      return `${prefix}${items.slice(0, n).join(sep)}${tail}`;
     }
   }
-  return '';
+  const t = `${prefix}${items.length} ${items.length === 1 ? 'Eintrag' : 'Einträge'}${end}`;
+  return t.length <= max ? t : '';
 }
 const countLabel = (n: number, atLeast?: boolean): string => `${atLeast ? 'mind. ' : ''}${n.toLocaleString('de-AT')} ${n === 1 ? 'Datensatz' : 'Datensätze'}`;
 
@@ -1554,7 +1556,8 @@ export async function executePurge(ctx: IPurgeContext, approved: IPurgePlan, run
   if (envDefs.length) {
     run.onProgress('Werte der Umgebungsvariablen werden gesichert …');
   }
-  const envText = envDefs.length ? clip(await envVarText(svc, envDefs), ENV_TEXT_MAX) : '';
+  const env = envDefs.length ? await envVarText(svc, envDefs) : { full: '', log: '' };
+  const envText = clip(env.log, ENV_TEXT_MAX);
   // … und vor dem ersten Lösch- bzw. Deinstallationsschritt dauerhaft ins Protokoll (Fenster geschlossen, Absturz, lange Deinstallation)
   const envRead = envText.indexOf(ENV_PREFIX) === 0;
   let envSaved = false;
@@ -1578,13 +1581,14 @@ export async function executePurge(ctx: IPurgeContext, approved: IPurgePlan, run
   if (done) {
     out.coeUpdated = await markCoeDeleted(ctx.coe, c.coeId);
     // Verbindungen der gelöschten Verbindungsreferenzen: nur löschen, wenn sie nirgends sonst verwendet werden
-    await purgeConnections(ctx, c, fresh.connections, run, out);
+    await purgeConnections(ctx, c, fresh.connections, run, out, `Verbindung der gelöschten Solution „${c.displayName}“`);
   } else if (!c.managed) {
     // Abbruch: Verbindungen, deren Verbindungsreferenzen schon gelöscht sind, kennt ein erneuter Start nicht mehr – jetzt genauso prüfen
     // (scheiterte nur die Solution selbst, sind das alle). Verwaltete Deinstallation gescheitert: Zustand unklar – keine Prüfung.
-    await purgeConnections(ctx, c, fresh.connections.filter(x => x.referenceIds.length > 0 && x.referenceIds.every(id => deletedIds.indexOf(id) >= 0)), run, out);
+    await purgeConnections(ctx, c, fresh.connections.filter(x => x.referenceIds.length > 0 && x.referenceIds.every(id => deletedIds.indexOf(id) >= 0)), run, out,
+      `Verbindung einer bereits gelöschten Verbindungsreferenz der teilweise gelöschten Solution „${c.displayName}“`);
   }
-  composeTexts(c, fresh, out, done, [envText, envNote].filter(Boolean).join(' '));
+  composeTexts(c, fresh, out, done, [env.full, envNote].filter(Boolean).join(' '), [envText, envNote].filter(Boolean).join(' '));
   return out;
 }
 
@@ -1592,7 +1596,8 @@ export async function executePurge(ctx: IPurgeContext, approved: IPurgePlan, run
  * Verbindungen gelöschter Verbindungsreferenzen live prüfen (verifyConnections mit der aktuellen Frist): löschen nur, wenn ungenutzt
  * (eigener Protokolleintrag je Verbindung), sonst „Verbindung behalten: … (Grund)“. Gleich im Erfolgs- und im Abbruchpfad.
  */
-async function purgeConnections(ctx: IPurgeContext, c: ISolCandidate, conns: IPurgeConnection[], run: IPurgeRun, out: IPurgeOutcome): Promise<void> {
+async function purgeConnections(ctx: IPurgeContext, c: ISolCandidate, conns: IPurgeConnection[], run: IPurgeRun, out: IPurgeOutcome,
+  origin: string): Promise<void> {
   if (!conns.length) {
     return;
   }
@@ -1619,7 +1624,7 @@ async function purgeConnections(ctx: IPurgeContext, c: ISolCandidate, conns: IPu
     } else {
       try {
         const r = await runLoggedAction(connectionDeleteRequest({ name: v.name, connector: v.connector || conn.connector, displayName: v.displayName, envId: c.envId },
-          `${run.reason} (Verbindung der gelöschten Solution „${c.displayName}“)`), run.runDeps, { skipTokenRefresh: true });
+          `${run.reason} (${origin})`), run.runDeps, { skipTokenRefresh: true });
         out.connections.push(r.status === 'Erledigt' ? `Verbindung gelöscht: ${v.displayName || conn.name}` : `Verbindung behalten: ${v.displayName || conn.name} (${r.status}: ${r.result})`);
       } catch (e) {
         out.connections.push(`Verbindung behalten: ${v.displayName || conn.name} (${errText(e)})`);
@@ -1631,12 +1636,13 @@ async function purgeConnections(ctx: IPurgeContext, c: ISolCandidate, conns: IPu
 /**
  * Ergebnistexte zusammensetzen. Vorher steht in out.text (Anzeige) bzw. out.logText (Protokoll) bei einem Fehler der Kopf aus uninstall bzw.
  * deleteUnmanaged (Ursache, Hinweis zum erneuten Start, „Noch vorhanden“).
- *  - Anzeige (out.text): vollständig, nie gekürzt – Kopf, Datenverlust, Umgebungsvariablen, Verbindungen, CoE, „Bleibt“, „Gelöscht“.
+ *  - Anzeige (out.text): vollständig, nie gekürzt – Kopf, Datenverlust, Umgebungsvariablen (alle, je Wert höchstens 200 Zeichen),
+ *    Verbindungen, CoE, „Bleibt“, „Gelöscht“.
  *  - Protokoll (out.logText, höchstens PROTOCOL_TEXT_MAX) nach Wichtigkeit, jeder Teil einzeln begrenzt (die Pflichtteile passen immer):
  *    1. Kopf (höchstens LOG_HEAD_MAX), 2. „Datenverlust bestätigt“ (LOG_LOSS_MAX), 3. Umgebungsvariablen (ENV_TEXT_MAX + Hinweis),
  *    4. im verbleibenden Platz Verbindungen, CoE-Hinweis, „Bleibt“, zuletzt „Gelöscht“ (gekürzt mit „… und n weitere“).
  */
-function composeTexts(c: ISolCandidate, plan: IPurgePlan, out: IPurgeOutcome, done: boolean, envPart: string): void {
+function composeTexts(c: ISolCandidate, plan: IPurgePlan, out: IPurgeOutcome, done: boolean, envPart: string, envLog: string): void {
   const head = done ? (c.managed ? 'Verwaltete Solution deinstalliert.' : 'Solution samt Inhalt gelöscht.') : out.text;
   const headLog = done ? head : clip(out.logText || out.text, LOG_HEAD_MAX);
   const loss = dataLossItems(plan);
@@ -1656,7 +1662,7 @@ function composeTexts(c: ISolCandidate, plan: IPurgePlan, out: IPurgeOutcome, do
     keep.length ? `Bleibt: ${keep.join(', ')}.` : '',
     deleted
   ].filter(Boolean).join(' ');
-  let log = [headLog, fitList('Datenverlust bestätigt: ', loss, LOG_LOSS_MAX), envPart].filter(Boolean).join(' ');
+  let log = [headLog, fitList('Datenverlust bestätigt: ', loss, LOG_LOSS_MAX), envLog].filter(Boolean).join(' ');
   const room = (): number => PROTOCOL_TEXT_MAX - log.length - 1;
   const add = (part: string): void => {
     if (part && part.length <= room()) {
@@ -1679,12 +1685,13 @@ function failHead(out: IPurgeOutcome, lead: string, message: string, tail: strin
 }
 
 /**
- * Umgebungsvariablen, die gelöscht bzw. deinstalliert werden: Schemaname, Standardwert und aktueller Wert für das Protokoll (höchstens
- * ENV_TEXT_MAX Zeichen). Werte stufenweise kürzer (ENV_VALUE_STEPS); passt es dann noch nicht, so viele Variablen vollständig wie möglich und
+ * Umgebungsvariablen, die gelöscht bzw. deinstalliert werden: Schemaname, Standardwert und aktueller Wert.
+ * full: alle Variablen, je Wert höchstens ENV_VALUE_STEPS[0] Zeichen (Anzeige, Tooltip, CSV – nie gekürzt).
+ * log: Fassung für das Protokoll (höchstens ENV_TEXT_MAX Zeichen). Werte stufenweise kürzer (ENV_VALUE_STEPS); passt es dann noch nicht, so viele Variablen vollständig wie möglich und
  * die übrigen nur mit Schemanamen („weitere ohne Wert (Text zu lang): …“) – erst wenn selbst die Namen nicht passen „… und n weitere“.
  * Geheimnisse (und Variablen unbekannten Typs) ohne Wert. Nicht lesbar → Hinweis mit gekürzter Fehlermeldung, kein Abbruch.
  */
-async function envVarText(svc: DataverseService, defs: IPurgeComponent[]): Promise<string> {
+async function envVarText(svc: DataverseService, defs: IPurgeComponent[]): Promise<{ full: string; log: string }> {
   try {
     const ids = defs.map(d => d.objectId.toLowerCase()).filter(id => GUID_RE.test(id));
     let rows: IRecord[] = [];
@@ -1718,28 +1725,37 @@ async function envVarText(svc: DataverseService, defs: IPurgeComponent[]): Promi
       const current = values.filter(v => str(v._environmentvariabledefinitionid_value).toLowerCase() === id);
       return `${schema}: Standardwert ${quote(r.defaultvalue)}, aktueller Wert ${current.length ? current.map(v => quote(v.value)).join(' / ') : '(keiner)'}`;
     };
+    const full = `${ENV_PREFIX}${defs.map(d => entry(d, ENV_VALUE_STEPS[0])).join('; ')}.`;
     // 1. je Wert kürzer, bis alle Variablen vollständig passen
     for (const max of ENV_VALUE_STEPS) {
       const text = `${ENV_PREFIX}${defs.map(d => entry(d, max)).join('; ')}.`;
       if (text.length <= ENV_TEXT_MAX) {
-        return text;
+        return { full, log: text };
       }
     }
     // 2. so viele Variablen vollständig (kürzeste Stufe) wie möglich, die übrigen nur mit Schemanamen – keine Variable fehlt namenlos
-    const full = defs.map(d => entry(d, ENV_VALUE_STEPS[ENV_VALUE_STEPS.length - 1]));
+    const short = defs.map(d => entry(d, ENV_VALUE_STEPS[ENV_VALUE_STEPS.length - 1]));
     const names = defs.map(schemaOf);
     const rest = 'weitere ohne Wert (Text zu lang): ';
-    for (let n = full.length - 1; n >= 0; n--) {
-      const text = `${ENV_PREFIX}${full.slice(0, n).map(x => `${x}; `).join('')}${rest}${names.slice(n).join(', ')}.`;
-      if (text.length <= ENV_TEXT_MAX) {
-        return text;
+    // Längen aufsummieren statt je Versuch neu zusammensetzen (linear)
+    const headLen: number[] = [0];
+    short.forEach((x, i) => headLen.push(headLen[i] + x.length + 2));
+    const tailLen: number[] = [];
+    tailLen[names.length] = 0;
+    for (let i = names.length - 1; i >= 0; i--) {
+      tailLen[i] = tailLen[i + 1] + names[i].length + (i < names.length - 1 ? 2 : 0);
+    }
+    for (let n = short.length - 1; n >= 0; n--) {
+      if (ENV_PREFIX.length + headLen[n] + rest.length + tailLen[n] + 1 <= ENV_TEXT_MAX) {
+        return { full, log: `${ENV_PREFIX}${short.slice(0, n).map(x => `${x}; `).join('')}${rest}${names.slice(n).join(', ')}.` };
       }
     }
     // 3. selbst die Namensliste passt nicht: Namen, solange sie passen, dann „… und n weitere“
-    return `${ENV_PREFIX}${fitList(rest, names, ENV_TEXT_MAX - ENV_PREFIX.length)}`;
+    return { full, log: `${ENV_PREFIX}${fitList(rest, names, ENV_TEXT_MAX - ENV_PREFIX.length)}` };
   } catch (e) {
     // Fehlermeldung bereinigen und kürzen (z. B. HTML-Fehlerseite eines Gateways) – der Teil darf das Protokoll nicht verdrängen
-    return `Umgebungsvariablen: Werte nicht lesbar (${logError(errText(e))}).`;
+    const t = `Umgebungsvariablen: Werte nicht lesbar (${logError(errText(e))}).`;
+    return { full: t, log: t };
   }
 }
 

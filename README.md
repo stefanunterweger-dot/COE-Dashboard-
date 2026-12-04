@@ -487,11 +487,13 @@ Audit-Log-Abgleich veraltet ist (jüngster erfasster App-Start älter als 14 Tag
 eine verwaltete Solution laut CoE keine Apps/Flows enthält. Bei Model-driven Apps (das CoE erfasst ihre Starts nicht) prüft die Live-Vorschau über
 ihre Tabellen. Die CoE-Daten können bis zu ~7 Tage alt sein.
 
-**Audit-Log-Lücke:** Beim Laden prüft das Cockpit in Abschnitten zu 30 Tagen (vom ältesten erfassten Start, höchstens 60 Monate zurück, bis heute − 14
-Tage), ob das CoE durchgehend App-Starts erfasst hat. Ein Abschnitt ohne einen einzigen erfassten Start gilt als Lücke (z. B. Audit-Log-Flow monatelang
-ausgefallen): Hinweis „Audit-Log-Lücke: zwischen … und … keine App-Starts erfasst – App-Starts gelten erst ab … als lückenlos“. Solutions mit Apps, deren
-Frist in diese Zeit reicht, sind dann „Nutzung unklar“ und auch in der Live-Vorschau gesperrt. In sehr kleinen Tenants kann ein ruhiger Monat als Lücke
-erscheinen – das macht Solutions mit Apps nur „Nutzung unklar“, gelöscht wird dadurch nie etwas.
+**Audit-Log-Lücke:** Beim Laden prüft das Cockpit, ob das CoE durchgehend App-Starts erfasst hat – vom ältesten erfassten Start (höchstens 60 Monate
+zurück) bis heute − 14 Tage, für die **jüngsten 24 Monate in Abschnitten zu 7 Tagen**, davor zu 30 Tagen (rund 105–140 kleine Abfragen gegen das
+CoE-Dataverse, 8 gleichzeitig, einmal je Laden). Ein Abschnitt ohne einen einzigen erfassten Start gilt als Lücke (z. B. Audit-Log-Flow ausgefallen):
+Hinweis „Audit-Log-Lücke: zwischen … und … keine App-Starts erfasst – App-Starts gelten erst ab … als lückenlos“. Solutions mit Apps, deren Frist in
+diese Zeit reicht, sind dann „Nutzung unklar“ und auch in der Live-Vorschau gesperrt. **Grenze:** Ausfälle unter etwa zwei Wochen erkennt die Prüfung
+nicht sicher. In sehr kleinen Tenants kann eine ruhige Woche als Lücke erscheinen – das macht Solutions mit Apps nur „Nutzung unklar“, gelöscht wird
+dadurch nie etwas.
 
 **Kacheln:** Die Nutzungs-Kacheln zählen nur bearbeitbare Solutions. Gesperrte (z. B. Dienstprinzipal, keine Dataverse-Adresse) stehen in einer eigenen
 Zeile „n nicht bearbeitbar (…)“ mit „anzeigen“. Konnte die Environment-Liste nicht gelesen werden, lautet der Grund „Environments konnten nicht gelesen
@@ -527,11 +529,20 @@ werden – bitte neu laden.“
    Verbindungsreferenzen …) **in der Reihenfolge der Abhängigkeiten** und **zuletzt die Solution**. Hat sich eine Solution seit der Vorschau geändert
    (auch die Zahl der Datensätze), wird sie nicht gelöscht. Lehnt Microsoft einen Schritt ab, hält das Cockpit an und nennt den Grund – „Ein erneuter
    Start kann mit dem Rest fortsetzen“ steht nur bei vorübergehenden Fehlern (Drosselung, Serverfehler, Netzwerk, Dataverse zieht noch nach).
-   **Umgebungsvariablen:** Schemaname, Standardwert und aktueller Wert (je höchstens 200 Zeichen, bei vielen Variablen kürzer) stehen vor dem Löschen im
-   Aktionsprotokoll – vor der Liste des Gelöschten, damit sie in die 4.000 Zeichen des Protokolls passen. Typ „Geheimnis“ ohne Wert. Hinweis: Wer die
-   Liste „CoE Cockpit Aktionen“ lesen darf, sieht diese (nicht geheimen) Werte.
+   **Umgebungsvariablen:** Schemaname, Standardwert und aktueller Wert werden **vor dem ersten Lösch- bzw. Deinstallationsschritt** in den
+   Protokolleintrag geschrieben (Eintrag noch „In Arbeit“, Ergebnis „Wird ausgeführt … Umgebungsvariablen (Werte vor dem Löschen): …“) – bricht der Lauf
+   danach ab (Fenster geschlossen, Absturz), sind die Werte trotzdem gesichert. Scheitert dieses Vorab-Schreiben, wird trotzdem gelöscht, und das
+   Ergebnis sagt es. Typ „Geheimnis“ ohne Wert; nicht lesbare Werte → Hinweis „Werte nicht lesbar (…)“, kein Abbruch. Hinweis: Wer die Liste „CoE
+   Cockpit Aktionen“ lesen darf, sieht diese (nicht geheimen) Werte.
+   **Anzeige und Protokoll:** Ergebnisliste, Tooltip und CSV zeigen den vollständigen Text (Umgebungsvariablen alle, je Wert bis 200 Zeichen). Das
+   Protokoll (Spalte „Result“, höchstens 4.000 Zeichen) ist nach Wichtigkeit gefüllt: Status bzw. Ursache, Hinweis zum erneuten Start und „Noch
+   vorhanden“, dann „Datenverlust bestätigt“, dann die Umgebungsvariablen (höchstens 2.400 Zeichen – Werte stufenweise auf 200, 60, 30 Zeichen
+   gekürzt, reicht das nicht, die übrigen nur mit Schemanamen unter „weitere ohne Wert (Text zu lang)“), danach Verbindungen, CoE-Hinweis, „Bleibt“
+   und zuletzt „Gelöscht“ (bei Bedarf „… und n weitere“). Fehlermeldungen stehen im Protokoll einzeilig, ohne HTML, höchstens 300 Zeichen.
 5. **Verbindungen** der gelöschten Verbindungsreferenzen werden danach frisch geprüft und nur gelöscht, wenn sie nirgends sonst verwendet werden
-   (sonst „Verbindung behalten: … (Grund)“ im Ergebnis).
+   (sonst „Verbindung behalten: … (Grund)“ im Ergebnis). Bricht das Löschen einer nicht verwalteten Solution ab, gilt das ebenso für Verbindungen, deren
+   Verbindungsreferenzen schon gelöscht sind (Grund im Protokoll: „… der teilweise gelöschten Solution“). Scheitert die Deinstallation einer verwalteten
+   Solution, werden keine Verbindungen angefasst.
 6. Das Cockpit markiert die Solution im CoE als gelöscht (ohne CoE-Schreibrechte holt das der nächste CoE-Lauf nach), lädt die Solutions-Tabelle
    neu und protokolliert alles in „CoE Cockpit Aktionen“ (Code `solpurge`, Verbindungen `conndelete`).
 
