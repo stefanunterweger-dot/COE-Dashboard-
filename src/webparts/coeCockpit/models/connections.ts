@@ -17,7 +17,11 @@ import { adminRequest, DirectActionError, FLOW_RESOURCE, IAdminRequestHooks, POW
  *  4. Dataverse des Environments (Adresse live über die Verwaltungsschnittstelle, nicht aus dem CoE): Tabelle „Verbindungsreferenz“
  *     (Solution-Flows, Copilot Studio, AI Builder, virtuelle Tabellen, Desktop-Flows) – nur mit organisationsweiter Leseberechtigung
  *     vollständig. Referenzen ohne feste Verbindung und Copilot-Agenten (nutzen Verbindungen der Benutzer) machen die Verbindungen des
- *     jeweiligen Connectors „nicht prüfbar“.
+ *     jeweiligen Connectors „nicht prüfbar“. Agenten und ihre Zuordnung zu Verbindungsreferenzen zählen nur mit organisationsweiter
+ *     Leseberechtigung (sonst sähe Dataverse „keine Agenten“ bzw. „keine Zuordnung“) – ohne sie gelten alle Connectoren der Referenzen.
+ *
+ * Ein Flow bzw. eine App, die in der Liste steht, aber im Einzelabruf nicht gefunden wird (404), gilt nicht als „inzwischen gelöscht“,
+ * sondern als nicht lesbar: ein 404 direkt nach dem Auflisten ist eher ein Routing- oder Dienstproblem als ein Beweis.
  *
  * Grundsatz: Als „nicht mehr genutzt“ (löschbar) gilt nur, was nachweislich nirgends verwendet wird. Jede unvollständige oder
  * nicht lesbare Teilprüfung macht die betroffenen Verbindungen „nicht prüfbar“ – die lassen sich nie löschen.
@@ -92,7 +96,7 @@ export interface IConnScan {
 }
 
 /** Stand der Prüfregeln – erhöhen, wenn sich die Einstufung ändert (verwirft ältere Zwischenspeicher-Ergebnisse) */
-const SCAN_RULES = 2;
+const SCAN_RULES = 3;
 
 /** Grenzen der Prüfung (große Tenants: wenige, gezielte Aufrufe; was darüber liegt, gilt als nicht prüfbar). */
 export const CONN_LIMITS = {
@@ -136,6 +140,8 @@ const LOGICFLOWS = 'shared_logicflows';
 const DATAVERSE_TIMEOUT_MS = 45000;
 const DV_NO_RIGHTS = 'Dataverse: keine organisationsweite Leseberechtigung auf Verbindungsreferenzen (z. B. „Mich als Systemadministrator hinzufügen“ im Admin Center)';
 const AGENTS_UNKNOWN = 'Copilot-Agenten im Environment können Verbindungen der Benutzer nutzen – nicht sicher prüfbar';
+/** Agenten nur eingeschränkt lesbar (Reichweite) – der Grund folgt in Klammern */
+const AGENTS_PARTIAL = 'Copilot-Agenten nicht vollständig lesbar';
 
 const lc = (v: unknown): string => String(v === undefined || v === null ? '' : v).trim().toLowerCase();
 const errText = (e: unknown): string => (e instanceof Error ? e.message : String(e));
@@ -418,10 +424,11 @@ async function appUsage(factory: AadHttpClientFactory, envSeg: string, ctl: ISca
         unreadable.push(label);
       }
     } catch (e) {
-      // inzwischen gelöscht = keine Verwendung; alles andere: unbekannt
-      if (!(e instanceof DirectActionError && e.kind === 'notFound')) {
-        unreadable.push(label);
+      if (e instanceof ConnScanStopped) {
+        return; // pool wirft nach dem Stopp
       }
+      // Jeder Fehler – auch 404: die App stand Sekunden vorher in der Liste, „nicht gefunden“ ist kein Beweis für „gelöscht“
+      unreadable.push(label);
     }
   }, ctl);
   return {
@@ -516,17 +523,35 @@ interface IDataverseUse {
   notes: string[];
 }
 
-/** Copilot-Agenten im Environment? true/false; Text = nicht lesbar (Grund). Tabelle „bot“ fehlt (404) = keine Agenten. */
-async function agentsIn(svc: DataverseService): Promise<boolean | string> {
+/** Copilot-Agenten im Environment: present/none; missing = Tabelle „bot“ fehlt (404, keine Agenten); error = nicht lesbar (why). */
+interface IAgents { state: 'present' | 'none' | 'missing' | 'error'; why: string }
+
+async function agentsIn(svc: DataverseService): Promise<IAgents> {
   try {
     const r = await svc.raw<{ value?: unknown[] }>('bots?$select=botid&$top=1');
-    return r && Array.isArray(r.value) ? r.value.length > 0 : 'unerwartete Antwort';
+    return r && Array.isArray(r.value) ? { state: r.value.length > 0 ? 'present' : 'none', why: '' } : { state: 'error', why: 'unerwartete Antwort' };
   } catch (e) {
     if (e instanceof DataverseError && e.status === 404) {
-      return false;
+      return { state: 'missing', why: '' };
     }
-    return errText(e);
+    return { state: 'error', why: errText(e) };
   }
+}
+
+/** Reichweiten eines Leserechts der angemeldeten Person (z. B. „Basic“, „Global“); global = organisationsweit (Global bzw. 3). */
+interface IPrivilegeDepth { global: boolean; depths: string[] }
+
+/**
+ * Reichweite eines Privilegs der angemeldeten Person (RetrieveUserPrivilegeByPrivilegeName). Mit geringerer als organisationsweiter
+ * Reichweite antwortet Dataverse nicht mit 403, sondern liefert nur die eigenen Zeilen bzw. die des Geschäftsbereichs – „leer“ hieße dann
+ * nicht „keine“. Fehler werden weitergereicht.
+ */
+async function privilegeDepth(svc: DataverseService, userId: string, privilege: string): Promise<IPrivilegeDepth> {
+  const priv = await svc.raw<{ RolePrivileges?: { Depth?: string | number }[] }>(
+    `systemusers(${userId})/Microsoft.Dynamics.CRM.RetrieveUserPrivilegeByPrivilegeName(PrivilegeName='${privilege}')`);
+  const list = priv && Array.isArray(priv.RolePrivileges) ? priv.RolePrivileges : [];
+  const depths = list.map(p => String(!p || p.Depth === undefined || p.Depth === null ? '' : p.Depth).trim()).filter(d => !!d);
+  return { global: depths.some(d => lc(d) === 'global' || d === '3'), depths: depths.filter((d, i) => depths.indexOf(d) === i) };
 }
 
 /** Verbindungsreferenzen im Dataverse des Environments (nur mit organisationsweiter Leseberechtigung vollständig). */
@@ -552,17 +577,17 @@ async function dataverseUse(factory: AadHttpClientFactory, env: IConnEnvRef, ctl
       return out;
     }
     // Verbindungsreferenzen gehören einzelnen Benutzern: mit geringerer Reichweite fehlen Zeilen – das sähe fälschlich „ungenutzt“ aus
-    const priv = await svc.raw<{ RolePrivileges?: { Depth?: string | number }[] }>(
-      `systemusers(${me.UserId})/Microsoft.Dynamics.CRM.RetrieveUserPrivilegeByPrivilegeName(PrivilegeName='prvReadconnectionreference')`);
-    const depths = (priv && priv.RolePrivileges ? priv.RolePrivileges : []).map(p => String(p.Depth === undefined || p.Depth === null ? '' : p.Depth).trim());
-    if (!depths.some(d => lc(d) === 'global' || d === '3')) {
-      out.blind = depths.length ? `${DV_NO_RIGHTS} – vorhandene Reichweite: ${depths.join(', ')}` : DV_NO_RIGHTS;
+    const refReach = await privilegeDepth(svc, me.UserId, 'prvReadconnectionreference');
+    if (!refReach.global) {
+      out.blind = refReach.depths.length ? `${DV_NO_RIGHTS} – vorhandene Reichweite: ${refReach.depths.join(', ')}` : DV_NO_RIGHTS;
       return out;
     }
-    // alle Verbindungsreferenzen – auch ohne feste Verbindung (zur Laufzeit gebunden, z. B. Copilot-Agenten mit Benutzer-Anmeldung)
-    const [res, agents] = await Promise.all([
+    // alle Verbindungsreferenzen – auch ohne feste Verbindung (zur Laufzeit gebunden, z. B. Copilot-Agenten mit Benutzer-Anmeldung);
+    // dazu die Agenten und die Reichweite des Leserechts auf Agenten (nicht ermittelbar = eingeschränkt)
+    const [res, agents, botReach] = await Promise.all([
       svc.queryAll('connectionreferences', ['connectionreferenceid', 'connectionreferencelogicalname', 'connectionid', 'connectorid'], undefined, 50000),
-      agentsIn(svc)
+      agentsIn(svc),
+      privilegeDepth(svc, me.UserId, 'prvReadbot').catch((e: unknown) => errText(e))
     ]);
     if (res.truncated) {
       out.blind = 'Dataverse: mehr als 50.000 Verbindungsreferenzen – nicht vollständig gelesen';
@@ -583,26 +608,43 @@ async function dataverseUse(factory: AadHttpClientFactory, env: IConnEnvRef, ctl
         out.connectorUnknown[connector || '*'] = `Verbindungsreferenz ${logical} ohne feste Verbindung – Connector-Ebene, nicht sicher prüfbar`;
       }
     });
-    if (typeof agents === 'string') {
-      out.blind = `Copilot-Agenten im Environment nicht lesbar (${agents}) – Verbindungen der Benutzer nicht sicher prüfbar`;
-      return out;
-    }
-    if (agents) {
-      // Agenten mit Benutzer-Anmeldung arbeiten mit eigenen Verbindungen jeder Person (in keiner Referenz, keinem Flow, keiner App).
-      // Genau zuordenbar nur über die Beziehung Agent-Komponente ↔ Verbindungsreferenz; sonst alle Connectoren der Referenzen.
-      let mapped: string[] | undefined;
-      try {
-        const m = await svc.queryAll('connectionreferences', ['connectionreferenceid', 'connectorid'],
-          'botcomponent_connectionreference/any(b:b.botcomponentid ne null)', 50000);
-        mapped = m.truncated ? undefined : m.records.map(r => normConn(lastSeg(r.connectorid)) || '*');
-      } catch {
-        mapped = undefined;
-      }
-      (mapped || Object.keys(refConnectors)).forEach(c => {
+    const markConnectors = (connectors: string[], reason: string): void => {
+      connectors.forEach(c => {
         if (!out.connectorUnknown[c]) {
-          out.connectorUnknown[c] = mapped ? `${AGENTS_UNKNOWN} (Connector in Verbindungsreferenzen von Agenten)` : AGENTS_UNKNOWN;
+          out.connectorUnknown[c] = reason;
         }
       });
+    };
+    if (agents.state === 'error') {
+      out.blind = `Copilot-Agenten im Environment nicht lesbar (${agents.why}) – Verbindungen der Benutzer nicht sicher prüfbar`;
+      return out;
+    }
+    if (agents.state === 'missing') {
+      return out; // Tabelle „bot“ gibt es im Environment nicht – keine Agenten
+    }
+    // Agenten mit Benutzer-Anmeldung arbeiten mit eigenen Verbindungen jeder Person (in keiner Referenz, keinem Flow, keiner App).
+    // Ohne organisationsweite Leseberechtigung auf Agenten liefert Dataverse nur eigene Agenten bzw. die des Geschäftsbereichs: „keine
+    // Agenten“ ist dann nicht sicher – wie „Agenten vorhanden, Zuordnung unbekannt“ behandeln. Verbindungsreferenzen sind organisationsweit
+    // gelesen und nennen damit alle Connectoren der Agenten – das Environment wird deshalb nicht ganz „nicht prüfbar“.
+    const partial = typeof botReach === 'string' ? `Reichweite nicht ermittelbar: ${botReach}`
+      : !botReach.global ? `Reichweite ${botReach.depths.length ? botReach.depths.join(', ') : 'keine'}` : '';
+    if (partial) {
+      const why = `${AGENTS_PARTIAL} (${partial}) – Verbindungen der Benutzer nicht sicher prüfbar`;
+      markConnectors(Object.keys(refConnectors), why);
+      out.notes.push(`${why} (betrifft alle Connectoren aus Verbindungsreferenzen; organisationsweites Leserecht auf Copilot-Agenten fehlt)`);
+      return out;
+    }
+    if (agents.state === 'present') {
+      // Genau zuordenbar nur über die Beziehung Agent-Komponente ↔ Verbindungsreferenz – und nur mit organisationsweiter Leseberechtigung
+      // auf Agent-Komponenten (sonst filtert Dataverse fremde Komponenten still weg). Ein leeres Ergebnis heißt nicht „kein Connector“:
+      // dann wie ohne Zuordnung alle Connectoren der Verbindungsreferenzen.
+      const [m, compGlobal] = await Promise.all([
+        svc.queryAll('connectionreferences', ['connectionreferenceid', 'connectorid'], 'botcomponent_connectionreference/any(b:b.botcomponentid ne null)', 50000)
+          .then(x => (x.truncated ? undefined : x.records.map(r => normConn(lastSeg(r.connectorid)) || '*')), () => undefined),
+        privilegeDepth(svc, me.UserId, 'prvReadbotcomponent').then(d => d.global, () => false)
+      ]);
+      const mapped = compGlobal && m && m.length > 0 ? m : undefined;
+      markConnectors(mapped || Object.keys(refConnectors), mapped ? `${AGENTS_UNKNOWN} (Connector in Verbindungsreferenzen von Agenten)` : AGENTS_UNKNOWN);
     }
   } catch (e) {
     const status = e instanceof DataverseError ? e.status : 0;
@@ -839,9 +881,8 @@ export async function scanEnvironment(factory: AadHttpClientFactory, coe: Datave
         if (e instanceof ConnScanStopped) {
           return; // pool wirft nach dem Stopp
         }
-        if (e instanceof DirectActionError && e.kind === 'notFound') {
-          return; // inzwischen gelöscht
-        }
+        // Jeder Fehler – auch 404: der Flow stand Sekunden vorher in der Liste, „nicht gefunden“ ist kein Beweis für „gelöscht“
+        // (z. B. Routing- oder Environment-Fehler). Es gilt die Regel für nicht lesbare Flows (eingegrenzt nur mit aktueller CoE-Angabe).
         notReadable(f, flowName, errText(e));
         return;
       } finally {

@@ -521,7 +521,8 @@ export const ConnectionsView: React.FC<IConnectionsViewProps> = props => {
             <div className={styles.ccFoot}>
               „Nicht mehr genutzt“ = in keinem Flow, keiner Canvas-App (Apps nutzen je Connector die Verbindung der jeweiligen Person – jede Verbindung
               eines verwendeten Connectors gilt deshalb als verwendet) und keiner Verbindungsreferenz verwendet und seit mehr als {months} Monaten
-              nicht geändert. Unvollständige Listen, fehlende Rechte im Dataverse des Environments oder nicht lesbare Flows machen die betroffenen
+              nicht geändert. Unvollständige Listen, fehlende organisationsweite Leserechte im Dataverse des Environments (Verbindungsreferenzen,
+              Copilot-Agenten) oder nicht lesbare Flows und Apps (auch „nicht gefunden“ direkt nach dem Auflisten) machen die betroffenen
               Verbindungen „nicht prüfbar“ – die lassen sich nie löschen. Ergebnisse bleiben 15 Minuten (im Browser bis 6 Stunden) zwischengespeichert;
               Löschen prüft immer frisch.
             </div>

@@ -35,7 +35,16 @@
      andere Adresse, ohne Dataverse, Fehler 500, Datenbank ohne Adresse (Standard: Adresse des Environments);
    window.__coeConnAgents = { '<Environment>': 'missing' | 'forbidden' | 'unmapped' | ['<logischer Name>', …] } – Copilot-Agenten im
      Environment: Tabelle fehlt (404), nicht lesbar (403), vorhanden ohne lesbare Zuordnung zu Verbindungsreferenzen, vorhanden mit
-     Zuordnung zu diesen Verbindungsreferenzen (Standard: keine Agenten);
+     Zuordnung zu diesen Verbindungsreferenzen ([] = Agenten vorhanden, Zuordnung leer) (Standard: keine Agenten);
+
+   Prüfbefunde Runde 2 (1.24.0):
+   window.__coeConnBotDepth = { '<Environment>': { bot?: <Reichweite>, component?: <Reichweite> } } – Reichweite des Leserechts auf
+     Copilot-Agenten (prvReadbot) bzw. Agent-Komponenten (prvReadbotcomponent): 'Basic' | 'Local' | 'Deep' | 'Global', 'none' (kein Recht)
+     oder 'error' (Abfrage antwortet mit 500) (Standard: organisationsweit über die allgemeine Simulation);
+   window.__coeConnFlowGone = ['<Flow-Name oder Anzeigename>' | '@changed' | '@via'] – Einzelabruf dieser Flows antwortet mit 404 (FlowNotFound),
+     obwohl sie in der Flow-Liste stehen;
+   window.__coeConnAppGone = ['<App-Name oder Anzeigename>'] – Einzelabruf dieser Apps antwortet mit 404 (AppNotFound), obwohl sie in der
+     App-Liste stehen;
    window.__coeConnMock.addRef('<Environment>', { logical, connection, connector }) – Verbindungsreferenz im Dataverse anlegen;
    window.__coeConnMock.setCoeUrl('<Environment>', '<URL>') – Dataverse-Adresse im CoE ändern (vor dem ersten Laden der Environments). */
 import { COE_HOST, DATABASES, IDatabase, ITableDef } from './data';
@@ -52,6 +61,9 @@ interface IConnWindow {
   __coeConnDelete404?: { [connection: string]: 'listed' | 'unreadable' };
   __coeConnLiveDv?: { [envDisplayName: string]: string | null };
   __coeConnAgents?: { [envDisplayName: string]: 'missing' | 'forbidden' | 'unmapped' | string[] };
+  __coeConnBotDepth?: { [envDisplayName: string]: { bot?: string; component?: string } };
+  __coeConnFlowGone?: string[];
+  __coeConnAppGone?: string[];
   __coeAdminDeny?: '' | 'forbidden' | 'consent' | 'busy';
   __coeConnMock?: {
     addRef: (envDisplayName: string, ref: { logical: string; connection: string | null; connector: string }) => boolean;
@@ -78,7 +90,7 @@ function respond(status: number, body?: unknown, headers: { [name: string]: stri
 interface IMockConn { name: string; connector: string; display: string; by: string; upn: string; created: number; modified: number; error?: string }
 interface IMockApp { name: string; display: string; refs?: string[]; single?: string[]; appType?: string }
 interface IFlowRef { connector: string; connectionName?: string; logical?: string; source?: string; array?: boolean }
-interface IMockFlow { name: string; display: string; state: string; refs: () => IFlowRef[]; array?: boolean; gone?: boolean; modified?: string }
+interface IMockFlow { name: string; display: string; state: string; refs: () => IFlowRef[]; array?: boolean; modified?: string }
 interface IScenario {
   conns: () => IMockConn[];
   pageSize?: number;
@@ -165,7 +177,8 @@ const SCENARIOS: { [envDisplayName: string]: IScenario } = {
           return { connector: c ? c.connector : 'shared_microsoftforms', connectionName: n };
         }))
       },
-      { name: 'hr-flow-altexport', display: 'Alter Export', state: 'Started', gone: true, refs: () => [] }
+      // ohne Verbindungen (nur integrierte Aktionen); Test-Schalter __coeConnFlowGone: Einzelabruf antwortet mit 404
+      { name: 'hr-flow-altexport', display: 'Alter Export', state: 'Started', refs: () => [] }
     ],
     dvRefs: [
       { logical: 'cr_hr_outlook', connection: C.hrOutlook, connector: 'shared_office365outlook' },
@@ -321,7 +334,7 @@ function flowRefs(env: IEnvInfo, flowName: string): { refs: IFlowRef[]; array: b
   }
   const own = sc.flows.filter(f => f.name.toLowerCase() === flowName.toLowerCase())[0];
   if (own) {
-    return own.gone ? undefined : { refs: own.refs(), array: !!own.array };
+    return { refs: own.refs(), array: !!own.array };
   }
   if (!sc.coeFlows) {
     return undefined;
@@ -536,6 +549,9 @@ export function mockConnCall(method: string, url: string): IMockResponse {
     if (!a) {
       return notFound('Die App');
     }
+    if ((w.__coeConnAppGone || []).some(x => x.toLowerCase() === a.name.toLowerCase() || x === a.display)) {
+      return respond(404, { error: { code: 'AppNotFound', message: `Could not find App '${a.name}'.` } });
+    }
     const refs = a.refs || a.single;
     return respond(200, { name: a.name, properties: refs ? { displayName: a.display, connectionReferences: appRefs(refs) } : { displayName: a.display } });
   }
@@ -562,12 +578,16 @@ export function mockConnCall(method: string, url: string): IMockResponse {
     if (!env || !r) {
       return notFound(`Der Flow „${name}“`);
     }
-    const fail = w.__coeConnFlowFail || [];
     const special = env.scenario && env.scenario.coeFlows ? coeFlows(env) : undefined;
-    if (fail.some(x => x.toLowerCase() === name.toLowerCase() || (!!special && ((x === '@changed' && special.changed === name) || (x === '@via' && special.viaConnector === name))))) {
+    const f = flowsOf(env).filter(x => x.name.toLowerCase() === name.toLowerCase())[0];
+    const hit = (list: string[] | undefined): boolean => (list || []).some(x => x.toLowerCase() === name.toLowerCase() || (!!f && x === f.display)
+      || (!!special && ((x === '@changed' && special.changed === name) || (x === '@via' && special.viaConnector === name))));
+    if (hit(w.__coeConnFlowGone)) {
+      return respond(404, { error: { code: 'FlowNotFound', message: `Could not find flow '${name}'.` } });
+    }
+    if (hit(w.__coeConnFlowFail)) {
       return respond(500, { error: { code: 'InternalServerError', message: 'Der Flow konnte nicht gelesen werden.' } });
     }
-    const f = flowsOf(env).filter(x => x.name.toLowerCase() === name.toLowerCase())[0];
     return respond(200, {
       name,
       properties: {
@@ -611,6 +631,26 @@ function agentCall(u: URL, env: IEnvInfo): IMockResponse | undefined {
 }
 
 /**
+ * Reichweite des Leserechts auf Copilot-Agenten bzw. Agent-Komponenten (Test-Schalter __coeConnBotDepth) – sonst undefined (dann antwortet
+ * die allgemeine Simulation organisationsweit).
+ */
+function botDepth(u: URL, env: IEnvInfo): IMockResponse | undefined {
+  const m = /RetrieveUserPrivilegeByPrivilegeName\(PrivilegeName='([^']+)'\)$/i.exec(decodeURIComponent(u.pathname));
+  const c = m ? (w.__coeConnBotDepth || {})[env.display] : undefined;
+  const which = m ? m[1].toLowerCase() : '';
+  const depth = !c ? undefined : which === 'prvreadbot' ? c.bot : which === 'prvreadbotcomponent' ? c.component : undefined;
+  if (!depth) {
+    return undefined;
+  }
+  if (depth === 'error') {
+    return respond(500, { error: { code: '0x80040216', message: 'An unexpected error occurred while retrieving the privilege.' } });
+  }
+  return respond(200, {
+    RolePrivileges: depth === 'none' ? [] : [{ Depth: depth, PrivilegeId: '00000000-0000-4000-8000-0000000000bb', BusinessUnitId: '6d1c3b2a-0000-4000-8000-0000000000b0', PrivilegeName: m ? m[1] : '' }]
+  });
+}
+
+/**
  * Dataverse der Fälle: Leserecht auf Verbindungsreferenzen (RetrieveUserPrivilegeByPrivilegeName – nur für die Fälle mit fehlenden
  * Rechten), Copilot-Agenten und deren Zuordnung zu Verbindungsreferenzen; sonst undefined.
  */
@@ -626,6 +666,10 @@ export function mockConnDataverse(url: string): Promise<IMockResponse> | undefin
   const agent = env ? agentCall(u, env) : undefined;
   if (agent) {
     return new Promise(resolve => setTimeout(() => resolve(agent), 60));
+  }
+  const reach = env ? botDepth(u, env) : undefined;
+  if (reach) {
+    return new Promise(resolve => setTimeout(() => resolve(reach), 60));
   }
   if (decodeURIComponent(u.pathname).indexOf('prvReadconnectionreference') < 0) {
     return undefined;
