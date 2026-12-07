@@ -298,7 +298,7 @@ export const SolutionCleanupView: React.FC<ISolutionCleanupViewProps> = props =>
               value={formatNumber(count('unused'))} active={tile === 'unused'} onClick={() => setTile('unused')} />
             <Tile label="Kürzlich genutzt" hint="nicht löschbar – Besitzer nachtragen" icon="Clock" tone={styles.ovToneInfo} value={formatNumber(count('recent'))}
               active={tile === 'recent'} onClick={() => setTile('recent')} />
-            <Tile label="Nutzung unklar" hint="z. B. Flow eingeschaltet – nicht löschbar" icon="Unknown" tone={styles.ovToneInfo} value={formatNumber(count('unclear'))}
+            <Tile label="Nutzung unklar" hint="z. B. Flow-Läufe nicht prüfbar – nicht löschbar" icon="Unknown" tone={styles.ovToneInfo} value={formatNumber(count('unclear'))}
               active={tile === 'unclear'} onClick={() => setTile('unclear')} />
           </div>
           <div className={styles.ccWarnings}>
@@ -400,8 +400,9 @@ export const SolutionCleanupView: React.FC<ISolutionCleanupViewProps> = props =>
             <div className={styles.ccFoot}>
               Kriterien laut CoE: Ersteller im CoE nicht erfasst (leer), Maker gelöscht („Maker is Orphaned“), Maker deaktiviert („Account Enabled“ = Nein) bzw.
               eingetragener Besitzer ungültig (CoE ab 4.4.8). Ein gültiger eingetragener Besitzer schlägt einen ungültigen Ersteller; Dienstprinzipale
-              (Anwendungsbenutzer) zählen als gültige Besitzer. Ungenutzt = Solution, Apps (geändert, gestartet) und Flows (geändert) seit mehr als {months} Monaten
-              unverändert; eingeschaltete Flows, nicht (aktuell bzw. nicht lange genug) erfasste App-Starts und verwaltete Solutions ohne Apps/Flows laut CoE gelten
+              (Anwendungsbenutzer) zählen als gültige Besitzer. Ungenutzt = Solution, Apps (geändert, gestartet) und Flows (geändert, gelaufen laut „Flow Last Run On“) seit mehr als {months} Monaten
+              unverändert; eingeschaltete Flows, deren Läufe nicht prüfbar sind („Flow Last Run On“ fehlt, ist leer, im Tenant bzw. Environment nicht aktuell oder
+              nicht lange genug lückenlos befüllt), nicht (aktuell bzw. nicht lange genug) erfasste App-Starts und verwaltete Solutions ohne Apps/Flows laut CoE gelten
               als „Nutzung unklar“; App-Starts zählen erst ab dem Zeitpunkt, ab dem das CoE sie lückenlos erfasst (Audit-Log-Lücken verschieben ihn). Die Nutzungs-Kacheln
               zählen nur bearbeitbare Solutions. Vor dem Löschen prüft das Cockpit live, ob der Ersteller im Environment ein echter, deaktivierter Benutzer ist – auch
               wenn laut CoE nur der eingetragene Besitzer ungültig ist (ist der Ersteller noch aktiv, bitte ihn als Besitzer eintragen). Löschen:

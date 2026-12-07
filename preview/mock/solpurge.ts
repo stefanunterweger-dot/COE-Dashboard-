@@ -116,12 +116,14 @@ export function solPurgeEnvTables(d: IDatabase): void {
   add(table('role', 'roles', 'Sicherheitsrolle', 'roleid', 'name', [A('name', 'String', 'Name'), A('ismanaged', 'Boolean', 'Verwaltet')]));
   ensureAttrs(d.tables.role, [A('parentrootroleid', 'Lookup', 'Stammrolle', 'role')]);
   ensureConnRefTable(d);
-  // Laufverlauf der Cloud-Flows (Dataverse-Tabelle „Flow Run“, Aufbewahrung laut Organisation – Standard 28 Tage); in der Vorschau leer
+  // Laufverlauf der Cloud-Flows (Dataverse-Tabelle „Flow Run“, Aufbewahrung laut Organisation – Standard 28 Tage); in der Vorschau nur ein
+  // älterer Lauf eines anderen Flows (belegt, dass der Verlauf weit genug zurückreicht)
   add(table('organization', 'organizations', 'Organisation', 'organizationid', 'name', [A('name', 'String', 'Name'),
     A('flowruntimetoliveinseconds', 'Integer', 'Aufbewahrung Flow-Läufe (Sekunden)')], [{ organizationid: '0e1a0000-0000-4000-8000-00000000000a', name: 'Vorschau',
     flowruntimetoliveinseconds: 2419200, statecode: 0 }]));
   add(table('flowrun', 'flowruns', 'Flow Run', 'flowrunid', 'name', [A('name', 'String', 'Name'), A('starttime', 'DateTime', 'Startzeit'),
-    A('status', 'String', 'Status'), A('workflow', 'Lookup', 'Workflow', 'workflow')]));
+    A('status', 'String', 'Status'), A('workflow', 'Lookup', 'Workflow', 'workflow')], [{ flowrunid: '0e1b0000-0000-4000-8000-000000000001',
+    name: '08584000000000000000', starttime: ago(20), status: 'Succeeded', _workflow_value: '0e1b0000-0000-4000-8000-0000000000ff', statecode: 0 }]));
 }
 
 const SYSTEMUSER_ATTRS = (): IAttr[] => [
@@ -991,6 +993,21 @@ export function seedSolPurgeFixtures(s: ISolPurgeSeed): void {
         s.flows.forEach((f, i) => { if (i < old.length) { f.admin_flowlastrunon = old[i]; } });
       }
     },
+    /** wie runsEnvStale, zusätzlich ein Flow im Environment mit „Flow Last Run On“ in einem Jahr (fehlerhafte Befüllung) – zählt nicht als aktuell */
+    runsEnvFuture: on => {
+      const inA = (f: Row): boolean => String(f._admin_flowenvironment_value) === String(envA.admin_environmentid);
+      if (on) {
+        remember('runsEnvFuture', s.flows.map(f => f.admin_flowlastrunon));
+        s.flows.forEach(f => { if (inA(f) && f.admin_flowlastrunon) { f.admin_flowlastrunon = new Date(Date.parse(String(f.admin_flowlastrunon)) - 30 * DAY).toISOString().replace(/\.\d{3}Z$/, 'Z'); } });
+        const other = s.flows.filter(f => inA(f) && f !== f6 && f !== f11)[0];
+        if (other) {
+          other.admin_flowlastrunon = ago(-365);
+        }
+      } else if (saved.runsEnvFuture) {
+        const old = restore('runsEnvFuture') as unknown[];
+        s.flows.forEach((f, i) => { if (i < old.length) { f.admin_flowlastrunon = old[i]; } });
+      }
+    },
     /** „Flow Last Run On“ von „Fuhrpark – Fahrtenbuch“ leer (nicht erfasst) */
     fuhrparkEmpty: on => { f6.admin_flowlastrunon = on ? null : ago(300); },
     /** „Fuhrpark – Fahrtenbuch“ lief vor 3 Tagen */
@@ -1009,6 +1026,16 @@ export function seedSolPurgeFixtures(s: ISolPurgeSeed): void {
     flowRunTtlZero: on => { const o = (dA.tables.organization || { rows: [] as Row[] }).rows[0]; if (o) { o.flowruntimetoliveinseconds = on ? 0 : 2419200; } },
     /** … nur eine Stunde Aufbewahrung (reicht nicht bis zum jüngsten „Flow Last Run On“ zurück) */
     flowRunTtlShort: on => { const o = (dA.tables.organization || { rows: [] as Row[] }).rows[0]; if (o) { o.flowruntimetoliveinseconds = on ? 3600 : 2419200; } },
+    /** … Laufverlauf erst seit Kurzem erfasst (kein Lauf älter als 2 Tage, obwohl die Aufbewahrung 28 Tage beträgt) */
+    flowRunShallow: on => {
+      const t = dA.tables.flowrun;
+      if (on && t) {
+        saved.flowRunShallow = t.rows;
+        t.rows = t.rows.filter(r => Date.parse(String(r.starttime)) > NOW - 2 * DAY);
+      } else if (!on && t && saved.flowRunShallow) {
+        t.rows = restore('flowRunShallow') as Row[];
+      }
+    },
     /** … Tabelle „Flow Run“ nicht lesbar */
     flowRunUnreadable: on => {
       if (on && dA.tables.flowrun) {

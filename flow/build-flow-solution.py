@@ -13,9 +13,11 @@ für direkt ausgeführte Aktionen ins Protokoll schreibt („In Arbeit“ → �
   0. Auftrag neu lesen (ab 1.3.0.0): Die Auslösebedingung sieht nur den Stand beim Abfragen. Ist der Auftrag inzwischen nicht mehr
      „Angefordert“ (z. B. im Cockpit zurückgezogen), endet der Lauf ohne Änderung; ist er älter als 30 Minuten (Flow war aus und holt
      nach), wird er als „Abgelehnt“ vermerkt und nicht ausgeführt – das Cockpit gibt die Ressource nach 30 Minuten wieder frei.
-  1. Status „In Arbeit“ – nur, wenn der Eintrag seit dem Lesen unverändert ist (IF-MATCH mit dem ETag, ohne automatische Wiederholung);
-     scheitert das, wird nichts ausgeführt. Steht der Auftrag dann noch auf „Angefordert“ (vorübergehender Fehler), wird er als „Fehler –
-     nicht ausgeführt“ vermerkt; zurückgezogene bzw. anderweitig übernommene Aufträge bleiben unverändert.
+  1. Status „In Arbeit“ mit Vermerk „Übernommen von Flow-Lauf <Lauf-ID>“ – nur, wenn der Eintrag seit dem Lesen unverändert ist
+     (IF-MATCH mit dem ETag; vorübergehende Fehler werden wiederholt). Scheitert das endgültig, wird nichts ausgeführt: Steht der Auftrag
+     dann noch auf „Angefordert“ oder trägt er den Vermerk dieses Laufs (das Schreiben gelang, die Antwort ging verloren und die
+     Wiederholung bekam 412), wird er als „Fehler – nicht ausgeführt“ vermerkt; zurückgezogene bzw. anderweitig übernommene Aufträge
+     bleiben unverändert.
   2. Prüfen, ob die anfragende Person (Erstellt von) Mitglied der SharePoint-Gruppe ist – sonst „Abgelehnt“
   3. Aktion ausführen (Dataverse-Verbindung des Dienstkontos)
   4. CoE-Inventar nachziehen (Solution gelöscht) – Fehler dabei sind nur ein Hinweis
@@ -69,9 +71,7 @@ def op(key, operation, params, run_after=None, retry=False):
             'authentication': "@parameters('$authentication')"
         }
     }
-    if retry == 'none':
-        a['inputs']['retryPolicy'] = {'type': 'none'}
-    elif retry:
+    if retry:
         a['inputs']['retryPolicy'] = {'type': 'exponential', 'count': 4, 'interval': 'PT15S'}
     if run_after is not None:
         a['runAfter'] = run_after
@@ -331,9 +331,11 @@ def definition():
         }}
     }
 
-    # „In Arbeit“ nicht gesetzt (Fehler, Zeitüberschreitung, 412): nichts ausgeführt. Steht der Auftrag noch unverändert auf „Angefordert“
-    # (z. B. vorübergehender Fehler von SharePoint), wird er mit Vermerk auf „Fehler“ gesetzt – sonst (zurückgezogen, von einem anderen Lauf
-    # übernommen) bleibt er, wie er ist.
+    # „In Arbeit“ nicht bestätigt (Fehler, Zeitüberschreitung, 412): nichts ausgeführt. Steht der Auftrag noch auf „Angefordert“ (z. B.
+    # anhaltender Fehler von SharePoint) oder trägt er den Vermerk DIESES Laufs (Schreiben gelang, Antwort verloren, Wiederholung bekam 412),
+    # wird er mit Vermerk auf „Fehler“ gesetzt – sonst (zurückgezogen, von einem anderen Lauf übernommen) bleibt er, wie er ist.
+    taken_marker = "concat('Übernommen von Flow-Lauf ', workflow()?['run']?['name'])"
+    taken_body = f"@{{string(addProperty(addProperty(json('{{}}'), 'Status', 'In Arbeit'), 'Result', {taken_marker}))}}"
     not_run_body = ("@{string(addProperty(addProperty(addProperty(json('{}'), 'Status', 'Fehler'), 'Result', "
                     "'Nicht ausgeführt: Der Flow konnte den Auftrag nicht übernehmen (Status „In Arbeit“ ließ sich nicht setzen) – bitte im Cockpit neu anfordern.'), "
                     "'CompletedAt', utcNow()))}")
@@ -341,14 +343,18 @@ def definition():
         'type': 'Scope',
         'runAfter': {'Status_In_Arbeit': ['Failed', 'TimedOut']},
         'actions': {
-            'Auftrag_erneut_lesen': sp_http('GET', f"{item_uri}?$select=Status", None, {}, accept='application/json;odata=minimalmetadata'),
+            'Auftrag_erneut_lesen': sp_http('GET', f"{item_uri}?$select=Status,Result", None, {}, accept='application/json;odata=minimalmetadata',
+                                            retry=True),
             'Noch_angefordert': {
                 'type': 'If',
                 'runAfter': {'Auftrag_erneut_lesen': ['Succeeded']},
                 'expression': {'or': [{'equals': ["@empty(body('Auftrag_erneut_lesen')?['Status'])", True]},
-                                      {'equals': ["@body('Auftrag_erneut_lesen')?['Status']", 'Angefordert']}]},
+                                      {'equals': ["@body('Auftrag_erneut_lesen')?['Status']", 'Angefordert']},
+                                      {'and': [{'equals': ["@body('Auftrag_erneut_lesen')?['Status']", 'In Arbeit']},
+                                               {'equals': ["@body('Auftrag_erneut_lesen')?['Result']", f"@{taken_marker}"]}]}]},
+                # 412 hier: inzwischen geändert (zurückgezogen bzw. übernommen) – dann bleibt er, wie er ist
                 'actions': {'Status_nicht_uebernommen': sp_http('POST', item_uri, not_run_body, merge=True,
-                                                                if_match="@{body('Auftrag_erneut_lesen')?['odata.etag']}", retry='none')},
+                                                                if_match="@{body('Auftrag_erneut_lesen')?['odata.etag']}", retry=True)},
                 'else': {'actions': {}}
             }
         }
@@ -361,10 +367,10 @@ def definition():
         'Hinweis_init': {'type': 'InitializeVariable', 'inputs': {'variables': [{'name': 'Hinweis', 'type': 'string', 'value': ''}]}, 'runAfter': {'Abgelehnt_init': ['Succeeded']}},
         'Auftrag_lesen': sp_http('GET', f"{item_uri}?$select=Status,Created", None, {'Hinweis_init': ['Succeeded']}, accept='application/json;odata=minimalmetadata'),
         'Auftrag_offen': open_check,
-        # nur bei unverändertem Eintrag (ETag) – sonst (412: inzwischen zurückgezogen bzw. übernommen) läuft nichts weiter. Ohne automatische
-        # Wiederholung: eine Wiederholung nach erfolgreichem, aber nicht bestätigtem Schreiben bekäme 412 (eigenes ETag veraltet) und ließe den
-        # Eintrag ohne Ausführung auf „In Arbeit“ stehen
-        'Status_In_Arbeit': sp_http('POST', item_uri, '{"Status": "In Arbeit"}', {'Auftrag_offen': ['Succeeded']}, merge=True, if_match=etag, retry='none'),
+        # nur bei unverändertem Eintrag (ETag) – sonst (412: inzwischen zurückgezogen bzw. übernommen) läuft nichts weiter. Vorübergehende
+        # Fehler werden wiederholt; gelang das Schreiben, aber die Antwort ging verloren, bekommt die Wiederholung 412 – der Vermerk mit der
+        # Lauf-ID zeigt dann in „Nicht_uebernommen“, dass es dieser Lauf war (→ „Fehler – nicht ausgeführt“ statt hängendem „In Arbeit“)
+        'Status_In_Arbeit': sp_http('POST', item_uri, taken_body, {'Auftrag_offen': ['Succeeded']}, merge=True, if_match=etag, retry=True),
         'Nicht_uebernommen': not_taken,
         'Ausfuehrung': scope,
         # nur nach einer Ausführung (nicht, wenn „In Arbeit“ nicht geschrieben werden konnte – dann lief nichts)

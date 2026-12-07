@@ -83,6 +83,8 @@ export interface IFlowRunsInfo {
 export const noRunsInfo = (column: boolean): IFlowRunsInfo => ({ column, checked: false, tracked: undefined, since: '', envNewest: {}, envFailed: {} });
 
 const hasKey = (o: { [k: string]: string }, k: string): boolean => Object.prototype.hasOwnProperty.call(o, k);
+/** Obergrenze für „jüngster erfasster Wert“ (morgen) – spätere Werte sind unplausibel und zählen für die Aktualität nicht */
+const plausibleMax = (): string => new Date(Date.now() + 86400000).toISOString();
 
 
 export interface ISolCandidate {
@@ -551,7 +553,8 @@ const dayText = (iso: string): string => new Date(iso).toLocaleDateString('de-AT
 
 /** Jüngster und ältester Wert einer Datumsspalte (nur Zeilen mit Wert) */
 async function newestOldest(service: DataverseService, entitySet: string, field: string): Promise<{ newest: string; oldest: string }> {
-  const probe = (dir: string): Promise<IPage> => service.raw<IPage>(`${entitySet}?$select=${field}&$filter=${encodeURIComponent(`${field} ne null`)}`
+  // Werte in der Zukunft (Fehler der Befüllung, Platzhalter) zählen nicht – sonst wirkte die Erfassung für immer aktuell
+  const probe = (dir: string): Promise<IPage> => service.raw<IPage>(`${entitySet}?$select=${field}&$filter=${encodeURIComponent(`${field} ne null and ${field} le ${plausibleMax()}`)}`
     + `&$orderby=${encodeURIComponent(`${field} ${dir}`)}&$top=1`, 1);
   const [newest, oldest] = await Promise.all([probe('desc'), probe('asc')]);
   return { newest: str(((newest.value || [])[0] || {})[field]), oldest: str(((oldest.value || [])[0] || {})[field]) };
@@ -668,7 +671,7 @@ async function runTracking(service: DataverseService, column: boolean, attrsErro
 
 /** Jüngster „Flow Last Run On“ eines Environments laut CoE ('' = keiner); wirft, wenn nicht lesbar. Auch für die Live-Vorschau. */
 export async function envNewestRun(service: DataverseService, envCoeId: string): Promise<string> {
-  const filter = `_admin_flowenvironment_value eq ${envCoeId} and ${FLOW_LAST_RUN} ne null`;
+  const filter = `_admin_flowenvironment_value eq ${envCoeId} and ${FLOW_LAST_RUN} ne null and ${FLOW_LAST_RUN} le ${plausibleMax()}`;
   const page = await service.raw<IPage>(`admin_flows?$select=${FLOW_LAST_RUN}&$filter=${encodeURIComponent(filter)}`
     + `&$orderby=${encodeURIComponent(`${FLOW_LAST_RUN} desc`)}&$top=1`, 1);
   const v = str(((page.value || [])[0] || {})[FLOW_LAST_RUN]);
@@ -829,37 +832,37 @@ export function evaluateUsage(c: ISolCandidate, months: number, launchesTracked:
  * Laufverlauf im Environment.
  */
 export function runsIssue(flowName: string, runs: IFlowRunsInfo | undefined, envCoeId: string, cut: number, months: number,
-  fmt: (iso: string) => string = dayText, now: number = Date.now()): { kind: UnclearKind; text: string } | undefined {
+  fmt: (iso: string) => string = dayText, now: number = Date.now()): { kind: UnclearKind; text: string; reason: string } | undefined {
   const f = `Flow „${flowName}“ ist eingeschaltet`;
+  // reason = Grund ohne den Flow (für die Live-Vorschau, die ihn je Flow voranstellt)
+  const r = (kind: UnclearKind, reason: string): { kind: UnclearKind; text: string; reason: string } => ({ kind, text: `${f} – ${reason}`, reason });
   if (!runs || !runs.column) {
-    return { kind: 'flowOn', text: `${f} – Läufe erfasst das CoE nicht (Spalte „Flow Last Run On“ fehlt).` };
+    return r('flowOn', 'Läufe erfasst das CoE nicht (Spalte „Flow Last Run On“ fehlt).');
   }
   if (!runs.checked) {
-    return { kind: 'runsUnchecked', text: `${f} – Flow-Läufe wurden beim Laden nicht geprüft (laut CoE war kein Flow eingeschaltet; CoE-Daten bis ~7 Tage alt).` };
+    return r('runsUnchecked', 'Flow-Läufe wurden beim Laden nicht geprüft (laut CoE war kein Flow eingeschaltet; CoE-Daten bis ~7 Tage alt).');
   }
   if (runs.tracked !== true) {
-    return { kind: 'runs', text: `${f} – „Flow Last Run On“ wird im CoE nicht (aktuell) befüllt bzw. ist nicht prüfbar.` };
+    return r('runs', '„Flow Last Run On“ wird im CoE nicht (aktuell) befüllt bzw. ist nicht prüfbar.');
   }
   if (!runs.since || isNaN(Date.parse(runs.since)) || Date.parse(runs.since) > cut) {
-    return {
-      kind: 'runsCoverage',
-      text: `${f} – Flow-Läufe erst seit ${runs.since && !isNaN(Date.parse(runs.since)) ? fmt(runs.since) : 'unbekannt'} lückenlos erfasst – kürzer als ${months} Monate.`
-    };
+    return r('runsCoverage', `Flow-Läufe erst seit ${runs.since && !isNaN(Date.parse(runs.since)) ? fmt(runs.since) : 'unbekannt'} lückenlos erfasst – kürzer als ${months} Monate.`);
   }
   const env = (envCoeId || '').toLowerCase();
   if (runs.envFailed[env]) {
-    return { kind: 'runsEnv', text: `${f} – jüngster „Flow Last Run On“ im Environment nicht lesbar: ${runs.envFailed[env]}` };
+    return r('runsEnv', `jüngster „Flow Last Run On“ im Environment nicht lesbar: ${runs.envFailed[env]}`);
   }
   if (!hasKey(runs.envNewest, env)) {
-    return { kind: 'runsUnchecked', text: `${f} – Flow-Läufe dieses Environments wurden beim Laden nicht geprüft (bitte neu laden).` };
+    return r('runsUnchecked', 'Flow-Läufe dieses Environments wurden beim Laden nicht geprüft (bitte neu laden).');
   }
   const newest = runs.envNewest[env];
   if (!newest || isNaN(Date.parse(newest)) || now - Date.parse(newest) > RUN_STALE_DAYS * DAY_MS) {
-    return {
-      kind: 'runsEnv',
-      text: `${f} – im Environment ist ${newest && !isNaN(Date.parse(newest)) ? `der jüngste „Flow Last Run On“ vom ${fmt(newest)} (älter als ${RUN_STALE_DAYS} Tage)`
-        : 'kein „Flow Last Run On“ erfasst'} – wird die Spalte dort (noch) befüllt?`
-    };
+    return r('runsEnv', `im Environment ist ${newest && !isNaN(Date.parse(newest)) ? `der jüngste „Flow Last Run On“ vom ${fmt(newest)} (älter als ${RUN_STALE_DAYS} Tage)`
+      : 'kein „Flow Last Run On“ erfasst'} – wird die Spalte dort (noch) befüllt?`);
+  }
+  if (Date.parse(newest) > now + DAY_MS) {
+    // Abfragen filtern solche Werte aus; ein Wert aus älteren Daten (ohne Filter) zählt nicht als Beleg für aktuelle Befüllung
+    return r('runsEnv', `der jüngste „Flow Last Run On“ im Environment (${fmt(newest)}) liegt in der Zukunft – Befüllung fehlerhaft?`);
   }
   return undefined;
 }

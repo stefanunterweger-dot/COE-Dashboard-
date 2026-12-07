@@ -389,9 +389,10 @@ seit dem Lesen unverändert ist (ETag), und gelöscht wird nur, wenn das geklapp
 
 **Ablauf:** Neuer Eintrag mit Status „Angefordert“ in „CoE Cockpit Aktionen“ (Auslösebedingung – direkt ausgeführte Aktionen stehen schon auf
 „In Arbeit“ und werden ignoriert) → Eintrag neu lesen: nicht mehr „Angefordert“ (z. B. zurückgezogen) → Abbruch ohne Änderung; älter als
-30 Minuten (Flow war aus bzw. ausgesetzt) → „Abgelehnt“ mit Vermerk „Nicht ausgeführt …“ und Abbruch → Status „In Arbeit“ (nur wenn seit dem
-Lesen unverändert, ohne automatische Wiederholung – sonst wird nichts ausgeführt; steht der Auftrag dann noch auf „Angefordert“, vermerkt der Flow
-„Fehler – Nicht ausgeführt …“, zurückgezogene bzw. anderweitig übernommene bleiben unverändert) → prüfen, ob „Erstellt von“ Mitglied der SharePoint-Gruppe ist (sonst „Abgelehnt“) →
+30 Minuten (Flow war aus bzw. ausgesetzt) → „Abgelehnt“ mit Vermerk „Nicht ausgeführt …“ und Abbruch → Status „In Arbeit“ mit Vermerk „Übernommen von Flow-Lauf …“
+(nur wenn seit dem Lesen unverändert; vorübergehende Fehler wiederholt der Flow – gelingt es endgültig nicht, wird nichts ausgeführt: steht der Auftrag
+dann noch auf „Angefordert“ oder trägt er den Vermerk dieses Laufs, vermerkt der Flow „Fehler – Nicht ausgeführt …“, zurückgezogene bzw. anderweitig
+übernommene bleiben unverändert) → prüfen, ob „Erstellt von“ Mitglied der SharePoint-Gruppe ist (sonst „Abgelehnt“) →
 Solution im Environment lesen (nur nicht verwaltet, keine System-Solution) → löschen (`DeleteRecordWithOrganization`) → CoE-Inventar
 „Solution Deleted“ + Datum → Status „Erledigt“, „Fehler“ oder „Abgelehnt“ zurückschreiben. Andere Aktionen lehnt der Flow mit dem Hinweis ab,
 das Webpart zu aktualisieren.
@@ -518,6 +519,7 @@ wenn eingeschaltete Flows vorkommen; sonst „Nutzung unklar“ mit dem Grund in
 - **Environment aktuell:** der jüngste Wert im Environment des Flows ist höchstens **14 Tage** alt (sonst „„Flow Last Run On“ im Environment nicht
   aktuell befüllt“ – typisch, wenn eure Befüllung ein Environment nicht mehr erreicht, z. B. fehlende Rechte des Dienstkontos).
 - **Wert beim Flow selbst:** Ein **leerer** Wert ist kein Beleg (nicht erfasst oder nie gelaufen) → „„Flow Last Run On“ für den Flow leer“.
+- **Werte in der Zukunft** (fehlerhafte Befüllung) zählen für „aktuell“ nicht (Abfragen nur bis morgen).
 - In der Zeile steht dann der Hinweis „Eingeschaltet: Flow „X“ – laut „Flow Last Run On“ seit … nicht gelaufen (zuletzt …)“.
 
 **Grenze:** Ein früherer, inzwischen behobener Ausfall der Befüllung **nur in einem Environment** ist aus der Spalte nicht erkennbar (die Lückenprüfung
@@ -557,7 +559,10 @@ werden – bitte neu laden.“
      erfasst oder als gelöscht markiert, Abfrage fehlgeschlagen), oder
      (b) laut **Laufverlauf im Environment** (Dataverse-Tabelle **„Flow Run“**, `flowruns`, nur Solution-Flows; Aufbewahrung laut Organisation
      `flowruntimetoliveinseconds`, Standard 28 Tage) im Zeitraum gelaufen – ebenso gesperrt, wenn der Laufverlauf nicht lesbar oder abgeschaltet
-     ist (Aufbewahrung 0) oder nicht bis zum jüngsten „Flow Last Run On“ des Environments zurückreicht (die Zeit dazwischen wäre unbelegt).
+     ist (Aufbewahrung 0 bzw. unbekannt) oder nicht bis vor den jüngsten „Flow Last Run On“ des Environments zurückreicht – laut Aufbewahrung
+     **und tatsächlich** (es muss ein Lauf vor diesem Tag vorhanden sein; die Aufbewahrung gilt je Lauf ab seiner Erfassung, nach einem kürzlichen
+     Erhöhen oder Einschalten fehlen ältere Läufe), sonst wäre die Zeit dazwischen unbelegt. In einem Environment ganz ohne ältere Läufe sperrt das
+     im Zweifel.
      Ist er nachweislich nicht gelaufen, steht er als Warnung in der Vorschau und wird beim Löschen zuerst ausgeschaltet (nicht verwaltet; bei
      verwalteten entfernt ihn die Deinstallation). Scheitert danach das Löschen, sagt das Ergebnis „… ist jetzt ausgeschaltet, aber nicht
      gelöscht“ (eine neue Live-Vorschau sperrt ihn wegen dieser Änderung – im Environment manuell löschen oder wieder einschalten); Daten kürzlich geändert, wird von außen verwendet, Beziehung legt eine Nachschlagespalte an einer bleibenden

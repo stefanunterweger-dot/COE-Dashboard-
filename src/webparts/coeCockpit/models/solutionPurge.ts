@@ -1095,7 +1095,7 @@ async function usageChecks(ctx: IPurgeContext, svc: DataverseService, c: ISolCan
  *    (nicht belegt) oder lief der Flow im Zeitraum → sperren.
  * 3. Laufverlauf im Environment (Dataverse-Tabelle „Flow Run“, nur Solution-Flows, Aufbewahrung laut Organisation, Standard 28 Tage): ein Lauf
  *    im Zeitraum → sperren. Er muss mindestens bis zum jüngsten „Flow Last Run On“ des Environments zurückreichen (sonst wäre die Zeit dazwischen
- *    unbelegt); Aufbewahrung 0, nicht lesbar oder zu kurz → sperren.
+ *    unbelegt) – laut Aufbewahrung und tatsächlich (ein Lauf vor diesem Tag ist vorhanden); Aufbewahrung 0/unbekannt, nicht lesbar oder zu kurz → sperren.
  * Sonst Hinweis: Das Löschen schaltet den Flow zuerst aus (nicht verwaltet) bzw. die Deinstallation entfernt ihn (verwaltet).
  */
 async function runChecks(ctx: IPurgeContext, svc: DataverseService, c: ISolCandidate, on: IComp[], recent: (iso: string) => boolean,
@@ -1135,7 +1135,7 @@ async function runChecks(ctx: IPurgeContext, svc: DataverseService, c: ISolCandi
   }
   const issue = runsIssue(cloud[0].name, runs, envCoeId, cut, ctx.months, day);
   if (issue) {
-    notCheckable(`${issue.text.replace(/^Flow „[^“]*“ ist eingeschaltet – /, '')} Läufe sind nicht prüfbar.`);
+    notCheckable(`${issue.reason} Läufe sind nicht prüfbar.`);
     return;
   }
   // 2. je Flow „Flow Last Run On“ im CoE
@@ -1180,13 +1180,28 @@ async function runChecks(ctx: IPurgeContext, svc: DataverseService, c: ISolCandi
   }
   const since = Date.now() - ttl * 1000;
   if (isNaN(ttl) || ttl <= 0) {
-    passed.forEach(p => block(`${p.x.typeName} „${p.x.name}“ ist eingeschaltet – der Laufverlauf im Environment wird nicht gespeichert (Aufbewahrung „Flow Run“ `
-      + `${isNaN(ttl) ? 'unbekannt' : '0'}), Läufe seit dem ${day(envNewest)} sind nicht prüfbar.`));
+    const why = isNaN(ttl) ? 'die Aufbewahrung des Laufverlaufs („Flow Run“) im Environment ist unbekannt (kein Wert)'
+      : 'der Laufverlauf im Environment wird nicht gespeichert (Aufbewahrung „Flow Run“ 0)';
+    passed.forEach(p => block(`${p.x.typeName} „${p.x.name}“ ist eingeschaltet – ${why}, Läufe seit dem ${day(envNewest)} sind nicht prüfbar.`));
     return;
   }
-  if (since > Date.parse(envNewest) - DAY_MS) {
+  // Der Laufverlauf muss bis vor den jüngsten „Flow Last Run On“ zurückreichen: laut Aufbewahrung …
+  const need = Date.parse(envNewest) - DAY_MS;
+  if (since > need) {
     passed.forEach(p => block(`${p.x.typeName} „${p.x.name}“ ist eingeschaltet – der Laufverlauf im Environment reicht nur ${Math.floor(ttl / 86400)} Tage zurück, `
       + `„Flow Last Run On“ ist dort nur bis ${day(envNewest)} erfasst – die Zeit dazwischen ist nicht prüfbar.`));
+    return;
+  }
+  // … und tatsächlich (die Aufbewahrung gilt je Lauf ab seiner Erfassung – erst kürzlich erhöht oder eingeschaltet, fehlen ältere Läufe)
+  try {
+    const old = await svc.raw<IPage>(`flowruns?$select=starttime&$filter=${enc(`starttime le ${new Date(need).toISOString()}`)}&$top=1`, 1);
+    if (!(old.value || []).length) {
+      passed.forEach(p => block(`${p.x.typeName} „${p.x.name}“ ist eingeschaltet – der Laufverlauf im Environment enthält keinen Lauf vor dem ${day(new Date(need).toISOString())} `
+        + `(Aufbewahrung erst kürzlich erhöht oder eingeschaltet?), „Flow Last Run On“ ist dort nur bis ${day(envNewest)} erfasst – die Zeit dazwischen ist nicht prüfbar.`));
+      return;
+    }
+  } catch (e) {
+    passed.forEach(p => block(`${p.x.typeName} „${p.x.name}“ ist eingeschaltet – Tiefe des Laufverlaufs im Environment („Flow Run“) nicht prüfbar: ${errText(e)}`));
     return;
   }
   const from = new Date(cut).toISOString();

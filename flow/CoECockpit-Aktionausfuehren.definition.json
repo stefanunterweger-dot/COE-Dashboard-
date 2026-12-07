@@ -294,11 +294,13 @@
                 "IF-MATCH": "@{body('Auftrag_lesen')?['odata.etag']}",
                 "X-HTTP-Method": "MERGE"
               },
-              "parameters/body": "{\"Status\": \"In Arbeit\"}"
+              "parameters/body": "@{string(addProperty(addProperty(json('{}'), 'Status', 'In Arbeit'), 'Result', concat('Übernommen von Flow-Lauf ', workflow()?['run']?['name'])))}"
             },
             "authentication": "@parameters('$authentication')",
             "retryPolicy": {
-              "type": "none"
+              "type": "exponential",
+              "count": 4,
+              "interval": "PT15S"
             }
           },
           "runAfter": {
@@ -327,13 +329,18 @@
                 "parameters": {
                   "dataset": "@parameters('CoE Cockpit – SharePoint-Website (coeck_CockpitSiteUrl)')",
                   "parameters/method": "GET",
-                  "parameters/uri": "_api/web/@{if(equals(length(trim(parameters('CoE Cockpit – Name der Aktionsliste (coeck_ActionListName)'))), 36), concat('lists(guid''', trim(parameters('CoE Cockpit – Name der Aktionsliste (coeck_ActionListName)')), ''')'), concat('lists/getbytitle(''', replace(trim(parameters('CoE Cockpit – Name der Aktionsliste (coeck_ActionListName)')), '''', ''''''), ''')'))}/items(@{triggerOutputs()?['body/ID']})?$select=Status",
+                  "parameters/uri": "_api/web/@{if(equals(length(trim(parameters('CoE Cockpit – Name der Aktionsliste (coeck_ActionListName)'))), 36), concat('lists(guid''', trim(parameters('CoE Cockpit – Name der Aktionsliste (coeck_ActionListName)')), ''')'), concat('lists/getbytitle(''', replace(trim(parameters('CoE Cockpit – Name der Aktionsliste (coeck_ActionListName)')), '''', ''''''), ''')'))}/items(@{triggerOutputs()?['body/ID']})?$select=Status,Result",
                   "parameters/headers": {
                     "Accept": "application/json;odata=minimalmetadata",
                     "Content-Type": "application/json;odata=nometadata"
                   }
                 },
-                "authentication": "@parameters('$authentication')"
+                "authentication": "@parameters('$authentication')",
+                "retryPolicy": {
+                  "type": "exponential",
+                  "count": 4,
+                  "interval": "PT15S"
+                }
               },
               "runAfter": {}
             },
@@ -356,6 +363,22 @@
                     "equals": [
                       "@body('Auftrag_erneut_lesen')?['Status']",
                       "Angefordert"
+                    ]
+                  },
+                  {
+                    "and": [
+                      {
+                        "equals": [
+                          "@body('Auftrag_erneut_lesen')?['Status']",
+                          "In Arbeit"
+                        ]
+                      },
+                      {
+                        "equals": [
+                          "@body('Auftrag_erneut_lesen')?['Result']",
+                          "@concat('Übernommen von Flow-Lauf ', workflow()?['run']?['name'])"
+                        ]
+                      }
                     ]
                   }
                 ]
@@ -383,7 +406,9 @@
                     },
                     "authentication": "@parameters('$authentication')",
                     "retryPolicy": {
-                      "type": "none"
+                      "type": "exponential",
+                      "count": 4,
+                      "interval": "PT15S"
                     }
                   }
                 }
