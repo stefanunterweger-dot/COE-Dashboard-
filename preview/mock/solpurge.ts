@@ -272,11 +272,13 @@ export function seedSolPurgeFixtures(s: ISolPurgeSeed): void {
     s.apps.push(a);
     return a;
   };
-  const flow = (n: number, e: Row, name: string, owner: Row, state: string, modified: number): Row => {
+  /** lastRun: „Flow Last Run On“ vor so vielen Tagen (null = nie erfasst) */
+  const flow = (n: number, e: Row, name: string, owner: Row, state: string, modified: number, lastRun: number | null = null): Row => {
     const f: Row = {
       admin_flowid: RES(n), admin_displayname: name, _admin_flowcreator_value: owner.admin_makerid, _admin_derivedowner_value: owner.admin_makerid,
       _admin_flowenvironment_value: e.admin_environmentid, admin_flowenvironmentid: e.admin_environmentname, admin_flowidstring: RES(n),
       admin_flowstate: state, cr5d5_flowisorphaned: 'No', cr5d5_flowtrigger: 'Request : manual', admin_flowmodifiedon: ago(modified),
+      admin_flowlastrunon: lastRun === null ? null : ago(lastRun),
       admin_flowcreatedon: ago(modified + 300), admin_flowdeleted: false, admin_flowispublished: true, admin_issolutionflow: true,
       statecode: 0, createdon: ago(modified + 300), modifiedon: ago(4)
     };
@@ -314,11 +316,12 @@ export function seedSolPurgeFixtures(s: ISolPurgeSeed): void {
 
   const a1 = app(1, envA, 'Reisekosten-App', mOrph, 420, 430);
   const a5 = app(5, envA, 'Besucheranmeldung', valid, 20, 300);
-  const f1 = flow(11, envA, 'Reisekosten – Genehmigung', mOrph, 'Stopped', 400);
+  const f1 = flow(11, envA, 'Reisekosten – Genehmigung', mOrph, 'Stopped', 400, 398);
   const f2 = flow(12, envA, 'Lagerbestand – Abgleich', mOrph, 'Stopped', 500);
-  const f3 = flow(13, envB, 'Kampagne – Versand', mOrph, 'Stopped', 450);
-  const f4 = flow(14, envC, 'Urlaubsantrag – Erinnerung', mOrph, 'Stopped', 380);
-  const f6 = flow(16, envA, 'Fuhrpark – Fahrtenbuch', mOrph, 'Started', 400);
+  const f3 = flow(13, envB, 'Kampagne – Versand', mOrph, 'Stopped', 450, 390);
+  const f4 = flow(14, envC, 'Urlaubsantrag – Erinnerung', mOrph, 'Stopped', 380, 370);
+  // eingeschaltet, laut „Flow Last Run On“ zuletzt vor 300 Tagen gelaufen → bei 8 Monaten ungenutzt (vor 1.24.1: immer „Nutzung unklar“)
+  const f6 = flow(16, envA, 'Fuhrpark – Fahrtenbuch', mOrph, 'Started', 400, 300);
   const f11 = flow(21, envA, 'Altdaten – Export', mOrph, 'Stopped', 700);
   const f12 = flow(22, envB, 'Eventplaner – Anmeldung', mDis, 'Stopped', 470);
 
@@ -925,6 +928,67 @@ export function seedSolPurgeFixtures(s: ISolPurgeSeed): void {
         s.apps.forEach((a, i) => { a.admin_applastlaunchedon = old[i]; });
       }
     },
+    /** „Flow Last Run On“ veraltet: alle Werte 30 Tage älter */
+    runsStale: on => {
+      if (on) {
+        remember('runsStale', s.flows.map(f => f.admin_flowlastrunon));
+        s.flows.forEach(f => { if (f.admin_flowlastrunon) { f.admin_flowlastrunon = new Date(Date.parse(String(f.admin_flowlastrunon)) - 30 * DAY).toISOString().replace(/\.\d{3}Z$/, 'Z'); } });
+      } else if (saved.runsStale) {
+        const old = restore('runsStale') as unknown[];
+        s.flows.forEach((f, i) => { if (i < old.length) { f.admin_flowlastrunon = old[i]; } });
+      }
+    },
+    /** „Flow Last Run On“ erst seit 60 Tagen befüllt (ältere Werte fehlen) */
+    runsRecentStart: on => {
+      if (on) {
+        remember('runsRecentStart', s.flows.map(f => f.admin_flowlastrunon));
+        s.flows.forEach(f => { if (f.admin_flowlastrunon && Date.parse(String(f.admin_flowlastrunon)) < NOW - 60 * DAY) { f.admin_flowlastrunon = null; } });
+      } else if (saved.runsRecentStart) {
+        const old = restore('runsRecentStart') as unknown[];
+        s.flows.forEach((f, i) => { if (i < old.length) { f.admin_flowlastrunon = old[i]; } });
+      }
+    },
+    /** Lücke bei „Flow Last Run On“: keine Werte zwischen 170 und 60 Tagen (diese Läufe liegen nun 175 Tage zurück) */
+    runsGap: on => {
+      if (on) {
+        remember('runsGap', s.flows.map(f => f.admin_flowlastrunon));
+        s.flows.forEach(f => {
+          const t = f.admin_flowlastrunon ? Date.parse(String(f.admin_flowlastrunon)) : NaN;
+          if (t < NOW - 60 * DAY && t > NOW - 170 * DAY) {
+            f.admin_flowlastrunon = ago(175);
+          }
+        });
+      } else if (saved.runsGap) {
+        const old = restore('runsGap') as unknown[];
+        s.flows.forEach((f, i) => { if (i < old.length) { f.admin_flowlastrunon = old[i]; } });
+      }
+    },
+    /** Im Environment „Einkauf Sandbox“ ist „Flow Last Run On“ nirgends befüllt (Ablauf erreicht das Environment nicht) */
+    runsEnvNone: on => {
+      const inA = (f: Row): boolean => String(f._admin_flowenvironment_value) === String(envA.admin_environmentid);
+      if (on) {
+        remember('runsEnvNone', s.flows.map(f => f.admin_flowlastrunon));
+        s.flows.forEach(f => { if (inA(f)) { f.admin_flowlastrunon = null; } });
+      } else if (saved.runsEnvNone) {
+        const old = restore('runsEnvNone') as unknown[];
+        s.flows.forEach((f, i) => { if (i < old.length) { f.admin_flowlastrunon = old[i]; } });
+      }
+    },
+    /** „Fuhrpark – Fahrtenbuch“ lief vor 3 Tagen */
+    fuhrparkRan: on => { f6.admin_flowlastrunon = ago(on ? 3 : 300); },
+    /** „Altdaten – Export“ eingeschaltet (CoE und Environment), laut „Flow Last Run On“ nie gelaufen */
+    altdatenOn: on => {
+      f11.admin_flowstate = on ? 'Started' : 'Stopped';
+      const w = dA.tables.workflow.rows.filter(r => String(r.workflowid).toLowerCase() === String(f11.admin_flowid).toLowerCase())[0];
+      if (w) {
+        w.statecode = on ? 1 : 0;
+        w.statuscode = on ? 2 : 1;
+      }
+    },
+    /** … lief laut CoE vor 20 Tagen (nach dem Laden der Liste – nur die Live-Vorschau sieht es) */
+    altdatenRan: on => { f11.admin_flowlastrunon = on ? ago(20) : null; },
+    /** … CoE-Zeile des Flows im Environment fehlt (anderes Environment eingetragen) */
+    altdatenOtherEnv: on => { f11._admin_flowenvironment_value = on ? envB.admin_environmentid : envA.admin_environmentid; },
     /** „Eventplaner“ laut CoE ohne Apps und Flows */
     managedNoContent: on => { sol12.__nav_admin_PPSolution_Flow = on ? [] : [f12.admin_flowid]; },
     /** CoE-Zeile einer Solution in einem Environment, das das CoE nicht (mehr) kennt */

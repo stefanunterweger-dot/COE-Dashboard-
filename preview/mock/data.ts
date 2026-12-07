@@ -43,6 +43,8 @@ function guid(): string {
 }
 const DAY = 86400000;
 const NOW = Date.now();
+/** Testhilfe: window.__coeNoFlowLastRun = true (vor dem Laden) – CoE ohne Spalte „Flow Last Run On“ (admin_flowlastrunon) */
+const noFlowLastRun = (): boolean => !!(window as unknown as { __coeNoFlowLastRun?: boolean }).__coeNoFlowLastRun;
 function daysAgo(d: number): string {
   return new Date(NOW - d * DAY - int(0, 86000) * 1000).toISOString().replace(/\.\d{3}Z$/, 'Z');
 }
@@ -254,6 +256,7 @@ for (let i = 0; i < 12460; i++) {
     cr5d5_flowtrigger: pick(TRIGGERS),
     admin_flowmodifiedon: daysAgo(modified),
     admin_flowcreatedon: daysAgo(created),
+    __createdDays: created,
     admin_flowdeleted: chance(0.04),
     admin_flowdeletedon: null as string | null,
     admin_flowispublished: true
@@ -272,6 +275,14 @@ apps.forEach(a => {
 });
 // gelöschte Flows: Löschdatum ohne Zufall (daysAgo zieht Zufallszahlen – sonst verschieben sich alle folgenden Testdaten) – einige älter als 21 Tage
 flows.forEach((f, i) => { if (f.admin_flowdeleted) { f.admin_flowdeletedon = new Date(NOW - (1 + (i % 34)) * DAY - 3600000).toISOString().replace(/\.\d{3}Z$/, 'Z'); } });
+// „Flow Last Run On“ (befüllt ein eigener Ablauf des Betriebs) – ohne Zufall: eingeschaltet meist in den letzten 10 Tagen gelaufen (jeder 13. nie erfasst),
+// ausgeschaltet/gesperrt zuletzt vor 1–400 Tagen (gleichmäßig verteilt, sonst sähe die Abdeckungsprüfung Lücken)
+flows.forEach((f, i) => {
+  const started = f.admin_flowstate === 'Started';
+  const days = started ? (i % 13 === 0 ? -1 : i % 10) : Math.min(Number(f.__createdDays) || 400, ((i * 7) % 400) + 1);
+  f.admin_flowlastrunon = days < 0 ? null : new Date(NOW - days * DAY - 7200000).toISOString().replace(/\.\d{3}Z$/, 'Z');
+  delete f.__createdDays;
+});
 flows.forEach(f => {
   if (f.admin_flowdeleted) { return; }
   (envById[String(f._admin_flowenvironment_value)].admin_numberofflows as number)++;
@@ -760,7 +771,7 @@ export const DATABASES: IDatabase[] = [
       A('admin_flowmodifiedon', 'DateTime', 'Flow Modified On'), A('admin_flowcreatedon', 'DateTime', 'Flow Created On'), A('admin_flowdeleted', 'Boolean', 'Flow Deleted'), A('admin_flowdeletedon', 'DateTime', 'Flow Deleted On'), A('admin_flowispublished', 'Boolean', 'Flow Is Published'),
       A('admin_flowsharedguestuser', 'Boolean', 'Flow Shared With Guest User'),
       A('admin_issolutionflow', 'Boolean', 'Is Solution Flow'), A('admin_flowconnections', 'Memo', 'Flow Connections')
-    ], flows),
+    ].concat(noFlowLastRun() ? [] : [A('admin_flowlastrunon', 'DateTime', 'Flow Last Run On')]), flows),
     table('admin_environment', 'admin_environments', 'Environment', 'admin_environmentid', 'admin_displayname', [
       A('admin_displayname', 'String', 'Display Name'), A('admin_environmentname', 'String', 'Name'), A('admin_environmentsku', 'String', 'Environment Sku'),
       MAKER_LK('admin_maker', 'Environment Maker'), A('admin_environmentmakerdisplayname', 'String', 'Environment Maker'),

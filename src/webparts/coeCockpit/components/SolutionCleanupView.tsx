@@ -15,7 +15,7 @@ import { IColumn, SortTable, Tile } from './CopilotCreditsView';
 import { ACTION_TIMING } from './ActionDialog';
 import { hasOpenRequest, IActionItem, IActionRequest, logResourceId } from '../models/actions';
 import {
-  creatorLabel, evaluateUsage, ISolCandidate, ISolCleanupData, IUsageResult, loadSolutionCandidates, REASON_LABEL, REASON_SHORT, SOL_REASONS, SolReason, SolUsage, UNCLEAR_LABEL,
+  creatorLabel, evaluateUsage, IFlowRunsInfo, ISolCandidate, ISolCleanupData, IUsageResult, loadSolutionCandidates, REASON_LABEL, REASON_SHORT, SOL_REASONS, SolReason, SolUsage, UNCLEAR_LABEL,
   UNCLEAR_ORDER, USAGE_LABEL
 } from '../models/solutionCleanup';
 import { dataLossText, executePurge, IPurgeContext, IPurgeOutcome, IPurgePlan, planSummary, previewPurge, PROTOCOL_TEXT_MAX } from '../models/solutionPurge';
@@ -105,7 +105,7 @@ export const SolutionCleanupView: React.FC<ISolutionCleanupViewProps> = props =>
   /** Nutzung je Solution (rechnet bei geänderter Einstellung „Monate ohne Nutzung“ ohne Neuladen neu) */
   const usage = React.useMemo(() => {
     const m: { [id: string]: IUsageResult } = {};
-    items.forEach(i => { m[i.coeId] = evaluateUsage(i, props.inactiveMonths, data ? data.launchesTracked : undefined, undefined, data ? data.launchesSince : ''); });
+    items.forEach(i => { m[i.coeId] = evaluateUsage(i, props.inactiveMonths, data ? data.launchesTracked : undefined, undefined, data ? data.launchesSince : '', data ? data.runs : undefined); });
     return m;
   }, [items, props.inactiveMonths, data]);
   const months = props.inactiveMonths;
@@ -419,6 +419,7 @@ export const SolutionCleanupView: React.FC<ISolutionCleanupViewProps> = props =>
           months={months}
           launchesTracked={data.launchesTracked}
           launchesSince={data.launchesSince}
+          runs={data.runs}
           service={props.service}
           factory={props.factory}
           tokenFactory={props.tokenFactory}
@@ -456,7 +457,7 @@ const STATE_LABEL: { [s: string]: string } = { ready: 'Löschbar', blocked: 'Ges
  * 3. Ausführung mit Fortschritt und Ergebnisliste. Während eines Laufs ändert nichts die Phase (kein zweiter Lauf, Anhalten bleibt möglich).
  */
 const PurgeDialog: React.FC<{
-  items: ISolCandidate[]; months: number; launchesTracked: boolean | undefined; launchesSince: string; service: DataverseService; factory: AadHttpClientFactory;
+  items: ISolCandidate[]; months: number; launchesTracked: boolean | undefined; launchesSince: string; runs: IFlowRunsInfo; service: DataverseService; factory: AadHttpClientFactory;
   tokenFactory?: AadTokenProviderFactory; actions: ActionService; direct: DirectActionService; requestedBy: string;
   onResult: (coeId: string, d: IDone) => void; onClose: (changed: boolean) => void;
 }> = props => {
@@ -484,7 +485,7 @@ const PurgeDialog: React.FC<{
   rowsRef.current = rows;
 
   const ctx: IPurgeContext = {
-    factory: props.factory, coe: props.service, months: props.months, launchesTracked: props.launchesTracked, launchesSince: props.launchesSince,
+    factory: props.factory, coe: props.service, months: props.months, launchesTracked: props.launchesTracked, launchesSince: props.launchesSince, runs: props.runs,
     env: url => (services.current[url] = services.current[url] || new DataverseService(props.factory, url))
   };
   const update = (coeId: string, patch: Partial<IPlanRow>): void => {

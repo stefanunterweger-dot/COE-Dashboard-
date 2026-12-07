@@ -2,6 +2,9 @@ import { IRecord, ITableConfig } from './ITableConfig';
 import { DataverseService } from '../services/DataverseService';
 import { displayValue, rawValue } from '../utils/format';
 
+/** Spalte „Flow Last Run On“ im CoE (admin_flow) – befüllt ein eigener Ablauf, nicht das CoE Starter Kit selbst */
+export const FLOW_LAST_RUN = 'admin_flowlastrunon';
+
 /**
  * Verwaiste Ressourcen aus dem CoE: Apps und Flows, deren Besitzer laut CoE nicht mehr im Unternehmen ist
  * („App is Orphaned“ / „Flow is Orphaned“ = Yes), dazu nicht verwaltete Solutions, deren Ersteller laut CoE nicht mehr
@@ -22,8 +25,10 @@ export interface IOrphan {
   /** ehemaliger Besitzer */
   ownerId: string;
   ownerName: string;
-  /** App: zuletzt gestartet; Flow: zuletzt geändert */
+  /** App: zuletzt gestartet; Flow: zuletzt gelaufen („Flow Last Run On“, falls vorhanden) bzw. geändert – das jüngere */
   last: string;
+  /** Was „last“ ist (Tooltip), z. B. „gelaufen“ bzw. „geändert“ */
+  lastWhat?: string;
   inSolution: boolean | undefined;
   /** Flow: Status (Aktiv, Angehalten, Gesperrt) */
   state: string;
@@ -102,6 +107,16 @@ const FLOW_TABLE: ITableConfig = {
   ]
 };
 
+/** Flow: jüngeres von „zuletzt gelaufen“ und „geändert“ */
+function flowLast(ran: string, modified: string): { last: string; lastWhat: string } {
+  const r = ran && !isNaN(Date.parse(ran)) ? Date.parse(ran) : NaN;
+  const m = modified && !isNaN(Date.parse(modified)) ? Date.parse(modified) : NaN;
+  if (!isNaN(r) && (isNaN(m) || r >= m)) {
+    return { last: ran, lastWhat: 'zuletzt gelaufen („Flow Last Run On“)' };
+  }
+  return { last: isNaN(m) ? '' : modified, lastWhat: isNaN(m) ? '' : 'zuletzt geändert' };
+}
+
 export interface IOrphanData { items: IOrphan[]; warnings: string[]; truncated: boolean; loadedAt: Date }
 
 const bool = (v: unknown): boolean | undefined => (v === true ? true : v === false ? false : undefined);
@@ -111,7 +126,11 @@ export async function loadOrphans(service: DataverseService, maxRecords: number)
   const solutionPhase = Promise.all([
     service.getRecords(DEPARTED_TABLE, maxRecords), service.getRecords(SOLUTION_TABLE, maxRecords), service.getRecords(ENV_URLS, maxRecords)
   ]).then(r => ({ r, error: undefined as unknown }), (error: unknown) => ({ r: undefined, error }));
-  const [apps, flows] = await Promise.all([service.getRecords(APP_TABLE, maxRecords), service.getRecords(FLOW_TABLE, maxRecords)]);
+  // „Flow Last Run On“ nur mitlesen, wenn es die Spalte gibt (sonst Hinweis „Spalte übersprungen“ bei jedem Laden)
+  const runsColumn = await service.getAttributes('admin_flow').then(a => a.some(x => x.logicalName.toLowerCase() === FLOW_LAST_RUN), () => false);
+  const flowTable: ITableConfig = runsColumn
+    ? { ...FLOW_TABLE, columns: FLOW_TABLE.columns.concat([{ field: FLOW_LAST_RUN, label: 'Zuletzt gelaufen', type: 'date' }]) } : FLOW_TABLE;
+  const [apps, flows] = await Promise.all([service.getRecords(APP_TABLE, maxRecords), service.getRecords(flowTable, maxRecords)]);
   const items: IOrphan[] = [];
   apps.records.forEach(r => {
     const owner = rawValue(r, '_admin_appowner_value');
@@ -133,7 +152,7 @@ export async function loadOrphans(service: DataverseService, maxRecords: number)
       name: displayValue(r, 'admin_displayname'), environment: displayValue(r, '_admin_flowenvironment_value'),
       environmentId: rawValue(r, '_admin_flowenvironment_value').toLowerCase(),
       ownerId: owner.toLowerCase(), ownerName: ownerName || (owner ? `Objekt-ID ${owner}` : 'Unbekannt'),
-      last: rawValue(r, 'admin_flowmodifiedon'), inSolution: bool(r.admin_issolutionflow), state: displayValue(r, 'admin_flowstate')
+      ...flowLast(rawValue(r, FLOW_LAST_RUN), rawValue(r, 'admin_flowmodifiedon')), inSolution: bool(r.admin_issolutionflow), state: displayValue(r, 'admin_flowstate')
     });
   });
   const warnings = apps.warnings.concat(flows.warnings);

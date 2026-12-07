@@ -332,7 +332,7 @@ export const ActionDialog: React.FC<IActionDialogProps> = props => {
 
   const statusText = item ? ({
     'Angefordert': phase === 'done'
-      ? 'Der Flow hat den Auftrag bisher nicht übernommen – es wurde noch nichts ausgeführt. Im Panel der Ressource stehen die Prüfschritte; dort lässt sich der Auftrag auch zurückziehen.'
+      ? 'Der Flow hat den Auftrag bisher nicht übernommen (Status noch nicht „In Arbeit“). Im Panel der Ressource stehen die Prüfschritte; dort lässt sich der Auftrag auch zurückziehen.'
       : 'Auftrag angelegt – wartet auf den Flow (meist unter einer Minute) …',
     'In Arbeit': direct ? 'Wird ausgeführt und im Aktionsprotokoll vermerkt …' : 'Der Flow führt den Auftrag gerade aus …',
     'Erledigt': 'Erledigt.',
@@ -471,7 +471,8 @@ export const ActionDialog: React.FC<IActionDialogProps> = props => {
               <MessageBar messageBarType={MessageBarType.warning} isMultiline={true}>
                 Der Flow hat den Auftrag noch nicht übernommen – ist er ausgeschaltet, noch nicht eingerichtet oder läuft das Cockpit auf einer
                 anderen Website als der im Flow hinterlegten (Umgebungsvariable „coeck_CockpitSiteUrl“)? Den Stand siehst du im Aktionsprotokoll.
-                Nach 30 Minuten ohne Übernahme gibt das Cockpit die Solution wieder frei; den Eintrag dann im Aktionsprotokoll auf „Abgelehnt“ setzen.
+                Nach 30 Minuten ohne Übernahme gibt das Cockpit die Solution wieder frei (der Flow ab Version 1.3.0.0 führt so alte Aufträge nicht mehr
+                aus); den Auftrag dann im Panel der Ressource mit „Auftrag zurückziehen“ auf „Abgelehnt“ setzen.
               </MessageBar>
             )}
           </div>

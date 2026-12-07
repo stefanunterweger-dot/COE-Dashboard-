@@ -168,7 +168,11 @@ export const OrphansView: React.FC<IOrphansViewProps> = props => {
     },
     { key: 'env', label: 'Environment', sort: i => i.environment.toLowerCase(), render: i => i.environment || <span className={styles.muted}>–</span> },
     { key: 'owner', label: 'Ehemaliger Besitzer', sort: i => i.ownerName.toLowerCase(), render: i => i.ownerName },
-    { key: 'last', label: 'Zuletzt gestartet / geändert', sort: i => i.last, render: i => (i.last ? formatDate(new Date(i.last)) : <span className={styles.muted} data-orph-nodate={noDate(i)}>{noDate(i)}</span>) },
+    {
+      key: 'last', label: 'Zuletzt gestartet / gelaufen / geändert', sort: i => i.last,
+      render: i => (i.last ? <span title={i.lastWhat} data-orph-last={i.lastWhat ? i.lastWhat.split(' ')[1] : undefined}>{formatDate(new Date(i.last))}</span>
+        : <span className={styles.muted} data-orph-nodate={noDate(i)}>{noDate(i)}</span>)
+    },
     {
       key: 'flags', label: 'Hinweis', sort: i => `${i.inSolution ? 1 : 0}${i.state}`,
       render: i => (

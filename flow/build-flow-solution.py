@@ -10,7 +10,10 @@ System Customizer im Ziel-Environment).
 
 Der Flow arbeitet nur Aufträge mit Status „Angefordert“ ab (Auslösebedingung). Einträge, die das Webpart
 für direkt ausgeführte Aktionen ins Protokoll schreibt („In Arbeit“ → „Erledigt“/„Fehler“), ignoriert er.
-  1. Status „In Arbeit“
+  0. Auftrag neu lesen (ab 1.3.0.0): Die Auslösebedingung sieht nur den Stand beim Abfragen. Ist der Auftrag inzwischen nicht mehr
+     „Angefordert“ (z. B. im Cockpit zurückgezogen), endet der Lauf ohne Änderung; ist er älter als 30 Minuten (Flow war aus und holt
+     nach), wird er als „Abgelehnt“ vermerkt und nicht ausgeführt – das Cockpit gibt die Ressource nach 30 Minuten wieder frei.
+  1. Status „In Arbeit“ – nur, wenn der Eintrag seit dem Lesen unverändert ist (IF-MATCH mit dem ETag); scheitert das, wird nichts ausgeführt
   2. Prüfen, ob die anfragende Person (Erstellt von) Mitglied der SharePoint-Gruppe ist – sonst „Abgelehnt“
   3. Aktion ausführen (Dataverse-Verbindung des Dienstkontos)
   4. CoE-Inventar nachziehen (Solution gelöscht) – Fehler dabei sind nur ein Hinweis
@@ -22,7 +25,9 @@ import os
 import zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-VERSION = '1.2.0.0'
+# Aufträge, die älter sind, führt der Flow nicht mehr aus (das Cockpit gibt die Ressource nach 30 Minuten wieder frei – hasOpenRequest)
+MAX_AGE_MINUTES = 30
+VERSION = '1.3.0.0'
 SOLUTION = 'CoECockpitAktionen'
 FLOW_ID = '7c0c0c4a-3b1e-4f6a-9d2e-5a1b2c3d4e01'
 FLOW_NAME = 'CoE Cockpit | Aktion ausführen'
@@ -69,10 +74,10 @@ def op(key, operation, params, run_after=None, retry=False):
     return a
 
 
-def sp_http(method, uri, body=None, run_after=None, merge=False):
-    headers = {'Accept': 'application/json;odata=nometadata', 'Content-Type': 'application/json;odata=nometadata'}
+def sp_http(method, uri, body=None, run_after=None, merge=False, if_match='*', accept='application/json;odata=nometadata'):
+    headers = {'Accept': accept, 'Content-Type': 'application/json;odata=nometadata'}
     if merge:
-        headers.update({'IF-MATCH': '*', 'X-HTTP-Method': 'MERGE'})
+        headers.update({'IF-MATCH': if_match, 'X-HTTP-Method': 'MERGE'})
     params = {'dataset': P_SITE, 'parameters/method': method, 'parameters/uri': uri, 'parameters/headers': headers}
     if body is not None:
         params['parameters/body'] = body
@@ -269,7 +274,8 @@ def definition():
 
     scope = {
         'type': 'Scope',
-        'runAfter': {'Status_In_Arbeit': ['Succeeded', 'Failed']},
+        # nur nach erfolgreichem „In Arbeit“ – scheitert das (fehlende Rechte auf der Liste, Eintrag inzwischen geändert), wird nichts ausgeführt
+        'runAfter': {'Status_In_Arbeit': ['Succeeded']},
         'actions': {
             'Gruppenmitglieder_lesen': sp_http('GET', f"_api/web/sitegroups/getbyname('@{{{P_GROUP}}}')/users?$select=LoginName,Email&$top=5000"),
             'Mitglied_pruefen': {
@@ -291,14 +297,48 @@ def definition():
                 "concat(variables('Ergebnis'), variables('Hinweis')))))")
     end_body = f"@string(addProperty(addProperty(addProperty(json('{{}}'), 'Status', {end_status}), 'Result', {end_text}), 'CompletedAt', utcNow()))"
 
+    # 0. Auftrag neu lesen – Status und Alter jetzt, nicht beim Abfragen des Auslösers; ETag für das bedingte Schreiben von „In Arbeit“
+    #    (odata=minimalmetadata liefert „odata.etag“ im Text)
+    etag = "@{body('Auftrag_lesen')?['odata.etag']}"
+    still_requested = {'or': [{'equals': ["@empty(body('Auftrag_lesen')?['Status'])", True]},
+                              {'equals': ["@body('Auftrag_lesen')?['Status']", 'Angefordert']}]}
+    fresh = {'greaterOrEquals': ["@ticks(body('Auftrag_lesen')?['Created'])", f"@ticks(addMinutes(utcNow(), -{MAX_AGE_MINUTES}))"]}
+    too_old_body = ("@{string(addProperty(addProperty(addProperty(json('{}'), 'Status', 'Abgelehnt'), 'Result', "
+                    f"'Nicht ausgeführt: Der Flow hat den Auftrag erst nach mehr als {MAX_AGE_MINUTES} Minuten abgeholt (war er aus bzw. ausgesetzt?). "
+                    "Das Cockpit hatte die Ressource schon wieder freigegeben – bei Bedarf im Cockpit neu anfordern.'), 'CompletedAt', utcNow()))}")
+    open_check = {
+        'type': 'If',
+        'runAfter': {'Auftrag_lesen': ['Succeeded']},
+        'expression': {'and': [still_requested, fresh]},
+        'actions': {},
+        'else': {'actions': {
+            'Zu_alt_ablehnen': {
+                'type': 'If',
+                'expression': still_requested,
+                'actions': {'Status_zu_alt': sp_http('POST', item_uri, too_old_body, merge=True, if_match=etag)},
+                'else': {'actions': {}},
+                'runAfter': {}
+            },
+            'Nicht_ausfuehren': {
+                'type': 'Terminate',
+                'inputs': {'runStatus': 'Cancelled'},
+                'runAfter': {'Zu_alt_ablehnen': ['Succeeded', 'Failed', 'Skipped', 'TimedOut']}
+            }
+        }}
+    }
+
     actions = {
         'Ergebnis_init': {'type': 'InitializeVariable', 'inputs': {'variables': [{'name': 'Ergebnis', 'type': 'string', 'value': ''}]}, 'runAfter': {}},
         'Fehler_init': {'type': 'InitializeVariable', 'inputs': {'variables': [{'name': 'Fehler', 'type': 'string', 'value': ''}]}, 'runAfter': {'Ergebnis_init': ['Succeeded']}},
         'Abgelehnt_init': {'type': 'InitializeVariable', 'inputs': {'variables': [{'name': 'Abgelehnt', 'type': 'string', 'value': ''}]}, 'runAfter': {'Fehler_init': ['Succeeded']}},
         'Hinweis_init': {'type': 'InitializeVariable', 'inputs': {'variables': [{'name': 'Hinweis', 'type': 'string', 'value': ''}]}, 'runAfter': {'Abgelehnt_init': ['Succeeded']}},
-        'Status_In_Arbeit': sp_http('POST', item_uri, '{"Status": "In Arbeit"}', {'Hinweis_init': ['Succeeded']}, merge=True),
+        'Auftrag_lesen': sp_http('GET', f"{item_uri}?$select=Status,Created", None, {'Hinweis_init': ['Succeeded']}, accept='application/json;odata=minimalmetadata'),
+        'Auftrag_offen': open_check,
+        # nur bei unverändertem Eintrag (ETag) – sonst (412: inzwischen zurückgezogen bzw. übernommen) läuft nichts weiter
+        'Status_In_Arbeit': sp_http('POST', item_uri, '{"Status": "In Arbeit"}', {'Auftrag_offen': ['Succeeded']}, merge=True, if_match=etag),
         'Ausfuehrung': scope,
-        'Status_zurueckschreiben': sp_http('POST', item_uri, end_body, {'Ausfuehrung': ['Succeeded', 'Failed', 'Skipped', 'TimedOut']}, merge=True)
+        # nur nach einer Ausführung (nicht, wenn „In Arbeit“ nicht geschrieben werden konnte – dann lief nichts)
+        'Status_zurueckschreiben': sp_http('POST', item_uri, end_body, {'Ausfuehrung': ['Succeeded', 'Failed', 'TimedOut']}, merge=True)
     }
     # Fehler im Scope (z. B. Gruppe nicht gefunden) als Fehlertext übernehmen
     scope['actions']['Gruppe_nicht_lesbar'] = set_var(

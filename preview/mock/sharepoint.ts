@@ -47,19 +47,39 @@ export function seedActions(): void {
   l.fields = ['Action', 'ResourceType', 'ResourceId', 'CoeRecordId', 'ResourceName', 'EnvironmentId', 'TargetUser', 'TargetName', 'TargetIsGroup', 'Reason', 'Status', 'Result', 'CompletedAt', 'RequestedBy'];
 }
 
-function respond(status: number, body?: unknown): IMockResponse {
+function respond(status: number, body?: unknown, headers?: { [k: string]: string }): IMockResponse {
   const text = body === undefined ? '' : JSON.stringify(body);
-  return { ok: status >= 200 && status < 300, status, json: () => Promise.resolve(text ? JSON.parse(text) : {}), text: () => Promise.resolve(text) };
+  return {
+    ok: status >= 200 && status < 300, status, json: () => Promise.resolve(text ? JSON.parse(text) : {}), text: () => Promise.resolve(text),
+    headers: { get: (n: string) => (headers ? headers[n] || headers[n.toLowerCase()] || null : null) }
+  };
+}
+/** ETag eines Listeneintrags wie in SharePoint: ändert sich mit jeder Änderung (hier: aus dem Inhalt berechnet) */
+function etagOf(it: Record<string, unknown>): string {
+  const t = JSON.stringify(it);
+  let h = 0;
+  for (let i = 0; i < t.length; i++) { h = (h * 31 + t.charCodeAt(i)) | 0; }
+  return `"${(h >>> 0).toString(16)}"`;
 }
 const notFound = (what: string): IMockResponse => respond(404, { 'odata.error': { code: '-1, System.ArgumentException', message: { lang: 'de-DE', value: `${what} ist nicht vorhanden.` } } });
 
-/** Simulierter Flow „CoE Cockpit | Aktion ausführen“ (ab 1.2.0.0 nur noch „Solution löschen“): In Arbeit → Erledigt, CoE-Daten anpassen. */
+/** Simulierter Flow „CoE Cockpit | Aktion ausführen“ (ab 1.2.0.0 nur noch „Solution löschen“; 1.3.0.0: Auftrag neu lesen, max. 30 Minuten): In Arbeit → Erledigt, CoE-Daten anpassen. */
 function simulateFlow(item: Record<string, unknown>): void {
   if (w.__spFlowOff) {
     return;
   }
   const delay = w.__spFlowDelayMs === undefined ? 1200 : w.__spFlowDelayMs;
   setTimeout(() => {
+    // 1.3.0.0: Auftrag neu lesen – zurückgezogen (nicht mehr „Angefordert“) → nichts tun; älter als 30 Minuten → „Abgelehnt“
+    if (item.Status && item.Status !== 'Angefordert') {
+      return;
+    }
+    if (Date.now() - Date.parse(String(item.Created)) > 30 * 60000) {
+      item.Status = 'Abgelehnt';
+      item.Result = 'Nicht ausgeführt: Der Flow hat den Auftrag erst nach mehr als 30 Minuten abgeholt (Vorschau – simulierter Flow).';
+      item.CompletedAt = new Date().toISOString();
+      return;
+    }
     item.Status = 'In Arbeit';
     setTimeout(() => {
       const coe = DATABASES[0].tables;
@@ -307,12 +327,30 @@ function handle(method: 'GET' | 'POST', url: string, body: string | undefined, h
     if (!it) {
       return notFound('Das Element');
     }
+    // IF-MATCH mit ETag: nur, wenn der Eintrag seit dem Lesen unverändert ist (sonst 412 wie SharePoint)
+    const ifMatch = headers['IF-MATCH'] || headers['If-Match'] || headers['if-match'] || '*';
+    if (ifMatch !== '*' && ifMatch !== etagOf(it)) {
+      return respond(412, { 'odata.error': { code: '-1, Microsoft.SharePoint.Client.ClientServiceException', message: { lang: 'de-DE', value: 'Die Version des Elements stimmt nicht überein.' } } });
+    }
+    const log = w as unknown as { __spMerges?: Array<{ list: string; id: number; ifMatch: string }> };
+    (log.__spMerges = log.__spMerges || []).push({ list: m[1], id: it.Id as number, ifMatch });
     Object.assign(it, json());
     return respond(204);
   }
   if (method === 'GET' && byId) {
     const it = list.items.filter(x => x.Id === Number(byId[1]))[0];
-    return it ? respond(200, it) : notFound('Das Element');
+    if (!it) {
+      return notFound('Das Element');
+    }
+    const etag = etagOf(it);
+    const accept = headers['Accept'] || headers['accept'] || '';
+    const r = respond(200, /minimalmetadata|verbose/i.test(accept) ? { ...it, 'odata.etag': etag } : it, { ETag: etag });
+    // Testhilfe: window.__spAfterItemGet(item, accept) ändert den Eintrag nach dem Lesen (z. B. Flow übernimmt gleichzeitig)
+    const after = (w as unknown as { __spAfterItemGet?: (x: Record<string, unknown>, accept: string) => void }).__spAfterItemGet;
+    if (after) {
+      after(it, accept);
+    }
+    return r;
   }
   if (method === 'GET' && /\/items\?/.test(u)) {
     // wie SharePoint: ab 5.000 Einträgen nur noch nach indizierten Spalten sortieren (ID immer) – sonst Schwellenwert-Fehler

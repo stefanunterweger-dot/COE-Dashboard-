@@ -136,8 +136,8 @@ export class MSGraphClientFactory {
 /** Ersatz für SPHttpClient (SharePoint-REST der eigenen Website). */
 export class SPHttpClient {
   public static configurations = { v1: {} };
-  public get(url: string, _config: unknown, _options?: unknown): Promise<HttpClientResponse> {
-    return mockSharePoint('GET', url);
+  public get(url: string, _config: unknown, options?: { headers?: { [k: string]: string } }): Promise<HttpClientResponse> {
+    return mockSharePoint('GET', url, undefined, options && options.headers);
   }
   public post(url: string, _config: unknown, options?: { body?: unknown; headers?: { [k: string]: string } }): Promise<HttpClientResponse> {
     return mockSharePoint('POST', url, options && options.body, options && options.headers);

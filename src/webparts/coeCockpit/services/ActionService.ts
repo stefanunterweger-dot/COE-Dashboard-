@@ -283,6 +283,43 @@ export class ActionService {
     }
   }
 
+  /**
+   * Offenen Auftrag zurückziehen („Abgelehnt“ mit Vermerk): nur, solange er „Angefordert“ ist und seit dem Lesen unverändert – der MERGE
+   * trägt das ETag des gelesenen Stands (IF-MATCH). Setzt der Flow ihn gleichzeitig auf „In Arbeit“, antwortet SharePoint mit 412 und es
+   * bleibt beim Stand des Flows. Kein zweiter Versuch. done = zurückgezogen; sonst status = aktueller Stand (undefined = nicht mehr in der Liste).
+   */
+  public async withdraw(id: number, result: string): Promise<{ done: boolean; status?: ActionStatus }> {
+    const res = await this._client.get(`${this._list}/items(${id})?$select=${SELECT}`, SPHttpClient.configurations.v1,
+      { headers: { ...JSON_HEADERS, 'Accept': 'application/json;odata=minimalmetadata' } });
+    if (res.status === 404) {
+      return { done: false };
+    }
+    if (!res.ok) {
+      throw new ActionError(await this._message(res), res.status);
+    }
+    const body = await res.json() as IListItem & { 'odata.etag'?: string };
+    const item = toItem(body);
+    if (item.status !== 'Angefordert') {
+      return { done: false, status: item.status };
+    }
+    const etag = body['odata.etag'] || (res.headers ? res.headers.get('ETag') : '') || '';
+    if (!etag) {
+      throw new ActionError('Der Stand des Auftrags (ETag) ist nicht lesbar – zurückziehen nicht möglich.', 0);
+    }
+    const upd = await this._client.post(`${this._list}/items(${id})`, SPHttpClient.configurations.v1, {
+      headers: { ...JSON_HEADERS, 'IF-MATCH': etag, 'X-HTTP-Method': 'MERGE' },
+      body: JSON.stringify({ Status: 'Abgelehnt', Result: result, CompletedAt: new Date().toISOString() })
+    });
+    if (upd.status === 412) {
+      const now = await this.get(id).catch(() => undefined);
+      return { done: false, status: now ? now.status : undefined };
+    }
+    if (!upd.ok) {
+      throw new ActionError(await this._message(upd), upd.status);
+    }
+    return { done: true };
+  }
+
   public async get(id: number): Promise<IActionItem | undefined> {
     const it = await this._get<IListItem>(`${this._list}/items(${id})?$select=${SELECT}`);
     return it ? toItem(it) : undefined;

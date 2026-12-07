@@ -2067,7 +2067,7 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
             onFold={design.kpiLayout === 'bar' ? () => { kpiFocusRef.current = 'fold'; setKpiFolded(true); } : undefined}
           />
         )}
-        {showKpis && !special && kpiFolded && design.kpiLayout === 'bar' && (
+        {showKpis && !special && kpiFolded && design.kpiLayout === 'bar' && tables.some(t => t.showInKpis !== false && !!t.logicalName) && (
           <KpiFoldedBar onUnfold={() => { kpiFocusRef.current = 'unfold'; setKpiFolded(false); }} />
         )}
         <section className={styles.tableCard} aria-label={activeTable.title}>
@@ -2556,9 +2556,8 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
               <span className={styles.metaText}>{dt.format(new Date(i.created))} · {i.requestedBy}</span>
               <span className={`${styles.actionHistoryStatus} ${i.status === 'Erledigt' ? styles.bulkOk : i.status === 'Fehler' || i.status === 'Abgelehnt' ? styles.bulkErr : styles.bulkInfo}`}>{i.status}</span>
             </div>
-            {(i.status === 'Angefordert' || i.status === 'In Arbeit') && (
-              <PendingRequestHint item={i} actions={actionService} by={props.currentUser.displayName} onChanged={refreshActions} />
-            )}
+            {/* für alle Einträge: lädt offene nach und hält die Rückmeldung nach „Auftrag zurückziehen“ sichtbar (auch wenn der Status dann endgültig ist) */}
+            <PendingRequestHint item={i} actions={actionService} by={props.currentUser.displayName} onChanged={refreshActions} />
           </React.Fragment>
         ))}
       </div>

@@ -150,6 +150,132 @@
             ]
           }
         },
+        "Auftrag_lesen": {
+          "type": "OpenApiConnection",
+          "inputs": {
+            "host": {
+              "connectionName": "shared_sharepointonline",
+              "operationId": "HttpRequest",
+              "apiId": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline"
+            },
+            "parameters": {
+              "dataset": "@parameters('CoE Cockpit – SharePoint-Website (coeck_CockpitSiteUrl)')",
+              "parameters/method": "GET",
+              "parameters/uri": "_api/web/@{if(equals(length(trim(parameters('CoE Cockpit – Name der Aktionsliste (coeck_ActionListName)'))), 36), concat('lists(guid''', trim(parameters('CoE Cockpit – Name der Aktionsliste (coeck_ActionListName)')), ''')'), concat('lists/getbytitle(''', replace(trim(parameters('CoE Cockpit – Name der Aktionsliste (coeck_ActionListName)')), '''', ''''''), ''')'))}/items(@{triggerOutputs()?['body/ID']})?$select=Status,Created",
+              "parameters/headers": {
+                "Accept": "application/json;odata=minimalmetadata",
+                "Content-Type": "application/json;odata=nometadata"
+              }
+            },
+            "authentication": "@parameters('$authentication')"
+          },
+          "runAfter": {
+            "Hinweis_init": [
+              "Succeeded"
+            ]
+          }
+        },
+        "Auftrag_offen": {
+          "type": "If",
+          "runAfter": {
+            "Auftrag_lesen": [
+              "Succeeded"
+            ]
+          },
+          "expression": {
+            "and": [
+              {
+                "or": [
+                  {
+                    "equals": [
+                      "@empty(body('Auftrag_lesen')?['Status'])",
+                      true
+                    ]
+                  },
+                  {
+                    "equals": [
+                      "@body('Auftrag_lesen')?['Status']",
+                      "Angefordert"
+                    ]
+                  }
+                ]
+              },
+              {
+                "greaterOrEquals": [
+                  "@ticks(body('Auftrag_lesen')?['Created'])",
+                  "@ticks(addMinutes(utcNow(), -30))"
+                ]
+              }
+            ]
+          },
+          "actions": {},
+          "else": {
+            "actions": {
+              "Zu_alt_ablehnen": {
+                "type": "If",
+                "expression": {
+                  "or": [
+                    {
+                      "equals": [
+                        "@empty(body('Auftrag_lesen')?['Status'])",
+                        true
+                      ]
+                    },
+                    {
+                      "equals": [
+                        "@body('Auftrag_lesen')?['Status']",
+                        "Angefordert"
+                      ]
+                    }
+                  ]
+                },
+                "actions": {
+                  "Status_zu_alt": {
+                    "type": "OpenApiConnection",
+                    "inputs": {
+                      "host": {
+                        "connectionName": "shared_sharepointonline",
+                        "operationId": "HttpRequest",
+                        "apiId": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline"
+                      },
+                      "parameters": {
+                        "dataset": "@parameters('CoE Cockpit – SharePoint-Website (coeck_CockpitSiteUrl)')",
+                        "parameters/method": "POST",
+                        "parameters/uri": "_api/web/@{if(equals(length(trim(parameters('CoE Cockpit – Name der Aktionsliste (coeck_ActionListName)'))), 36), concat('lists(guid''', trim(parameters('CoE Cockpit – Name der Aktionsliste (coeck_ActionListName)')), ''')'), concat('lists/getbytitle(''', replace(trim(parameters('CoE Cockpit – Name der Aktionsliste (coeck_ActionListName)')), '''', ''''''), ''')'))}/items(@{triggerOutputs()?['body/ID']})",
+                        "parameters/headers": {
+                          "Accept": "application/json;odata=nometadata",
+                          "Content-Type": "application/json;odata=nometadata",
+                          "IF-MATCH": "@{body('Auftrag_lesen')?['odata.etag']}",
+                          "X-HTTP-Method": "MERGE"
+                        },
+                        "parameters/body": "@{string(addProperty(addProperty(addProperty(json('{}'), 'Status', 'Abgelehnt'), 'Result', 'Nicht ausgeführt: Der Flow hat den Auftrag erst nach mehr als 30 Minuten abgeholt (war er aus bzw. ausgesetzt?). Das Cockpit hatte die Ressource schon wieder freigegeben – bei Bedarf im Cockpit neu anfordern.'), 'CompletedAt', utcNow()))}"
+                      },
+                      "authentication": "@parameters('$authentication')"
+                    }
+                  }
+                },
+                "else": {
+                  "actions": {}
+                },
+                "runAfter": {}
+              },
+              "Nicht_ausfuehren": {
+                "type": "Terminate",
+                "inputs": {
+                  "runStatus": "Cancelled"
+                },
+                "runAfter": {
+                  "Zu_alt_ablehnen": [
+                    "Succeeded",
+                    "Failed",
+                    "Skipped",
+                    "TimedOut"
+                  ]
+                }
+              }
+            }
+          }
+        },
         "Status_In_Arbeit": {
           "type": "OpenApiConnection",
           "inputs": {
@@ -165,7 +291,7 @@
               "parameters/headers": {
                 "Accept": "application/json;odata=nometadata",
                 "Content-Type": "application/json;odata=nometadata",
-                "IF-MATCH": "*",
+                "IF-MATCH": "@{body('Auftrag_lesen')?['odata.etag']}",
                 "X-HTTP-Method": "MERGE"
               },
               "parameters/body": "{\"Status\": \"In Arbeit\"}"
@@ -173,7 +299,7 @@
             "authentication": "@parameters('$authentication')"
           },
           "runAfter": {
-            "Hinweis_init": [
+            "Auftrag_offen": [
               "Succeeded"
             ]
           }
@@ -182,8 +308,7 @@
           "type": "Scope",
           "runAfter": {
             "Status_In_Arbeit": [
-              "Succeeded",
-              "Failed"
+              "Succeeded"
             ]
           },
           "actions": {
@@ -482,7 +607,6 @@
             "Ausfuehrung": [
               "Succeeded",
               "Failed",
-              "Skipped",
               "TimedOut"
             ]
           }

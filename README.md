@@ -31,7 +31,7 @@ protokolliert jede in einer SharePoint-Liste; nur „Solution löschen“ läuft
 | Tabellenansicht | Volltextsuche, Sortierung, Seitenumbruch, kompakte/normale Zeilenhöhe, Spaltenauswahl, CSV-Export für Excel. **Trefferzahl direkt neben dem Suchfeld**: „571 Einträge“, nach Suche/Filter hervorgehoben „9 von 571 Einträgen“. |
 | Betroffen ab Februar 2027 | Ab **Februar 2027** öffnen Apps in **Managed Environments** nur noch für Personen mit Premium-Lizenz (Power Apps Premium, Power Automate Premium oder Dynamics 365 Enterprise mit Power-Apps-Rechten) – auch Standard-Apps ([Microsoft](https://learn.microsoft.com/en-us/power-platform/admin/managed-environment-licensing)). Die Auswertung zeigt **alle Berechtigten** der Apps in Managed Environments – Besitzer, Mitbesitzer, Benutzer und Mitglieder freigegebener Gruppen (auch verschachtelt, über Microsoft Graph `transitiveMembers`) –, ihre **Lizenzen live über Microsoft Graph** und wer die Apps in den letzten 30 Tagen geöffnet hat (CoE-Audit-Log). Reiter Personen / Environments / Apps, Filter „Ohne Premium“, CSV-Export, Countdown. Environments mit Pay-as-you-go für Power Apps werden erkannt, wenn die Power Platform API freigegeben ist. Benötigt die Graph-Berechtigungen `User.Read.All` und `GroupMember.Read.All` (Skript `-Licenses`). **Pipelines:** Kachel „Ziel einer Pipeline“ und Spalte „Pipelines“ bei den Environments – Managed Environments, die **Ziel einer Pipeline** sind, können nicht auf „nicht verwaltet“ zurück (Microsoft verlangt Managed für Pipeline-Ziele); Entwicklungs-Environments und Pipelines-Hosts sind gekennzeichnet (Daten aus „Pipelines-Hosts“). |
 | Was ändert Microsoft? (live) | Start → „Was ändert Microsoft?“: Meldungen des **Microsoft 365 Message Centers** zur Power Platform (Power Apps, Power Automate, Copilot Studio, Dataverse, Power Pages, Power BI) live aus Microsoft Graph. Kacheln **Handlung nötig** (mit nächster Frist), **wichtige Änderungen**, **neu** (7 Tage); Filter nach Dienst, Sortierung nach Frist, Suche. Der Meldungstext wird in einem abgeschotteten Rahmen ohne Skripte angezeigt; Links ins Message Center und zur Roadmap. Berechtigung `ServiceMessage.Read.All` (Skript `-MessageCenter`); lesen dürfen u. a. Power Platform Administrator, Globaler Leser und „Leseberechtigter für Nachrichtencenter“. |
-| Verwaiste Ressourcen | Auswertungen → „Verwaiste Ressourcen“: Apps und Flows, deren Besitzer laut CoE nicht mehr im Unternehmen ist, und **nicht verwaltete Solutions**, deren Ersteller laut CoE ausgeschieden ist (Maker „Account Enabled“ = Nein) – nach ehemaligem Besitzer gruppiert, **Filter nach Environment**, Kacheln für aktive Flows, Einträge in Solutions und verwaiste Solutions. **Sammel-Aktionen** auf die Auswahl: **Neuen Besitzer zuweisen** (Apps: neuer Besitzer; Flows: neuer Mitbesitzer; setzt im CoE „verwaist“ zurück), **Deaktivieren** (Apps in Quarantäne, Flows ausschalten – Solutions lassen sich nicht deaktivieren) und **Löschen** (Apps und Flows direkt, nach denselben Regeln wie die Einzel-Aktion: nie Teil einer Solution, ggf. erst nach Quarantäne/Ausschalten; Solutions nur nicht verwaltete, als Auftrag an den Flow; Bestätigung mit „LÖSCHEN“). Einträge, für die eine Aktion nicht erlaubt ist, werden mit Grund übersprungen. Jede Aktion steht im Aktionsprotokoll. Nur für Mitglieder der Admin-Gruppe mit aktiver Rolle; max. 100 pro Durchlauf, Anhalten möglich; CSV-Export. |
+| Verwaiste Ressourcen | Auswertungen → „Verwaiste Ressourcen“: Apps und Flows, deren Besitzer laut CoE nicht mehr im Unternehmen ist, und **nicht verwaltete Solutions**, deren Ersteller laut CoE ausgeschieden ist (Maker „Account Enabled“ = Nein) – nach ehemaligem Besitzer gruppiert, **Filter nach Environment**, Kacheln für aktive Flows, Einträge in Solutions und verwaiste Solutions. Spalte „Zuletzt gestartet / gelaufen / geändert“: bei Flows der jüngere Wert aus **„Flow Last Run On“** (falls im CoE befüllt) und dem Änderungsdatum – der Tooltip sagt, welcher. **Sammel-Aktionen** auf die Auswahl: **Neuen Besitzer zuweisen** (Apps: neuer Besitzer; Flows: neuer Mitbesitzer; setzt im CoE „verwaist“ zurück), **Deaktivieren** (Apps in Quarantäne, Flows ausschalten – Solutions lassen sich nicht deaktivieren) und **Löschen** (Apps und Flows direkt, nach denselben Regeln wie die Einzel-Aktion: nie Teil einer Solution, ggf. erst nach Quarantäne/Ausschalten; Solutions nur nicht verwaltete, als Auftrag an den Flow; Bestätigung mit „LÖSCHEN“). Einträge, für die eine Aktion nicht erlaubt ist, werden mit Grund übersprungen. Jede Aktion steht im Aktionsprotokoll. Nur für Mitglieder der Admin-Gruppe mit aktiver Rolle; max. 100 pro Durchlauf, Anhalten möglich; CSV-Export. |
 | Verbindungen (live) | Inventar → **„Verbindungen“** (direkt hinter Connectors; in „Connectors“ der Knopf **„Nicht mehr genutzte Verbindungen“**): alle Verbindungen (Connections) eines Environments – oder aller Environments – **live** aus den Admin-Schnittstellen mit **Nutzungsprüfung**: Flows (jeder Flow einzeln), Apps (Connector-Ebene) und die Dataverse-Tabelle „Verbindungsreferenz“ (Solutions: Solution-Flows, Copilot Studio, AI Builder, Desktop-Flows). Kacheln: Nicht mehr genutzt, In Verwendung, Ungenutzt aber jung, Nicht prüfbar, Fehlerhaft. **Löschen** einzeln oder gesammelt (max. 100 je Durchlauf) – nur „nicht mehr genutzt“ (nirgends verwendet **und** älter als „Monate ohne Nutzung“, Standard 8), mit Grund und „LÖSCHEN“; unmittelbar vorher wird jedes Environment **frisch** geprüft. Was sich nicht sicher prüfen lässt, ist nie löschbar. Siehe [Verbindungen](#verbindungen-live--nicht-mehr-genutzte-finden-und-löschen). |
 | Solutions ohne gültigen Besitzer | Inventar → Solutions → **„Ohne gültigen Besitzer“**: Solutions ohne Ersteller, mit gelöschtem/deaktiviertem Ersteller oder ungültigem Besitzer, die seit **„Monate ohne Nutzung“** (Standard 8) nicht mehr genutzt wurden (Kacheln: ungenutzt, kürzlich genutzt, Nutzung unklar). **„Gesamt löschen“** (max. 25 je Lauf): Live-Vorschau im Ziel-Environment („wird gelöscht“, „bleibt“, „gesperrt“ mit Gründen; Ersteller live geprüft; Datenverlust je Solution eigens bestätigen), dann Löschen **inklusive Inhalt** – verwaltete per Deinstallation, nicht verwaltete Komponente für Komponente und zuletzt die Solution; danach frei gewordene Verbindungen nur, wenn sie nirgends sonst verwendet werden. Siehe [Solutions ohne gültigen Besitzer](#solutions-ohne-gültigen-besitzer-bereinigen). |
 | Lizenz-Optimierung | Lizenzen & Kapazität → „Lizenz-Optimierung“: Wer hat eine Power-Platform-Premium-Lizenz (Power Apps Premium, Power Automate Premium, Plan 2 …; live aus Microsoft Graph), nutzt sie aber nicht? Power Apps gilt als genutzt bei einem Start einer **Premium-App** im Zeitraum (CoE-Audit-Log, Lizenzklasse laut CoE), Power Automate bei einem **eingeschalteten eigenen Flow** (CoE). Zeitraum 30/60/90/180 Tage, Status ungenutzt/teilweise/genutzt, **mögliche Einsparung** pro Monat und Jahr mit anpassbaren Listenpreisen (im Browser gespeichert), CSV-Export. Näherung – vor dem Entziehen nachfragen. |
@@ -379,15 +379,18 @@ Person nach; klappt das nicht, steht ein Hinweis im Ergebnis – der nächste Co
 
 ### Flow „CoE Cockpit | Aktion ausführen“ (nur „Solution löschen“)
 
-Fertige, nicht verwaltete Lösung: [`flow/CoECockpitAktionen_1_2_0_0.zip`](flow/CoECockpitAktionen_1_2_0_0.zip)
+Fertige, nicht verwaltete Lösung: [`flow/CoECockpitAktionen_1_3_0_0.zip`](flow/CoECockpitAktionen_1_3_0_0.zip)
 (erzeugt mit [`flow/build-flow-solution.py`](flow/build-flow-solution.py); lesbare Definition: `flow/CoECockpit-Aktionausfuehren.definition.json`).
 
-Version 1.2.0.0 ist bereinigt: Sie enthält nur noch, was ein Dienstkonto mit Rechten im Environment braucht – **2 Verbindungsreferenzen**
-(SharePoint, Dataverse) statt 7. Power Apps for Admins, Power Automate for Admins, Power Automate Management, Power Platform for Admins V2 und
-Office 365 Users werden nicht mehr gebraucht.
+Die Lösung enthält nur, was ein Dienstkonto mit Rechten im Environment braucht – **2 Verbindungsreferenzen** (SharePoint, Dataverse; seit
+1.2.0.0 statt 7). **Neu in 1.3.0.0:** Der Flow liest den Auftrag vor dem Start **erneut** und führt ihn nur aus, wenn er noch „Angefordert“ ist
+(ein im Cockpit zurückgezogener Auftrag läuft also nicht mehr los) und **höchstens 30 Minuten alt** ist; „In Arbeit“ setzt er nur, wenn der Eintrag
+seit dem Lesen unverändert ist (ETag), und gelöscht wird nur, wenn das geklappt hat.
 
 **Ablauf:** Neuer Eintrag mit Status „Angefordert“ in „CoE Cockpit Aktionen“ (Auslösebedingung – direkt ausgeführte Aktionen stehen schon auf
-„In Arbeit“ und werden ignoriert) → Status „In Arbeit“ → prüfen, ob „Erstellt von“ Mitglied der SharePoint-Gruppe ist (sonst „Abgelehnt“) →
+„In Arbeit“ und werden ignoriert) → Eintrag neu lesen: nicht mehr „Angefordert“ (z. B. zurückgezogen) → Abbruch ohne Änderung; älter als
+30 Minuten (Flow war aus bzw. ausgesetzt) → „Abgelehnt“ mit Vermerk „Nicht ausgeführt …“ und Abbruch → Status „In Arbeit“ (nur wenn seit dem
+Lesen unverändert – sonst Abbruch) → prüfen, ob „Erstellt von“ Mitglied der SharePoint-Gruppe ist (sonst „Abgelehnt“) →
 Solution im Environment lesen (nur nicht verwaltet, keine System-Solution) → löschen (`DeleteRecordWithOrganization`) → CoE-Inventar
 „Solution Deleted“ + Datum → Status „Erledigt“, „Fehler“ oder „Abgelehnt“ zurückschreiben. Andere Aktionen lehnt der Flow mit dem Hinweis ab,
 das Webpart zu aktualisieren.
@@ -404,9 +407,11 @@ das Webpart zu aktualisieren.
    `Ensure-CoeCockpitLists.ps1` die Gruppe an, ist das schon so eingestellt; das Skript prüft und korrigiert es auch bei einer bestehenden Gruppe.
 5. Flow einschalten (falls er nach dem Import aus ist) und mit einer Test-Solution prüfen.
 
-**Update von Version 1.1.0.0:** Die neue ZIP einfach erneut importieren. Bei nicht verwalteten Lösungen entfernt der Import keine Bestandteile –
-die nicht mehr benötigten Verbindungsreferenzen (Power Apps for Admins, Power Automate for Admins, Power Automate Management, Power Platform for
-Admins V2, Office 365 Users) danach in der Lösung bzw. unter *Verbindungsreferenzen* löschen.
+**Update von Version 1.2.0.0:** Die neue ZIP erneut importieren (Verbindungen und Umgebungsvariablen bleiben) und danach prüfen, dass der Flow
+eingeschaltet ist. Erst ab 1.3.0.0 ist sicher, dass ein zurückgezogener oder über 30 Minuten alter Auftrag nicht mehr ausgeführt wird.
+**Update von Version 1.1.0.0:** Ebenso; bei nicht verwalteten Lösungen entfernt der Import keine Bestandteile – die nicht mehr benötigten
+Verbindungsreferenzen (Power Apps for Admins, Power Automate for Admins, Power Automate Management, Power Platform for Admins V2, Office 365
+Users) danach in der Lösung bzw. unter *Verbindungsreferenzen* löschen.
 
 **Hinweise:**
 - Mitgliedschaft wird direkt in der SharePoint-Gruppe geprüft; Personen, die nur über eine darin enthaltene Entra-Gruppe Mitglied sind, werden abgelehnt.
@@ -415,12 +420,14 @@ Admins V2, Office 365 Users) danach in der Lösung bzw. unter *Verbindungsrefere
   könnte einen Auftrag auch direkt in der Liste anlegen. Deshalb nur Admins in die Gruppe aufnehmen; der Versionsverlauf der Liste zeigt Änderungen.
 - Flow **vor der ersten Nutzung** von „Solution löschen“ importieren und einschalten. „Solution löschen“ löscht **nur genau diese eine Solution
   (den Container)** – Flows, Apps und Verbindungen bleiben im Environment (Default Solution).
-- **Auftrag bleibt auf „Angefordert“:** Der Flow hat ihn nicht übernommen (sein erster Schritt setzt „In Arbeit“) – es wurde nichts ausgeführt.
-  Das Panel der Ressource lädt den Stand alle 15 Sekunden nach; nach **3 Minuten** zeigt es die Prüfschritte (Flow eingeschaltet bzw. nicht
-  ausgesetzt? Ausführungsverlauf leer → Umgebungsvariablen „SharePoint-Website“/„Name der Aktionsliste“; fehlgeschlagen → meist fehlt dem
-  Dienstkonto „Bearbeiten“ auf der Liste) und **„Auftrag zurückziehen“**: setzt den Eintrag auf „Abgelehnt“ (Vermerk „Zurückgezogen von …“), nur
-  solange er noch „Angefordert“ ist – die Auslösebedingung des Flows übergeht ihn dann. Hat der Flow ihn inzwischen übernommen, bleibt er unverändert.
-  Ein Auftrag, den der Flow nicht innerhalb von 30 Minuten übernimmt, sperrt die Solution im Cockpit ohnehin nicht mehr.
+- **Auftrag bleibt auf „Angefordert“:** Der Flow hat ihn nicht übernommen. Ab Flow-Version 1.3.0.0 heißt das: Es wurde nichts ausgeführt
+  (gelöscht wird erst nach „In Arbeit“). Das Panel der Ressource lädt den Stand alle 15 Sekunden nach; nach **3 Minuten** zeigt es die
+  Prüfschritte (Flow eingeschaltet bzw. nicht ausgesetzt? Ausführungsverlauf leer → Umgebungsvariablen „SharePoint-Website“/„Name der
+  Aktionsliste“; fehlgeschlagen → meist fehlt dem Dienstkonto „Bearbeiten“ auf der Liste) und **„Auftrag zurückziehen“**: setzt den Eintrag auf
+  „Abgelehnt“ (Vermerk „Zurückgezogen von …“) – nur, wenn er noch „Angefordert“ und seit dem Lesen unverändert ist (ETag). Hat der Flow ihn
+  inzwischen übernommen, bleibt er unverändert und das Panel sagt das. Der Flow 1.3.0.0 liest den Auftrag vor dem Start erneut und führt einen
+  zurückgezogenen nicht aus (ältere Flow-Versionen prüften das nicht – deshalb auf 1.3.0.0 aktualisieren). Nach 30 Minuten ohne Übernahme gibt
+  das Cockpit die Solution wieder frei; holt der Flow einen so alten Auftrag doch noch ab, setzt er ihn auf „Abgelehnt“ statt ihn auszuführen.
 - Die Flow-Definition konnte hier nicht gegen einen echten Tenant getestet werden – bitte zuerst mit einer Test-Solution prüfen.
 
 ## Verbindungen (live) – nicht mehr genutzte finden und löschen
@@ -489,13 +496,28 @@ Besitzer ungültig. Ist ein gültiger Besitzer eingetragen, ist die Solution kei
 Anwendungsbenutzer**, gilt er als gültig – die Solution erscheint als „nicht bearbeitbar“. System-, Microsoft-, CDS-Default- und CoE-Solutions sind
 schon in der Abfrage ausgeschlossen; Solutions in Environments, die das CoE nicht (mehr) kennt, werden separat genannt und nicht gezählt.
 
-**Nutzung:** „ungenutzt“ heißt: seit **„Monate ohne Nutzung“** (Einstellung, Standard 8) wurden weder die Solution noch ihre Apps/Flows geändert und
-keine ihrer Apps gestartet. **„Nutzung unklar“** (nicht auswählbar), wenn ein Flow eingeschaltet ist, das CoE keine App-Starts erfasst, der
-Audit-Log-Abgleich veraltet ist (jüngster erfasster App-Start älter als 14 Tage), App-Starts erst seit kürzerer Zeit als der Frist erfasst werden oder
+**Nutzung:** „ungenutzt“ heißt: seit **„Monate ohne Nutzung“** (Einstellung, Standard 8) wurden weder die Solution noch ihre Apps/Flows geändert,
+keine ihrer Apps gestartet und keiner ihrer Flows ist gelaufen (laut **„Flow Last Run On“**, siehe unten). **„Nutzung unklar“** (nicht auswählbar),
+wenn ein Flow eingeschaltet ist und seine Läufe nicht sicher prüfbar sind, das CoE keine App-Starts erfasst, der Audit-Log-Abgleich veraltet ist (jüngster erfasster App-Start älter als 14 Tage), App-Starts erst seit kürzerer Zeit als der Frist erfasst werden oder
 eine verwaltete Solution laut CoE keine Apps/Flows enthält. Bei Model-driven Apps (das CoE erfasst ihre Starts nicht) prüft die Live-Vorschau über
 ihre Tabellen. Die CoE-Daten können bis zu ~7 Tage alt sein. Unter den Kacheln steht **„Nutzung unklar“ nach Grund** (Inhalt nicht lesbar, Flow
-eingeschaltet, App-Starts nicht bzw. zu kurz erfasst, verwaltet ohne Apps/Flows, kein Änderungsdatum) – so ist sichtbar, warum keine Solution als
-ungenutzt gilt.
+eingeschaltet und Spalte „Flow Last Run On“ fehlt bzw. nicht aktuell befüllt bzw. zu kurz lückenlos bzw. im Environment nicht befüllt, App-Starts
+nicht bzw. zu kurz erfasst, verwaltet ohne Apps/Flows, kein Änderungsdatum) – so ist sichtbar, warum keine Solution als ungenutzt gilt.
+
+**Flow-Läufe – Spalte „Flow Last Run On“ (seit 1.24.1):** Das CoE-Dataverse kennt die Läufe eines Flows nicht von sich aus. Befüllt euer Team in
+der CoE-Tabelle **Flow** (`admin_flow`) die Spalte **„Flow Last Run On“** (`admin_flowlastrunon`, Datum und Uhrzeit), nutzt das Cockpit sie als
+Nachweis: Ein Lauf innerhalb der Frist zählt als Nutzung („Flow „X“ gelaufen“, auch in „Zuletzt genutzt“), und ein **eingeschalteter** Flow, der
+seit der Frist nachweislich nicht gelaufen ist, macht die Solution nicht mehr automatisch „Nutzung unklar“. Damit ein fehlender Wert sicher „nicht
+gelaufen“ bedeutet, prüft das Cockpit die Befüllung (eine Handvoll Abfragen beim Laden, nur wenn eingeschaltete Flows vorkommen):
+- Spalte fehlt im CoE → wie bisher „Nutzung unklar“ (Grund „Spalte „Flow Last Run On“ fehlt im CoE“).
+- Jüngster Wert insgesamt älter als **14 Tage** → Hinweis „„Flow Last Run On“ veraltet …“, eingeschaltete Flows bleiben „Nutzung unklar“.
+- **Lückenlos befüllt?** Gleiche Abschnittsprüfung wie bei den App-Starts (7 bzw. 30 Tage); bei einer Lücke gilt die Befüllung erst ab danach.
+  Reicht das nicht über die Frist zurück → „Flow-Läufe zu kurz lückenlos erfasst“. Hinweis: Die Spalte hält nur den **letzten** Lauf je Flow –
+  ein häufig laufender Flow überschreibt ältere Werte; die Prüfung erkennt deshalb vor allem, ob die Befüllung (z. B. euer Flow) ausgefallen ist.
+- **Je Environment:** Gibt es im Environment seit der Frist keinen einzigen Wert, ist „Flow Last Run On“ dort vermutlich nicht befüllt →
+  „im Environment keine Flow-Läufe erfasst“, „Nutzung unklar“.
+- Ein eingeschalteter, laut Spalte nicht gelaufener Flow steht als Hinweis in der Zeile („Eingeschaltet: Flow „X“ – laut „Flow Last Run On“ seit …
+  nicht gelaufen“). Beim Löschen wird er zuerst ausgeschaltet.
 
 **Inhalt laut CoE (seit 1.24.1):** Apps und Flows je Solution kommen über die N:N-Beziehungen des CoE. Dataverse liefert diese bei Abfragen mehrerer
 Datensätze oft nur teilweise oder leer und daneben einen Folgelink (`<Beziehung>@odata.nextLink`). Das Cockpit folgt diesem Link (nur zum selben
@@ -524,7 +546,9 @@ werden – bitte neu laden.“
    - **Bleibt:** Komponenten, die auch in einer anderen Solution liegen (auch der „Common Data Services Default Solution“), nur angepasste/verwaltete,
      reine Verweise (z. B. Tabelle Konto) – und **alles, was zu einer bleibenden Tabelle gehört** (Spalten, Formulare, Ansichten, Schlüssel, auch an
      Systemtabellen), sowie der Wert einer bleibenden Umgebungsvariable.
-   - **Gesperrt** u. a.: Flow eingeschaltet, Daten kürzlich geändert, wird von außen verwendet, Beziehung legt eine Nachschlagespalte an einer bleibenden
+   - **Gesperrt** u. a.: Flow eingeschaltet und laut **„Flow Last Run On“** (live im CoE nachgelesen) innerhalb der Frist gelaufen bzw. nicht
+     prüfbar (Spalte fehlt/veraltet/Lücke, Flow im CoE für dieses Environment nicht erfasst oder als gelöscht markiert, Abfrage fehlgeschlagen) –
+     ist er nachweislich nicht gelaufen, steht er als Warnung in der Vorschau und wird beim Löschen zuerst ausgeschaltet; Daten kürzlich geändert, wird von außen verwendet, Beziehung legt eine Nachschlagespalte an einer bleibenden
      Tabelle an, **Sicherheitsrolle Benutzern/Teams zugewiesen** (auch Kopien in Geschäftsbereichen), Model-driven App arbeitet auf einer bleibenden
      Tabelle, Patch/Upgrade, über 300 Komponenten, Komponenten ohne prüfbare Nutzung (Plug-ins, Copilot-Agenten, eigene Connectors, Power Pages,
      KI-Modelle …) – **auch bei verwalteten Solutions**, **ausführbare Webressourcen** (HTML, JavaScript, XML, XAP, XSL, RESX – ihre Nutzung über

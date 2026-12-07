@@ -1,7 +1,9 @@
 import { DataverseService } from '../services/DataverseService';
 import { IRecord } from './ITableConfig';
 import { envSolutionId } from './actions';
-import { SYSTEM_SOLUTIONS } from './orphans';
+import { FLOW_LAST_RUN, SYSTEM_SOLUTIONS } from './orphans';
+
+export { FLOW_LAST_RUN };
 import { ICoeEnv, loadCoeEnvs, normEnv } from './pipelineHosts';
 import { INACTIVE_MONTH_OPTIONS, MAX_INACTIVE_MONTHS } from './settings';
 
@@ -53,7 +55,25 @@ export interface IMakerRef {
 }
 
 export interface ISolApp { id: string; name: string; modified: string; launched: string; modelDriven: boolean }
-export interface ISolFlow { id: string; name: string; modified: string; state: string }
+/** lastRun: „Flow Last Run On“ laut CoE (admin_flowlastrunon, vom Betrieb befüllt) – '' = nicht erfasst bzw. Spalte fehlt */
+export interface ISolFlow { id: string; name: string; modified: string; state: string; lastRun: string }
+
+/**
+ * Flow-Läufe laut CoE („Flow Last Run On“, admin_flowlastrunon – die Spalte befüllt ein eigener Ablauf, nicht das CoE Starter Kit selbst):
+ * ob und ab wann sie lückenlos erfasst sind. Ein eingeschalteter Flow ohne Lauf im Zeitraum gilt nur dann als ungenutzt, wenn die Spalte
+ * existiert, aktuell befüllt wird, seit Beginn des Zeitraums lückenlos erfasst ist und im Environment des Flows im Zeitraum Läufe erfasst sind.
+ */
+export interface IFlowRunsInfo {
+  /** gibt es die Spalte im CoE? */
+  column: boolean;
+  /** werden Flow-Läufe (aktuell) erfasst? undefined = nicht prüfbar bzw. nicht geprüft (keine Kandidaten mit eingeschaltetem Flow) */
+  tracked: boolean | undefined;
+  /** ab hier lückenlos erfasst (ältester erfasster Lauf bzw. Ende der jüngsten Lücke, ISO); '' = unbekannt */
+  since: string;
+  /** jüngster erfasster Lauf je Environment (CoE-ID, klein) – nur Environments mit eingeschalteten Flows; fehlt = keiner bzw. nicht lesbar */
+  envNewest: { [envCoeId: string]: string };
+}
+
 
 export interface ISolCandidate {
   /** Primärschlüssel im CoE */
@@ -106,11 +126,14 @@ export interface IUsageResult {
 }
 
 /** Gründe für „Nutzung unklar“ – in der Reihenfolge, in der evaluateUsage sie prüft */
-export type UnclearKind = 'content' | 'flowOn' | 'launches' | 'coverage' | 'managed' | 'nodate';
-export const UNCLEAR_ORDER: UnclearKind[] = ['content', 'flowOn', 'launches', 'coverage', 'managed', 'nodate'];
+export type UnclearKind = 'content' | 'flowOn' | 'runs' | 'runsCoverage' | 'runsEnv' | 'launches' | 'coverage' | 'managed' | 'nodate';
+export const UNCLEAR_ORDER: UnclearKind[] = ['content', 'flowOn', 'runs', 'runsCoverage', 'runsEnv', 'launches', 'coverage', 'managed', 'nodate'];
 export const UNCLEAR_LABEL: { [k in UnclearKind]: string } = {
   content: 'Inhalt laut CoE nicht (vollständig) lesbar',
-  flowOn: 'Flow eingeschaltet (Läufe erfasst das CoE nicht)',
+  flowOn: 'Flow eingeschaltet, Spalte „Flow Last Run On“ fehlt im CoE',
+  runs: 'Flow eingeschaltet, „Flow Last Run On“ nicht (aktuell) befüllt',
+  runsCoverage: 'Flow eingeschaltet, Flow-Läufe zu kurz lückenlos erfasst',
+  runsEnv: 'Flow eingeschaltet, im Environment keine Flow-Läufe erfasst',
   launches: 'App-Starts im CoE nicht (aktuell) erfasst',
   coverage: 'App-Starts zu kurz lückenlos erfasst',
   managed: 'verwaltet, ohne Apps/Flows laut CoE',
@@ -130,6 +153,8 @@ export interface ISolCleanupData {
   launchesTracked: boolean | undefined;
   /** ab hier sind App-Starts lückenlos erfasst (ältester erfasster Start bzw. Ende der jüngsten Audit-Log-Lücke, ISO); '' = unbekannt */
   launchesSince: string;
+  /** Flow-Läufe laut „Flow Last Run On“ (Spalte, Erfassung, Abdeckung je Environment) */
+  runs: IFlowRunsInfo;
   /** Solutions in Environments, die das CoE nicht (mehr) kennt – nicht in der Liste und nicht in den Kacheln */
   envMissing: number;
   envMissingNames: string[];
@@ -141,6 +166,10 @@ export interface ISolCleanupData {
 const str = (v: unknown): string => (v === null || v === undefined ? '' : String(v));
 /** Ist der jüngste erfasste App-Start älter, gilt die Audit-Log-Synchronisierung des CoE als veraltet */
 export const LAUNCH_STALE_DAYS = 14;
+/** Ist der jüngste erfasste Flow-Lauf („Flow Last Run On“) älter, gilt dessen Befüllung als veraltet */
+export const RUN_STALE_DAYS = 14;
+/** Eingeschaltet laut CoE (admin_flowstate) */
+export const flowStarted = (state: string): boolean => /^started$/i.test(state || '');
 /**
  * Abdeckungsprüfung der App-Starts: Abschnittslänge (Tage) in den jüngsten COVERAGE_FINE_MONTHS Monaten (größte wählbare Frist) bzw. davor,
  * und gleichzeitige Abfragen (nur $top=1). Kürzere Abschnitte erkennen auch Ausfälle, die über eine Abschnittsgrenze reichen.
@@ -251,7 +280,11 @@ const errText = (e: unknown): string => (e instanceof Error ? e.message : String
 /** Kandidaten aus dem CoE laden (wenige, gebündelte Abfragen – je Grund eine, dazu der Inhalt in Blöcken). */
 export async function loadSolutionCandidates(service: DataverseService, maxRecords: number, onProgress?: (text: string) => void): Promise<ISolCleanupData> {
   const warnings: string[] = [];
-  const [solAttrs, makerAttrs] = await Promise.all([service.getAttributes('admin_solution'), service.getAttributes('admin_maker')]);
+  let flowAttrsError = '';
+  const [solAttrs, makerAttrs, flowAttrs] = await Promise.all([service.getAttributes('admin_solution'), service.getAttributes('admin_maker'),
+    // nur für „Flow Last Run On“ – nicht lesbar = Spalte gilt als fehlend (eingeschaltete Flows bleiben „Nutzung unklar“)
+    service.getAttributes('admin_flow').catch((e: unknown) => { flowAttrsError = errText(e); return []; })]);
+  const runsColumn = flowAttrs.some(a => a.logicalName.toLowerCase() === FLOW_LAST_RUN);
   const solHas: { [n: string]: boolean } = {};
   solAttrs.forEach(a => { solHas[a.logicalName.toLowerCase()] = true; });
   const makerHas: { [n: string]: boolean } = {};
@@ -444,7 +477,7 @@ export async function loadSolutionCandidates(service: DataverseService, maxRecor
     const filter = chunk.map(c => `admin_solutionid eq ${c.coeId}`).join(' or ');
     const url = `admin_solutions?$select=admin_solutionid&$filter=${encodeURIComponent(filter)}`
       + '&$expand=admin_PPSolution_Apps($select=admin_appid,admin_displayname,admin_appmodifiedon,admin_applastlaunchedon,admin_powerappstype),'
-      + 'admin_PPSolution_Flow($select=admin_flowid,admin_displayname,admin_flowmodifiedon,admin_flowstate)';
+      + `admin_PPSolution_Flow($select=admin_flowid,admin_displayname,admin_flowmodifiedon,admin_flowstate${runsColumn ? `,${FLOW_LAST_RUN}` : ''})`;
     try {
       const res = await fetchPages(service, url, 5000);
       const rows: { [id: string]: IRecord } = {};
@@ -470,7 +503,8 @@ export async function loadSolutionCandidates(service: DataverseService, maxRecor
             launched: str(a.admin_applastlaunchedon), modelDriven: str(a.admin_powerappstype) === '597910001'
           }));
           c.flows = flows.rows.map(f => ({
-            id: str(f.admin_flowid).toLowerCase(), name: str(f.admin_displayname), modified: str(f.admin_flowmodifiedon), state: str(f.admin_flowstate)
+            id: str(f.admin_flowid).toLowerCase(), name: str(f.admin_displayname), modified: str(f.admin_flowmodifiedon), state: str(f.admin_flowstate),
+            lastRun: runsColumn ? str(f[FLOW_LAST_RUN]) : ''
           }));
         } catch (e) {
           c.contentProblem = `Inhalt laut CoE nicht vollständig lesbar: ${errText(e)}`;
@@ -485,64 +519,158 @@ export async function loadSolutionCandidates(service: DataverseService, maxRecor
     }
   });
 
-  // Werden App-Starts im CoE (aktuell) erfasst? Jüngster Start zeigt, ob die Audit-Log-Synchronisierung läuft, ältester, ab wann Starts bekannt sind
-  let launchesTracked: boolean | undefined;
-  let launchesSince = '';
-  try {
-    const probe = (dir: string): Promise<IPage> => service.raw<IPage>(`admin_apps?$select=admin_applastlaunchedon&$filter=${encodeURIComponent('admin_applastlaunchedon ne null')}`
-      + `&$orderby=${encodeURIComponent(`admin_applastlaunchedon ${dir}`)}&$top=1`, 1);
-    const [newest, oldest] = await Promise.all([probe('desc'), probe('asc')]);
-    const last = str(((newest.value || [])[0] || {}).admin_applastlaunchedon);
-    launchesSince = str(((oldest.value || [])[0] || {}).admin_applastlaunchedon);
-    if (!last || isNaN(Date.parse(last))) {
-      launchesTracked = false;
-      warnings.push('Das CoE erfasst keine App-Starts (Audit-Log-Synchronisierung aus?) – Solutions mit Apps gelten als „Nutzung unklar“.');
-    } else if (Date.now() - Date.parse(last) > LAUNCH_STALE_DAYS * 86400000) {
-      launchesTracked = false;
-      warnings.push(`Audit-Log-Sync veraltet: Der jüngste im CoE erfasste App-Start ist vom ${new Date(last).toLocaleDateString('de-AT', { day: '2-digit', month: '2-digit', year: 'numeric' })} `
-        + `(älter als ${LAUNCH_STALE_DAYS} Tage) – Solutions mit Apps gelten als „Nutzung unklar“.`);
-    } else {
-      launchesTracked = true;
-    }
-  } catch (e) {
-    launchesTracked = undefined;
-    warnings.push(`Ob das CoE App-Starts erfasst, ist nicht prüfbar – Solutions mit Apps gelten als „Nutzung unklar“: ${errText(e)}`);
+  // Erfassung prüfen – App-Starts (Audit-Log) und Flow-Läufe („Flow Last Run On“) gleichzeitig
+  const runsNeeded = items.some(c => !c.contentProblem && c.flows.some(f => flowStarted(f.state)));
+  if (onProgress) {
+    onProgress(runsNeeded ? 'Erfassung der App-Starts und Flow-Läufe wird geprüft …' : 'Erfassung der App-Starts wird geprüft …');
   }
-  // Lücken in der Erfassung (z. B. Audit-Log-Flow monatelang ausgefallen): App-Starts gelten erst ab dem Ende der jüngsten Lücke als bekannt
-  if (launchesTracked === true && launchesSince && !isNaN(Date.parse(launchesSince))) {
-    if (onProgress) {
-      onProgress('Erfassung der App-Starts wird geprüft …');
-    }
-    const cov = await launchCoverage(service, launchesSince);
-    if (cov.error) {
-      launchesTracked = undefined;
-      warnings.push(`Ob das CoE App-Starts lückenlos erfasst, ist nicht prüfbar – Solutions mit Apps gelten als „Nutzung unklar“: ${cov.error}`);
-    } else if (cov.safeFrom) {
-      launchesSince = cov.safeFrom;
-      warnings.push(`Audit-Log-Lücke: zwischen ${dayText(cov.gapStart)} und ${dayText(cov.gapEnd)} keine App-Starts erfasst – App-Starts gelten erst ab `
-        + `${dayText(cov.safeFrom)} als lückenlos. Solutions mit Apps, deren Frist in diese Zeit reicht, gelten als „Nutzung unklar“.`);
-    }
-  }
+  const [launches, runs] = await Promise.all([
+    launchTracking(service),
+    runsNeeded ? runTracking(service, runsColumn, flowAttrsError, items) : Promise.resolve({ info: { column: runsColumn, tracked: undefined, since: '', envNewest: {} } as IFlowRunsInfo, warnings: [] as string[] })
+  ]);
+  launches.warnings.concat(runs.warnings).forEach(w => warnings.push(w));
   return {
-    items, hidden, hiddenNames, ownerOverrides, warnings, truncated, launchesTracked, launchesSince, envMissing, envMissingNames, ownerColumn, loadedAt: new Date()
+    items, hidden, hiddenNames, ownerOverrides, warnings, truncated, launchesTracked: launches.tracked, launchesSince: launches.since, runs: runs.info,
+    envMissing, envMissingNames, ownerColumn, loadedAt: new Date()
   };
 }
 
 const dayText = (iso: string): string => new Date(iso).toLocaleDateString('de-AT', { day: '2-digit', month: '2-digit', year: 'numeric' });
 
+/** Jüngster und ältester Wert einer Datumsspalte (nur Zeilen mit Wert) */
+async function newestOldest(service: DataverseService, entitySet: string, field: string): Promise<{ newest: string; oldest: string }> {
+  const probe = (dir: string): Promise<IPage> => service.raw<IPage>(`${entitySet}?$select=${field}&$filter=${encodeURIComponent(`${field} ne null`)}`
+    + `&$orderby=${encodeURIComponent(`${field} ${dir}`)}&$top=1`, 1);
+  const [newest, oldest] = await Promise.all([probe('desc'), probe('asc')]);
+  return { newest: str(((newest.value || [])[0] || {})[field]), oldest: str(((oldest.value || [])[0] || {})[field]) };
+}
+
 /**
- * Abdeckung der App-Starts im CoE: von max(ältester Start, heute − größte zulässige Frist) bis heute − COVERAGE_END_DAYS in Abschnitten
+ * Werden App-Starts im CoE (aktuell) erfasst? Jüngster Start zeigt, ob die Audit-Log-Synchronisierung läuft, ältester, ab wann Starts bekannt sind;
+ * Lücken in der Erfassung (z. B. Audit-Log-Flow monatelang ausgefallen): App-Starts gelten erst ab dem Ende der jüngsten Lücke als bekannt.
+ */
+async function launchTracking(service: DataverseService): Promise<{ tracked: boolean | undefined; since: string; warnings: string[] }> {
+  const warnings: string[] = [];
+  let tracked: boolean | undefined;
+  let since = '';
+  try {
+    const p = await newestOldest(service, 'admin_apps', 'admin_applastlaunchedon');
+    since = p.oldest;
+    if (!p.newest || isNaN(Date.parse(p.newest))) {
+      tracked = false;
+      warnings.push('Das CoE erfasst keine App-Starts (Audit-Log-Synchronisierung aus?) – Solutions mit Apps gelten als „Nutzung unklar“.');
+    } else if (Date.now() - Date.parse(p.newest) > LAUNCH_STALE_DAYS * DAY_MS) {
+      tracked = false;
+      warnings.push(`Audit-Log-Sync veraltet: Der jüngste im CoE erfasste App-Start ist vom ${dayText(p.newest)} `
+        + `(älter als ${LAUNCH_STALE_DAYS} Tage) – Solutions mit Apps gelten als „Nutzung unklar“.`);
+    } else {
+      tracked = true;
+    }
+  } catch (e) {
+    tracked = undefined;
+    warnings.push(`Ob das CoE App-Starts erfasst, ist nicht prüfbar – Solutions mit Apps gelten als „Nutzung unklar“: ${errText(e)}`);
+  }
+  if (tracked === true && since && !isNaN(Date.parse(since))) {
+    const cov = await coverage(service, 'admin_apps', 'admin_appid', 'admin_applastlaunchedon', since);
+    if (cov.error) {
+      tracked = undefined;
+      warnings.push(`Ob das CoE App-Starts lückenlos erfasst, ist nicht prüfbar – Solutions mit Apps gelten als „Nutzung unklar“: ${cov.error}`);
+    } else if (cov.safeFrom) {
+      since = cov.safeFrom;
+      warnings.push(`Audit-Log-Lücke: zwischen ${dayText(cov.gapStart)} und ${dayText(cov.gapEnd)} keine App-Starts erfasst – App-Starts gelten erst ab `
+        + `${dayText(cov.safeFrom)} als lückenlos. Solutions mit Apps, deren Frist in diese Zeit reicht, gelten als „Nutzung unklar“.`);
+    }
+  }
+  return { tracked, since, warnings };
+}
+
+/**
+ * Flow-Läufe laut „Flow Last Run On“ – wie die App-Starts: jüngster Wert (wird die Spalte aktuell befüllt?), ältester (ab wann), Lücken
+ * (Abschnitte ohne Wert) und dazu je Environment mit eingeschalteten Flows der jüngste erfasste Lauf (wird die Spalte dort befüllt?).
+ * Nur nötig, wenn ein Kandidat einen eingeschalteten Flow enthält.
+ */
+async function runTracking(service: DataverseService, column: boolean, attrsError: string, items: ISolCandidate[]): Promise<{ info: IFlowRunsInfo; warnings: string[] }> {
+  const warnings: string[] = [];
+  const info: IFlowRunsInfo = { column, tracked: undefined, since: '', envNewest: {} };
+  if (!column) {
+    warnings.push(attrsError
+      ? `Spalten der CoE-Tabelle „Flow“ nicht lesbar – eingeschaltete Flows gelten als „Nutzung unklar“: ${attrsError}`
+      : 'Die CoE-Spalte „Flow Last Run On“ (admin_flowlastrunon) fehlt – eingeschaltete Flows gelten als „Nutzung unklar“.');
+    return { info, warnings };
+  }
+  try {
+    const p = await newestOldest(service, 'admin_flows', FLOW_LAST_RUN);
+    info.since = p.oldest;
+    if (!p.newest || isNaN(Date.parse(p.newest))) {
+      info.tracked = false;
+      warnings.push('„Flow Last Run On“ ist im CoE leer – eingeschaltete Flows gelten als „Nutzung unklar“.');
+    } else if (Date.now() - Date.parse(p.newest) > RUN_STALE_DAYS * DAY_MS) {
+      info.tracked = false;
+      warnings.push(`„Flow Last Run On“ veraltet: Der jüngste erfasste Flow-Lauf ist vom ${dayText(p.newest)} (älter als ${RUN_STALE_DAYS} Tage) – `
+        + 'eingeschaltete Flows gelten als „Nutzung unklar“.');
+    } else {
+      info.tracked = true;
+    }
+  } catch (e) {
+    warnings.push(`Ob das CoE Flow-Läufe („Flow Last Run On“) erfasst, ist nicht prüfbar – eingeschaltete Flows gelten als „Nutzung unklar“: ${errText(e)}`);
+    return { info, warnings };
+  }
+  if (info.tracked !== true || !info.since || isNaN(Date.parse(info.since))) {
+    return { info, warnings };
+  }
+  const envIds: string[] = [];
+  items.forEach(c => {
+    if (!c.contentProblem && c.flows.some(f => flowStarted(f.state)) && GUID_RE.test(c.envCoeId) && envIds.indexOf(c.envCoeId) < 0) {
+      envIds.push(c.envCoeId);
+    }
+  });
+  let envErrors = 0;
+  let envError = '';
+  const [cov] = await Promise.all([
+    coverage(service, 'admin_flows', 'admin_flowid', FLOW_LAST_RUN, info.since),
+    pool(envIds, COVERAGE_POOL, async env => {
+      try {
+        const filter = `_admin_flowenvironment_value eq ${env} and ${FLOW_LAST_RUN} ne null`;
+        const page = await service.raw<IPage>(`admin_flows?$select=${FLOW_LAST_RUN}&$filter=${encodeURIComponent(filter)}`
+          + `&$orderby=${encodeURIComponent(`${FLOW_LAST_RUN} desc`)}&$top=1`, 1);
+        const v = str(((page.value || [])[0] || {})[FLOW_LAST_RUN]);
+        if (v && !isNaN(Date.parse(v))) {
+          info.envNewest[env] = v;
+        }
+      } catch (e) {
+        envErrors++;
+        envError = envError || errText(e);
+      }
+    })
+  ]);
+  if (cov.error) {
+    info.tracked = undefined;
+    warnings.push(`Ob das CoE Flow-Läufe lückenlos erfasst, ist nicht prüfbar – eingeschaltete Flows gelten als „Nutzung unklar“: ${cov.error}`);
+  } else if (cov.safeFrom) {
+    info.since = cov.safeFrom;
+    warnings.push(`Lücke bei „Flow Last Run On“: zwischen ${dayText(cov.gapStart)} und ${dayText(cov.gapEnd)} keine Flow-Läufe erfasst – Flow-Läufe gelten erst ab `
+      + `${dayText(cov.safeFrom)} als lückenlos. Solutions mit eingeschalteten Flows, deren Frist in diese Zeit reicht, gelten als „Nutzung unklar“.`);
+  }
+  if (envErrors) {
+    warnings.push(`Jüngster Flow-Lauf für ${envErrors} Environment(s) nicht lesbar – eingeschaltete Flows dort gelten als „Nutzung unklar“: ${envError}`);
+  }
+  return { info, warnings };
+}
+
+/**
+ * Abdeckung einer „zuletzt …“-Datumsspalte im CoE (App-Starts, Flow-Läufe): von max(ältester Wert, heute − größte zulässige Frist) bis heute − COVERAGE_END_DAYS in Abschnitten
  * zu 7 Tagen für die jüngsten 24 Monate (größte wählbare Frist), davor zu 30 Tagen (rückwärts ab dem jüngsten Ende gebildet; ein Rest am
  * Anfang, kürzer als sein Abschnitt, wird mit dem nächsten zusammengelegt, damit kein sehr kurzer Abschnitt eine scheinbare Lücke meldet)
- * je eine Abfrage „gibt es eine App mit letztem Start in diesem Abschnitt?“. Leere Abschnitte = Lücke. Ergebnis ist die jüngste Lücke:
+ * je eine Abfrage „gibt es eine Zeile mit einem Wert in diesem Abschnitt?“. Leere Abschnitte = Lücke. Ergebnis ist die jüngste Lücke:
  * gapStart/gapEnd = die leeren Abschnitte (für den Hinweis), safeFrom = Ende des ersten belegten Abschnitts danach – die Lücke kann bis in
  * diesen Abschnitt hineinreichen, erst danach ist die Erfassung sicher lückenlos.
  * Grenze: erkannt wird nur ein Ausfall, der mindestens einen ganzen Abschnitt leer lässt – in den jüngsten 24 Monaten Ausfälle unter etwa
  * zwei Wochen nicht sicher, davor unter etwa zwei Monaten; die letzten zwei Tage werden nicht geprüft (in sehr kleinen Tenants kann
- * umgekehrt eine ruhige Woche als Lücke erscheinen; das macht Solutions mit Apps nur „Nutzung unklar“).
+ * umgekehrt eine ruhige Woche als Lücke erscheinen; das macht Solutions mit Apps bzw. eingeschalteten Flows nur „Nutzung unklar“).
  * Unabhängig von der eingestellten Frist (kein Neuladen bei geänderter Frist). Eine nicht lesbare Abfrage → error (nicht prüfbar).
  */
-async function launchCoverage(service: DataverseService, since: string, now: Date = new Date()): Promise<{ gapStart: string; gapEnd: string; safeFrom: string; error: string }> {
+async function coverage(service: DataverseService, entitySet: string, idField: string, field: string, since: string, now: Date = new Date())
+  : Promise<{ gapStart: string; gapEnd: string; safeFrom: string; error: string }> {
   const none = { gapStart: '', gapEnd: '', safeFrom: '', error: '' };
   const from = Math.max(Date.parse(since), usageCutoff(MAX_INACTIVE_MONTHS, now).getTime());
   const to = now.getTime() - COVERAGE_END_DAYS * DAY_MS;
@@ -565,8 +693,8 @@ async function launchCoverage(service: DataverseService, since: string, now: Dat
       return;
     }
     try {
-      const filter = `admin_applastlaunchedon ge ${new Date(s.a).toISOString()} and admin_applastlaunchedon lt ${new Date(s.b).toISOString()}`;
-      const page = await service.raw<IPage>(`admin_apps?$select=admin_appid&$filter=${encodeURIComponent(filter)}&$top=1`, 1);
+      const filter = `${field} ge ${new Date(s.a).toISOString()} and ${field} lt ${new Date(s.b).toISOString()}`;
+      const page = await service.raw<IPage>(`${entitySet}?$select=${idField}&$filter=${encodeURIComponent(filter)}&$top=1`, 1);
       s.empty = !(page.value || []).length;
     } catch (e) {
       error = errText(e);
@@ -594,12 +722,15 @@ async function launchCoverage(service: DataverseService, since: string, now: Dat
 const later = (a: string, b: string): boolean => !!a && (!b || Date.parse(a) > Date.parse(b));
 
 /**
- * Nutzung einschätzen (aus dem CoE): zuletzt genutzt = jüngstes von Solution geändert/installiert, App geändert/gestartet, Flow geändert.
- * Kürzlich genutzt schlägt alles; sonst „unklar“, wenn ein Flow eingeschaltet ist, App-Starts nicht (aktuell bzw. nicht lange genug)
- * erfasst werden, der Inhalt nicht lesbar ist, eine verwaltete Solution laut CoE weder Apps noch Flows enthält oder kein Datum vorliegt;
+ * Nutzung einschätzen (aus dem CoE): zuletzt genutzt = jüngstes von Solution geändert/installiert, App geändert/gestartet, Flow geändert/gelaufen
+ * („Flow Last Run On“). Kürzlich genutzt schlägt alles; sonst „unklar“, wenn der Inhalt nicht lesbar ist, ein eingeschalteter Flow nicht
+ * belegbar ruht (Spalte fehlt, nicht aktuell bzw. nicht lange genug lückenlos befüllt, im Environment keine Läufe erfasst), App-Starts nicht
+ * (aktuell bzw. nicht lange genug) erfasst werden, eine verwaltete Solution laut CoE weder Apps noch Flows enthält oder kein Datum vorliegt;
  * sonst „ungenutzt“. Model-driven Apps: Starts erfasst das CoE nicht – ihre Nutzung prüft die Live-Vorschau über ihre Tabellen (Hinweis).
+ * runs fehlt = Flow-Läufe unbekannt (eingeschaltete Flows → „unklar“ wie vor 1.24.1).
  */
-export function evaluateUsage(c: ISolCandidate, months: number, launchesTracked: boolean | undefined, now: Date = new Date(), launchesSince: string = ''): IUsageResult {
+export function evaluateUsage(c: ISolCandidate, months: number, launchesTracked: boolean | undefined, now: Date = new Date(), launchesSince: string = '',
+  runs?: IFlowRunsInfo): IUsageResult {
   const cut = usageCutoff(months, now).getTime();
   let last = '';
   let what = '';
@@ -618,24 +749,29 @@ export function evaluateUsage(c: ISolCandidate, months: number, launchesTracked:
     consider(a.modified, `App „${a.name}“ geändert`);
     consider(a.launched, `App „${a.name}“ gestartet`);
   });
-  c.flows.forEach(f => consider(f.modified, `Flow „${f.name}“ geändert`));
+  c.flows.forEach(f => {
+    consider(f.modified, `Flow „${f.name}“ geändert`);
+    consider(f.lastRun, `Flow „${f.name}“ gelaufen`);
+  });
   const fmt = (iso: string): string => new Date(iso).toLocaleDateString('de-AT', { day: '2-digit', month: '2-digit', year: 'numeric' });
   const day = last ? fmt(last) : '';
-  const hint = c.apps.some(a => a.modelDriven) ? 'Nutzung der Model-driven App wird in der Live-Vorschau über ihre Tabellen geprüft.' : undefined;
+  const hints: string[] = c.apps.some(a => a.modelDriven) ? ['Nutzung der Model-driven App wird in der Live-Vorschau über ihre Tabellen geprüft.'] : [];
+  const hintOf = (): string | undefined => (hints.length ? hints.join(' ') : undefined);
   if (last && Date.parse(last) >= cut) {
-    return { usage: 'recent', text: `Zuletzt genutzt am ${day} (${what})`, lastUsed: last, lastWhat: what, hint };
+    return { usage: 'recent', text: `Zuletzt genutzt am ${day} (${what})`, lastUsed: last, lastWhat: what, hint: hintOf() };
   }
   const canvas = c.apps.some(a => !a.modelDriven);
   const sinceOk = !!launchesSince && !isNaN(Date.parse(launchesSince)) && Date.parse(launchesSince) <= cut;
-  const on = c.flows.filter(f => /^started$/i.test(f.state))[0];
+  const on = c.flows.filter(f => flowStarted(f.state));
+  const flowIssue = on.length ? runsIssue(on[0].name, runs, c.envCoeId, cut, months, fmt) : undefined;
   let unclear = '';
   let kind: UnclearKind | undefined;
   if (c.contentProblem) {
     unclear = c.contentProblem;
     kind = 'content';
-  } else if (on) {
-    unclear = `Flow „${on.name}“ ist eingeschaltet – Läufe erfasst das CoE nicht.`;
-    kind = 'flowOn';
+  } else if (flowIssue) {
+    unclear = flowIssue.text;
+    kind = flowIssue.kind;
   } else if (canvas && launchesTracked !== true) {
     unclear = 'App-Starts werden im CoE nicht (aktuell) erfasst.';
     kind = 'launches';
@@ -650,9 +786,44 @@ export function evaluateUsage(c: ISolCandidate, months: number, launchesTracked:
     kind = 'nodate';
   }
   if (unclear) {
-    return { usage: 'unclear', text: `Nutzung unklar: ${unclear}`, lastUsed: last, lastWhat: what, hint, unclearKind: kind };
+    return { usage: 'unclear', text: `Nutzung unklar: ${unclear}`, lastUsed: last, lastWhat: what, hint: hintOf(), unclearKind: kind };
   }
-  return { usage: 'unused', text: `Seit > ${months} Monaten ungenutzt (zuletzt ${day}: ${what})`, lastUsed: last, lastWhat: what, hint };
+  if (on.length) {
+    const names = on.slice(0, 3).map(f => `„${f.name}“`).join(', ') + (on.length > 3 ? ` und ${on.length - 3} weitere` : '');
+    const ran = on.filter(f => f.lastRun && !isNaN(Date.parse(f.lastRun))).map(f => f.lastRun).sort().slice(-1)[0];
+    hints.push(`Eingeschaltet: ${on.length === 1 ? 'Flow' : 'Flows'} ${names} – laut „Flow Last Run On“ seit ${fmt(new Date(cut).toISOString())} nicht gelaufen`
+      + `${ran ? ` (zuletzt ${fmt(ran)})` : ''}. Die Live-Vorschau prüft das erneut; beim Löschen werden sie zuerst ausgeschaltet.`);
+  }
+  return { usage: 'unused', text: `Seit > ${months} Monaten ungenutzt (zuletzt ${day}: ${what})`, lastUsed: last, lastWhat: what, hint: hintOf() };
+}
+
+/**
+ * Warum ein eingeschalteter Flow ohne Lauf im Zeitraum trotzdem „Nutzung unklar“ ist – undefined = Ruhe belegt („Flow Last Run On“ vorhanden,
+ * aktuell und seit Beginn des Zeitraums lückenlos befüllt, im Environment Läufe im Zeitraum erfasst). Auch für die Live-Vorschau (solutionPurge).
+ */
+export function runsIssue(flowName: string, runs: IFlowRunsInfo | undefined, envCoeId: string, cut: number, months: number,
+  fmt: (iso: string) => string = dayText): { kind: UnclearKind; text: string } | undefined {
+  const f = `Flow „${flowName}“ ist eingeschaltet`;
+  if (!runs || !runs.column) {
+    return { kind: 'flowOn', text: `${f} – Läufe erfasst das CoE nicht (Spalte „Flow Last Run On“ fehlt).` };
+  }
+  if (runs.tracked !== true) {
+    return { kind: 'runs', text: `${f} – „Flow Last Run On“ wird im CoE nicht (aktuell) befüllt bzw. ist nicht prüfbar.` };
+  }
+  if (!runs.since || isNaN(Date.parse(runs.since)) || Date.parse(runs.since) > cut) {
+    return {
+      kind: 'runsCoverage',
+      text: `${f} – Flow-Läufe erst seit ${runs.since && !isNaN(Date.parse(runs.since)) ? fmt(runs.since) : 'unbekannt'} lückenlos erfasst – kürzer als ${months} Monate.`
+    };
+  }
+  const newest = runs.envNewest[(envCoeId || '').toLowerCase()];
+  if (!newest || isNaN(Date.parse(newest)) || Date.parse(newest) < cut) {
+    return {
+      kind: 'runsEnv',
+      text: `${f} – im Environment sind seit ${fmt(new Date(cut).toISOString())} keine Flow-Läufe erfasst (wird „Flow Last Run On“ dort befüllt?).`
+    };
+  }
+  return undefined;
 }
 
 /** Anzeige des Erstellers: Name/UPN bzw. „ehemals …“ / „unbekannt“ */

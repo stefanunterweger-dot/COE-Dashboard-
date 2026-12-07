@@ -4,7 +4,7 @@ import { adminRequest, DirectActionError, POWERAPPS_RESOURCE } from '../services
 import { IRunDeps, runLoggedAction } from '../services/actionRunner';
 import { IRecord } from './ITableConfig';
 import { connectionDeleteRequest, IConnVerdict, verifyConnections } from './connections';
-import { ACTIVE_SOLUTION_ID, DEFAULT_SOLUTION_ID, ISolCandidate, protectedSolution, usageCutoff } from './solutionCleanup';
+import { ACTIVE_SOLUTION_ID, DEFAULT_SOLUTION_ID, FLOW_LAST_RUN, IFlowRunsInfo, ISolCandidate, protectedSolution, runsIssue, usageCutoff } from './solutionCleanup';
 
 /**
  * „Solution gesamt löschen (inkl. Inhalt)“ – Live-Vorschau und Ausführung im Webpart mit dem delegierten Token der angemeldeten Person
@@ -164,6 +164,8 @@ export interface IPurgeContext {
   launchesTracked: boolean | undefined;
   /** Ab wann das CoE App-Starts erfasst (ältester erfasster Start, ISO; '' = unbekannt) */
   launchesSince?: string;
+  /** Flow-Läufe laut „Flow Last Run On“ (fehlt = unbekannt: eingeschaltete Flows sperren) */
+  runs?: IFlowRunsInfo;
   /** Dataverse-Dienst je Environment-URL */
   env: (url: string) => DataverseService;
 }
@@ -914,7 +916,7 @@ async function buildPlan(ctx: IPurgeContext, c: ISolCandidate, plan: IPurgePlan,
 
   // 8. Nutzung live: Flows, Apps (App-Starts laut CoE), Datenstand eigener Tabellen, Rollen-Zuweisungen, Model-driven Apps
   step('Nutzung live prüfen …');
-  await usageChecks(ctx, svc, final, recent, block);
+  await usageChecks(ctx, svc, c, final, recent, block, warn);
   await roleChecks(svc, final.filter(x => x.kind === 'role'), block);
   const deletedTableIds: { [metadataId: string]: boolean } = {};
   final.filter(x => x.kind === 'table').forEach(x => { deletedTableIds[x.objectId] = true; });
@@ -1022,15 +1024,19 @@ function finishHash(plan: IPurgePlan, comps: IComp[], creatorSig: string): void 
     + `#${creatorSig}#${keeps}#${loss}`);
 }
 
-/** Nutzung live: eingeschaltete/kürzlich geänderte Flows, App-Starts laut CoE, Datenstand der Tabellen, die gelöscht werden */
-async function usageChecks(ctx: IPurgeContext, svc: DataverseService, list: IComp[], recent: (iso: string) => boolean, block: (t: string) => void): Promise<void> {
-  list.filter(x => x.kind === 'flow').forEach(x => {
-    if (x.on) {
-      block(`${x.typeName} „${x.name}“ ist eingeschaltet – Läufe sind nicht prüfbar.`);
-    } else if (recent(x.modified || '')) {
+/**
+ * Nutzung live: kürzlich geänderte Flows, eingeschaltete Flows (Läufe laut „Flow Last Run On“ im CoE), App-Starts laut CoE, Datenstand der
+ * Tabellen, die gelöscht werden
+ */
+async function usageChecks(ctx: IPurgeContext, svc: DataverseService, c: ISolCandidate, list: IComp[], recent: (iso: string) => boolean,
+  block: (t: string) => void, warn: (t: string) => void): Promise<void> {
+  const flows = list.filter(x => x.kind === 'flow');
+  flows.forEach(x => {
+    if (recent(x.modified || '')) {
       block(`${x.typeName} „${x.name}“ wurde am ${day(x.modified || '')} geändert.`);
     }
   });
+  await runChecks(ctx, c, flows.filter(x => x.on && !recent(x.modified || '')), recent, block, warn);
   const apps = list.filter(x => x.kind === 'canvas');
   if (apps.length) {
     const since = ctx.launchesSince || '';
@@ -1078,6 +1084,58 @@ async function usageChecks(ctx: IPurgeContext, svc: DataverseService, list: ICom
       block(`Datenstand der Tabelle „${x.name}“ nicht prüfbar: ${errText(e)}`);
     }
   });
+}
+
+/**
+ * Eingeschaltete Flows: Nur Cloud-Flows (Kategorie 5) lassen sich über „Flow Last Run On“ im CoE belegen – und nur, wenn die Spalte aktuell und
+ * seit Beginn des Zeitraums lückenlos befüllt ist und im Environment Läufe im Zeitraum erfasst sind (runsIssue, wie die Bereinigungsliste).
+ * Je Flow die CoE-Zeile desselben Environments (workflowid = admin_flowid): fehlt sie, lief der Flow im Zeitraum oder ist sie nicht lesbar → sperren.
+ * Sonst Hinweis: Das Löschen schaltet den Flow zuerst aus (nicht verwaltet) bzw. die Deinstallation entfernt ihn.
+ */
+async function runChecks(ctx: IPurgeContext, c: ISolCandidate, on: IComp[], recent: (iso: string) => boolean, block: (t: string) => void,
+  warn: (t: string) => void): Promise<void> {
+  if (!on.length) {
+    return;
+  }
+  const cut = usageCutoff(ctx.months).getTime();
+  const envCoeId = (c.envCoeId || '').toLowerCase();
+  const cloud: IComp[] = [];
+  on.forEach(x => {
+    if (x.category !== 5 || !GUID_RE.test(x.objectId)) {
+      block(`${x.typeName} „${x.name}“ ist eingeschaltet – Läufe sind nicht prüfbar.`);
+      return;
+    }
+    const issue = GUID_RE.test(envCoeId) ? runsIssue(x.name, ctx.runs, envCoeId, cut, ctx.months, day) : { text: `Flow „${x.name}“ ist eingeschaltet – Environment im CoE unbekannt.` };
+    if (issue) {
+      block(`${issue.text.replace(/^Flow /, `${x.typeName} `)} Läufe sind nicht prüfbar.`);
+      return;
+    }
+    cloud.push(x);
+  });
+  for (const part of chunks(cloud, 25)) {
+    try {
+      const filter = `(${part.map(x => `admin_flowid eq ${x.objectId}`).join(' or ')}) and _admin_flowenvironment_value eq ${envCoeId}`;
+      const rows = await ctx.coe.query('admin_flows', ['admin_flowid', FLOW_LAST_RUN, 'admin_flowdeleted'], filter, 100);
+      const m: { [id: string]: IRecord } = {};
+      rows.forEach(r => { m[str(r.admin_flowid).toLowerCase()] = r; });
+      part.forEach(x => {
+        const r = m[x.objectId.toLowerCase()];
+        const ran = r ? str(r[FLOW_LAST_RUN]) : '';
+        if (!r) {
+          block(`${x.typeName} „${x.name}“ ist eingeschaltet und im CoE für dieses Environment nicht erfasst – Läufe sind nicht prüfbar.`);
+        } else if (r.admin_flowdeleted === true) {
+          block(`${x.typeName} „${x.name}“ ist eingeschaltet, im CoE aber als gelöscht geführt – Läufe sind nicht prüfbar.`);
+        } else if (recent(ran)) {
+          block(`${x.typeName} „${x.name}“ ist eingeschaltet und lief am ${day(ran)}.`);
+        } else {
+          warn(`${x.typeName} „${x.name}“ ist eingeschaltet, lief laut „Flow Last Run On“ ${ran ? `zuletzt am ${day(ran)}` : 'im erfassten Zeitraum nie'} – `
+            + 'wird beim Löschen zuerst ausgeschaltet.');
+        }
+      });
+    } catch (e) {
+      block(`Flow-Läufe laut CoE („Flow Last Run On“) nicht lesbar: ${errText(e)}`);
+    }
+  }
 }
 
 /**
@@ -1291,7 +1349,7 @@ async function managedChecks(ctx: IPurgeContext, svc: DataverseService, c: ISolC
   // 8. Nutzung live: Flows, Apps, Datenstand der Tabellen, die entfernt werden; Rollen-Zuweisungen; Model-driven Apps
   step('Nutzung live prüfen …');
   const used = comps.filter(x => !x.unreadable && (x.kind === 'flow' || x.kind === 'canvas'));
-  await usageChecks(ctx, svc, used.concat(tables), recent, block);
+  await usageChecks(ctx, svc, c, used.concat(tables), recent, block, warn);
   await roleChecks(svc, comps.filter(x => x.kind === 'role' && !x.unreadable), block);
   const deletedTableIds: { [metadataId: string]: boolean } = {};
   tables.forEach(t => { deletedTableIds[t.objectId] = true; });
