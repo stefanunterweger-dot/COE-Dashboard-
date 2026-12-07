@@ -19,6 +19,7 @@ import {
   UNCLEAR_ORDER, USAGE_LABEL
 } from '../models/solutionCleanup';
 import { dataLossText, executePurge, IPurgeContext, IPurgeOutcome, IPurgePlan, planSummary, previewPurge, PROTOCOL_TEXT_MAX } from '../models/solutionPurge';
+import { INoticeRow, purgeNotice } from '../models/solutionNotice';
 import { ActionService } from '../services/ActionService';
 import { DataverseService } from '../services/DataverseService';
 import { DirectActionService } from '../services/DirectActionService';
@@ -477,6 +478,8 @@ const PurgeDialog: React.FC<{
   const [lossOk, setLossOk] = React.useState<{ [coeId: string]: string }>({});
   const [changed, setChanged] = React.useState<boolean>(false);
   const stopRef = React.useRef<boolean>(false);
+  /** E-Mail-Benachrichtigung nach dem Lauf (Auftrag an den Flow) – angefordert bzw. nicht möglich */
+  const [notice, setNotice] = React.useState<{ ok: boolean; text: string } | undefined>(undefined);
   /** ein Lauf ist aktiv – keine zweite Ausführung, keine Phasenwechsel durch die Vorschau */
   const runningRef = React.useRef<boolean>(false);
   /** Dialog geschlossen – laufende Vorschau nicht fortsetzen */
@@ -559,6 +562,49 @@ const PurgeDialog: React.FC<{
   const queue = rows.filter(r => r.plan && (r.plan.state === 'ready' || r.plan.state === 'gone'));
   const runTotal = runnable.length + goneOnly.length;
 
+  /**
+   * Nach dem Lauf: Nicht Gelöschtes der Auswahl (gesperrt, nicht prüfbar, abgelehnt, Fehler, übersprungen, nicht gestartet) und gelöschte
+   * Solutions mit erhaltenen Komponenten als E-Mail an die Person, die gelöscht hat – als Auftrag „mailnotice“ an den Flow (ab 1.4.0.0).
+   */
+  const sendNotice = async (out: IRunResult[], started: Date): Promise<void> => {
+    const res: { [coeId: string]: IRunResult } = {};
+    out.forEach(r => { res[r.item.coeId] = r; });
+    const noticeRows: INoticeRow[] = rowsRef.current.map(r => {
+      const p = r.plan;
+      const base: INoticeRow = { name: r.item.displayName, env: r.item.envName };
+      const x = res[r.item.coeId];
+      if (x) {
+        return x.status === 'Erledigt' ? { ...base, keeps: p && p.state === 'ready' ? p.keeps : [] } : { ...base, notDeleted: `${x.status} – ${x.text}` };
+      }
+      if (!p) {
+        return { ...base, notDeleted: 'nicht geprüft – die Live-Vorschau war noch nicht fertig.' };
+      }
+      if (p.state === 'gone') {
+        return base;
+      }
+      if (p.state === 'ready') {
+        return { ...base, notDeleted: 'nicht gestartet – der Lauf wurde vorher angehalten.' };
+      }
+      const why = p.blocks.join(' ') || (p.state === 'norole' ? 'Dir fehlt die Rolle Systemadministrator im Environment – nicht prüfbar.' : 'nicht prüfbar.');
+      return { ...base, notDeleted: `${STATE_LABEL[p.state] || p.state} – ${why}` };
+    });
+    const n = purgeNotice(noticeRows, rowsRef.current.length, started, reason);
+    if (!n) {
+      return;
+    }
+    try {
+      await props.actions.add({ action: 'mailnotice', resourceType: 'solution', resourceId: '', coeRecordId: '', resourceName: n.subject, environmentId: '', reason: n.body },
+        props.requestedBy, 'Angefordert');
+      setChanged(true);
+      setNotice({
+        ok: true, text: 'Du bekommst eine E-Mail mit den nicht gelöschten Solutions bzw. den erhaltenen Komponenten und allen Gründen: Der Flow „CoE Cockpit | '
+          + 'Aktion ausführen“ (ab Version 1.4.0.0) verschickt sie in den nächsten Minuten (Eintrag „E-Mail-Benachrichtigung“ im Aktionsprotokoll).'
+      });
+    } catch (e) {
+      setNotice({ ok: false, text: `E-Mail-Benachrichtigung nicht möglich (Aktionsprotokoll): ${e instanceof Error ? e.message : String(e)} – die Gründe stehen in der Ergebnisliste.` });
+    }
+  };
+
   const run = async (): Promise<void> => {
     if (runningRef.current) {
       return;
@@ -566,6 +612,8 @@ const PurgeDialog: React.FC<{
     runningRef.current = true;
     setPhase('running');
     stopRef.current = false;
+    setNotice(undefined);
+    const started = new Date();
     const out: IRunResult[] = [];
     try {
       await refreshActionTokens(props.tokenFactory);
@@ -621,6 +669,8 @@ const PurgeDialog: React.FC<{
         props.onResult(item.coeId, { status: outcome.status, text });
         setResults(out.slice());
       }
+      setCurrent(c => ({ ...c, text: 'E-Mail-Benachrichtigung anfordern …' }));
+      await sendNotice(out, started);
     } finally {
       runningRef.current = false;
       setPhase('done');
@@ -767,6 +817,11 @@ const PurgeDialog: React.FC<{
               </div>
             ))}
           </div>
+        )}
+        {phase === 'done' && notice && (
+          <MessageBar messageBarType={notice.ok ? MessageBarType.info : MessageBarType.warning} isMultiline={true} data-sol-notice={notice.ok ? 'ok' : 'error'}>
+            {notice.text}
+          </MessageBar>
         )}
         {phase === 'done' && hasEnvValues && (
           <MessageBar messageBarType={MessageBarType.warning} isMultiline={true} data-sol-env-hint="1">

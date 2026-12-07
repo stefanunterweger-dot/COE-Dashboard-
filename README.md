@@ -378,13 +378,22 @@ Person nach; klappt das nicht, steht ein Hinweis im Ergebnis – der nächste Co
 3. Berechtigungen für die direkten Aufrufe freigeben: `.\scripts\Grant-CoeCockpitPermissions.ps1 -Actions` (oder unter „API-Zugriff“ genehmigen).
 4. Für „Solution löschen“: Flow „CoE Cockpit | Aktion ausführen“ im CoE-Environment importieren (siehe nächster Abschnitt); dort denselben Gruppennamen eintragen.
 
-### Flow „CoE Cockpit | Aktion ausführen“ (nur „Solution löschen“)
+### Flow „CoE Cockpit | Aktion ausführen“ („Solution löschen“ und E-Mail-Benachrichtigungen)
 
-Fertige, nicht verwaltete Lösung: [`flow/CoECockpitAktionen_1_3_0_0.zip`](flow/CoECockpitAktionen_1_3_0_0.zip)
+Fertige, nicht verwaltete Lösung: [`flow/CoECockpitAktionen_1_4_0_0.zip`](flow/CoECockpitAktionen_1_4_0_0.zip)
 (erzeugt mit [`flow/build-flow-solution.py`](flow/build-flow-solution.py); lesbare Definition: `flow/CoECockpit-Aktionausfuehren.definition.json`).
 
-Die Lösung enthält nur, was ein Dienstkonto mit Rechten im Environment braucht – **2 Verbindungsreferenzen** (SharePoint, Dataverse; seit
-1.2.0.0 statt 7). **Neu in 1.3.0.0:** Der Flow liest den Auftrag vor dem Start **erneut** und führt ihn nur aus, wenn er noch „Angefordert“ ist
+Die Lösung enthält nur, was ein Dienstkonto braucht – **3 Verbindungsreferenzen** (SharePoint, Dataverse, **Office 365 Outlook** – die dritte
+neu in 1.4.0.0). **Neu in 1.4.0.0 – E-Mail an die Person, die den Auftrag angelegt hat** („Erstellt von“; nie an eine andere Adresse), aus dem
+Postfach des Dienstkontos:
+- **„Solution löschen“ nicht erledigt** (Abgelehnt oder Fehler – auch „zu alt“, „zu spät übernommen“ und „nicht übernommen“): Betreff „CoE Cockpit:
+  Solution „…“ nicht gelöscht“ mit Status, Grund, Environment, Zeitpunkt und Begründung. Scheitert die E-Mail, steht das im Ergebnis des Auftrags.
+- **Benachrichtigungen des Webparts** (Auftrag `mailnotice`, im Aktionsprotokoll „E-Mail-Benachrichtigung“): nach „Solution gesamt löschen (inkl.
+  Inhalt)“ die Liste der nicht gelöschten Solutions und der gelöschten mit erhaltenen Komponenten, jeweils mit Grund (siehe
+  [Solutions ohne gültigen Besitzer](#solutions-ohne-gültigen-besitzer-bereinigen)). Für sie gilt die 30-Minuten-Frist nicht (sie sperren keine Ressource).
+  Ergebnis „E-Mail an … gesendet.“ bzw. „Fehler – E-Mail nicht gesendet: …“.
+
+**Seit 1.3.0.0:** Der Flow liest den Auftrag vor dem Start **erneut** und führt ihn nur aus, wenn er noch „Angefordert“ ist
 (ein im Cockpit zurückgezogener Auftrag läuft also nicht mehr los) und **höchstens 30 Minuten alt** ist; „In Arbeit“ setzt er nur, wenn der Eintrag
 seit dem Lesen unverändert ist (ETag), und gelöscht wird nur, wenn das geklappt hat.
 
@@ -396,13 +405,15 @@ dann noch auf „Angefordert“ oder trägt er den Vermerk dieses Laufs, vermerk
 übernommene bleiben unverändert; gelingt die Übernahme erst nach Ablauf der 30 Minuten, „Abgelehnt“ und Abbruch – das Cockpit hat die Ressource dann
 schon wieder freigegeben) → prüfen, ob „Erstellt von“ Mitglied der SharePoint-Gruppe ist (sonst „Abgelehnt“) →
 Solution im Environment lesen (nur nicht verwaltet, keine System-Solution) → löschen (`DeleteRecordWithOrganization`) → CoE-Inventar
-„Solution Deleted“ + Datum → Status „Erledigt“, „Fehler“ oder „Abgelehnt“ zurückschreiben. Andere Aktionen lehnt der Flow mit dem Hinweis ab,
-das Webpart zu aktualisieren.
+„Solution Deleted“ + Datum → Status „Erledigt“, „Fehler“ oder „Abgelehnt“ zurückschreiben → bei „Solution löschen“ ohne Erfolg E-Mail an die
+anfragende Person (ab 1.4.0.0). `mailnotice`: E-Mail mit Betreff aus „ResourceName“ und Text aus „Reason“ (maskiert) an die anfragende Person →
+„Erledigt“ bzw. „Fehler“. Andere Aktionen lehnt der Flow mit dem Hinweis ab, das Webpart zu aktualisieren.
 
 **Import (im CoE-Environment):**
 1. make.powerapps.com → CoE-Environment → *Lösungen* → *Importieren* → ZIP auswählen.
-2. **Verbindungen** mit einem **Dienstkonto** anlegen bzw. auswählen: **SharePoint** und **Microsoft Dataverse**. Das Dienstkonto braucht
-   **System Administrator** (oder System Customizer) in den Environments, in denen Solutions gelöscht werden sollen, und Schreibrechte im CoE.
+2. **Verbindungen** mit einem **Dienstkonto** anlegen bzw. auswählen: **SharePoint**, **Microsoft Dataverse** und **Office 365 Outlook**. Das
+   Dienstkonto braucht **System Administrator** (oder System Customizer) in den Environments, in denen Solutions gelöscht werden sollen,
+   Schreibrechte im CoE und für Outlook ein **Exchange-Postfach** (Absender der E-Mails; Office 365 Outlook erlaubt 300 Aufrufe je Minute und Verbindung).
 3. **Umgebungsvariablen:** SharePoint-Website des Cockpits (z. B. `https://contoso.sharepoint.com/sites/powerplatform`),
    Name der Aktionsliste (Standard „CoE Cockpit Aktionen“ – alternativ die Listen-ID), SharePoint-Gruppe (Standard „CoE Cockpit Admins“).
 4. Dem Dienstkonto auf der Liste **„CoE Cockpit Aktionen“** die Berechtigung **Bearbeiten** geben (die Liste hat eigene Berechtigungen).
@@ -411,8 +422,10 @@ das Webpart zu aktualisieren.
    `Ensure-CoeCockpitLists.ps1` die Gruppe an, ist das schon so eingestellt; das Skript prüft und korrigiert es auch bei einer bestehenden Gruppe.
 5. Flow einschalten (falls er nach dem Import aus ist) und mit einer Test-Solution prüfen.
 
-**Update von Version 1.2.0.0:** Die neue ZIP erneut importieren (Verbindungen und Umgebungsvariablen bleiben) und danach prüfen, dass der Flow
-eingeschaltet ist. Erst ab 1.3.0.0 ist sicher, dass ein zurückgezogener oder über 30 Minuten alter Auftrag nicht mehr ausgeführt wird.
+**Update von Version 1.3.0.0 bzw. 1.2.0.0:** Die neue ZIP erneut importieren – der Import fragt nach der **neuen Verbindung Office 365 Outlook**
+(Dienstkonto mit Postfach); SharePoint, Dataverse und die Umgebungsvariablen bleiben. Danach prüfen, dass der Flow eingeschaltet ist. Erst ab
+1.3.0.0 ist sicher, dass ein zurückgezogener oder über 30 Minuten alter Auftrag nicht mehr ausgeführt wird; erst ab 1.4.0.0 gibt es die E-Mails
+(ältere Versionen lehnen `mailnotice` mit dem Hinweis „… führt das CoE Cockpit direkt aus“ ab – dann kommt keine E-Mail).
 **Update von Version 1.1.0.0:** Ebenso; bei nicht verwalteten Lösungen entfernt der Import keine Bestandteile – die nicht mehr benötigten
 Verbindungsreferenzen (Power Apps for Admins, Power Automate for Admins, Power Automate Management, Power Platform for Admins V2, Office 365
 Users) danach in der Lösung bzw. unter *Verbindungsreferenzen* löschen.
@@ -617,6 +630,15 @@ werden – bitte neu laden.“
    Solution, werden keine Verbindungen angefasst.
 6. Das Cockpit markiert die Solution im CoE als gelöscht (ohne CoE-Schreibrechte holt das der nächste CoE-Lauf nach), lädt die Solutions-Tabelle
    neu und protokolliert alles in „CoE Cockpit Aktionen“ (Code `solpurge`, Verbindungen `conndelete`).
+7. **E-Mail an dich** (ab 1.25.0, Flow ab 1.4.0.0): Wurde eine Solution der Auswahl **nicht gelöscht** (gesperrt – z. B. weil eine Komponente
+   noch verwendet wird –, Rolle fehlt, nicht prüfbar, abgelehnt, Fehler, Datenverlust nicht bestätigt, Lauf vorher angehalten) oder blieben bei einer
+   gelöschten **Komponenten erhalten** (noch verwendet bzw. auch in anderen Solutions, Verweise auf System- bzw. verwaltete Komponenten), legt das
+   Cockpit nach dem Lauf **einen** Auftrag „E-Mail-Benachrichtigung“ (`mailnotice`) an. Der Flow schickt ihn an die Person, die gelöscht hat –
+   Betreff z. B. „CoE Cockpit: 2 Solutions nicht gelöscht, bei 1 blieben Komponenten erhalten“, Text: Zeitpunkt, Begründung, Abschnitt „NICHT
+   GELÖSCHT“ und Abschnitt „GELÖSCHT, ABER KOMPONENTEN BLIEBEN ERHALTEN“ je Solution mit Environment und allen Gründen (je Solution höchstens
+   1.500 Zeichen bzw. 25 Komponenten, insgesamt 20.000 Zeichen). Wurde alles gelöscht und blieb nichts erhalten, kommt keine E-Mail. Wird gar
+   nicht gestartet (nichts löschbar), gibt es keinen Lauf und keine E-Mail – die Gründe stehen dann in der Vorschau. Die Regel selbst bleibt:
+   Komponenten, die noch verwendet werden, sperren die ganze Solution; Komponenten, die auch zu einer anderen Solution gehören, bleiben erhalten.
 
 **Nicht umkehrbar:** Gelöschte Tabellendaten lassen sich nur über eine Wiederherstellung des Environments (Backup) zurückholen.
 

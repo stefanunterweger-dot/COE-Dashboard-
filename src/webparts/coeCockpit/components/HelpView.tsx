@@ -103,7 +103,8 @@ const ACTION_WHERE: { [c in ActionCode]?: string } = {
   delete: 'Apps, Flows', setowner: 'Apps, Flows', addeditor: 'Apps, Flows', removeuser: 'Apps, Flows',
   flowoff: 'Flows', flowon: 'Flows', flowrestore: 'Gelöschte Flows',
   soldelete: 'Solutions', solpurge: 'Solutions → „Ohne gültigen Besitzer“', conndelete: 'Verbindungen', tenantsetting: 'Tenant-Einstellungen',
-  dlpupdate: 'DLP-Auswirkungsanalyse', dlpcreate: 'DLP-Auswirkungsanalyse', dlpdelete: 'DLP-Auswirkungsanalyse'
+  dlpupdate: 'DLP-Auswirkungsanalyse', dlpcreate: 'DLP-Auswirkungsanalyse', dlpdelete: 'DLP-Auswirkungsanalyse',
+  mailnotice: 'automatisch nach „Solution gesamt löschen“'
 };
 
 /** Rückgängig machen? (nur für die wichtigsten, zur schnellen Einschätzung) */

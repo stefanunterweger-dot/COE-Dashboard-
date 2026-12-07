@@ -18,6 +18,15 @@
         "api": {
           "name": "shared_commondataserviceforapps"
         }
+      },
+      "shared_office365": {
+        "runtimeSource": "embedded",
+        "connection": {
+          "connectionReferenceLogicalName": "coeck_Office365Outlook"
+        },
+        "api": {
+          "name": "shared_office365"
+        }
       }
     },
     "definition": {
@@ -201,9 +210,19 @@
                 ]
               },
               {
-                "greaterOrEquals": [
-                  "@ticks(body('Auftrag_lesen')?['Created'])",
-                  "@ticks(addMinutes(utcNow(), -30))"
+                "or": [
+                  {
+                    "equals": [
+                      "@triggerOutputs()?['body/Action']",
+                      "mailnotice"
+                    ]
+                  },
+                  {
+                    "greaterOrEquals": [
+                      "@ticks(body('Auftrag_lesen')?['Created'])",
+                      "@ticks(addMinutes(utcNow(), -30))"
+                    ]
+                  }
                 ]
               }
             ]
@@ -251,6 +270,52 @@
                         "parameters/body": "@{string(addProperty(addProperty(addProperty(json('{}'), 'Status', 'Abgelehnt'), 'Result', 'Nicht ausgeführt: Der Flow hat den Auftrag erst nach mehr als 30 Minuten abgeholt (war er aus bzw. ausgesetzt?). Das Cockpit hatte die Ressource schon wieder freigegeben – bei Bedarf im Cockpit neu anfordern.'), 'CompletedAt', utcNow()))}"
                       },
                       "authentication": "@parameters('$authentication')"
+                    }
+                  },
+                  "Mail_zu_alt": {
+                    "type": "If",
+                    "runAfter": {
+                      "Status_zu_alt": [
+                        "Succeeded"
+                      ]
+                    },
+                    "expression": {
+                      "and": [
+                        {
+                          "equals": [
+                            "@triggerOutputs()?['body/Action']",
+                            "soldelete"
+                          ]
+                        },
+                        {
+                          "equals": [
+                            "@empty(triggerOutputs()?['body/Author/Email'])",
+                            false
+                          ]
+                        }
+                      ]
+                    },
+                    "actions": {
+                      "Mail_zu_alt_senden": {
+                        "type": "OpenApiConnection",
+                        "inputs": {
+                          "host": {
+                            "connectionName": "shared_office365",
+                            "operationId": "SendEmailV2",
+                            "apiId": "/providers/Microsoft.PowerApps/apis/shared_office365"
+                          },
+                          "parameters": {
+                            "emailMessage/To": "@triggerOutputs()?['body/Author/Email']",
+                            "emailMessage/Subject": "@{concat('CoE Cockpit: Solution „', triggerOutputs()?['body/ResourceName'], '“ nicht gelöscht')}",
+                            "emailMessage/Body": "<div style=\"font-family:Segoe UI,Arial,sans-serif;font-size:14px\"><p>Hallo @{replace(replace(replace(replace(coalesce(triggerOutputs()?['body/Author/DisplayName'], ''), '&', '&amp;'), '<', '&lt;'), '>', '&gt;'), decodeUriComponent('%0A'), '<br>')},</p><p>dein Auftrag <b>„Solution löschen“</b> für die Solution <b>„@{replace(replace(replace(replace(coalesce(triggerOutputs()?['body/ResourceName'], ''), '&', '&amp;'), '<', '&lt;'), '>', '&gt;'), decodeUriComponent('%0A'), '<br>')}“</b> wurde nicht ausgeführt – <b>die Solution wurde nicht gelöscht</b>.</p><p><b>Status:</b> @{'Abgelehnt'}<br><b>Grund:</b> @{replace(replace(replace(replace(coalesce('Nicht ausgeführt: Der Flow hat den Auftrag erst nach mehr als 30 Minuten abgeholt (war er aus bzw. ausgesetzt?). Das Cockpit hatte die Ressource schon wieder freigegeben – bei Bedarf im Cockpit neu anfordern.', ''), '&', '&amp;'), '<', '&lt;'), '>', '&gt;'), decodeUriComponent('%0A'), '<br>')}</p><p><b>Environment:</b> @{replace(replace(replace(replace(coalesce(triggerOutputs()?['body/EnvironmentId'], ''), '&', '&amp;'), '<', '&lt;'), '>', '&gt;'), decodeUriComponent('%0A'), '<br>')}<br><b>Auftrag vom:</b> @{convertFromUtc(triggerOutputs()?['body/Created'], 'W. Europe Standard Time', 'dd.MM.yyyy HH:mm')}<br><b>Begründung:</b> @{replace(replace(replace(replace(coalesce(triggerOutputs()?['body/Reason'], ''), '&', '&amp;'), '<', '&lt;'), '>', '&gt;'), decodeUriComponent('%0A'), '<br>')}</p><p style=\"color:#605e5c;font-size:12px\">Automatische Nachricht des Flows „CoE Cockpit | Aktion ausführen“ (Liste „CoE Cockpit Aktionen“, Eintrag @{triggerOutputs()?['body/ID']}).</p></div>",
+                            "emailMessage/Importance": "Normal"
+                          },
+                          "authentication": "@parameters('$authentication')"
+                        }
+                      }
+                    },
+                    "else": {
+                      "actions": {}
                     }
                   }
                 },
@@ -411,6 +476,52 @@
                       "interval": "PT15S"
                     }
                   }
+                },
+                "Mail_nicht_uebernommen": {
+                  "type": "If",
+                  "runAfter": {
+                    "Status_nicht_uebernommen": [
+                      "Succeeded"
+                    ]
+                  },
+                  "expression": {
+                    "and": [
+                      {
+                        "equals": [
+                          "@triggerOutputs()?['body/Action']",
+                          "soldelete"
+                        ]
+                      },
+                      {
+                        "equals": [
+                          "@empty(triggerOutputs()?['body/Author/Email'])",
+                          false
+                        ]
+                      }
+                    ]
+                  },
+                  "actions": {
+                    "Mail_nicht_uebernommen_senden": {
+                      "type": "OpenApiConnection",
+                      "inputs": {
+                        "host": {
+                          "connectionName": "shared_office365",
+                          "operationId": "SendEmailV2",
+                          "apiId": "/providers/Microsoft.PowerApps/apis/shared_office365"
+                        },
+                        "parameters": {
+                          "emailMessage/To": "@triggerOutputs()?['body/Author/Email']",
+                          "emailMessage/Subject": "@{concat('CoE Cockpit: Solution „', triggerOutputs()?['body/ResourceName'], '“ nicht gelöscht')}",
+                          "emailMessage/Body": "<div style=\"font-family:Segoe UI,Arial,sans-serif;font-size:14px\"><p>Hallo @{replace(replace(replace(replace(coalesce(triggerOutputs()?['body/Author/DisplayName'], ''), '&', '&amp;'), '<', '&lt;'), '>', '&gt;'), decodeUriComponent('%0A'), '<br>')},</p><p>dein Auftrag <b>„Solution löschen“</b> für die Solution <b>„@{replace(replace(replace(replace(coalesce(triggerOutputs()?['body/ResourceName'], ''), '&', '&amp;'), '<', '&lt;'), '>', '&gt;'), decodeUriComponent('%0A'), '<br>')}“</b> wurde nicht ausgeführt – <b>die Solution wurde nicht gelöscht</b>.</p><p><b>Status:</b> @{'Fehler'}<br><b>Grund:</b> @{replace(replace(replace(replace(coalesce('Nicht ausgeführt: Der Flow konnte den Auftrag nicht übernehmen (Status „In Arbeit“ ließ sich nicht setzen) – bitte im Cockpit neu anfordern.', ''), '&', '&amp;'), '<', '&lt;'), '>', '&gt;'), decodeUriComponent('%0A'), '<br>')}</p><p><b>Environment:</b> @{replace(replace(replace(replace(coalesce(triggerOutputs()?['body/EnvironmentId'], ''), '&', '&amp;'), '<', '&lt;'), '>', '&gt;'), decodeUriComponent('%0A'), '<br>')}<br><b>Auftrag vom:</b> @{convertFromUtc(triggerOutputs()?['body/Created'], 'W. Europe Standard Time', 'dd.MM.yyyy HH:mm')}<br><b>Begründung:</b> @{replace(replace(replace(replace(coalesce(triggerOutputs()?['body/Reason'], ''), '&', '&amp;'), '<', '&lt;'), '>', '&gt;'), decodeUriComponent('%0A'), '<br>')}</p><p style=\"color:#605e5c;font-size:12px\">Automatische Nachricht des Flows „CoE Cockpit | Aktion ausführen“ (Liste „CoE Cockpit Aktionen“, Eintrag @{triggerOutputs()?['body/ID']}).</p></div>",
+                          "emailMessage/Importance": "Normal"
+                        },
+                        "authentication": "@parameters('$authentication')"
+                      }
+                    }
+                  },
+                  "else": {
+                    "actions": {}
+                  }
                 }
               },
               "else": {
@@ -427,9 +538,19 @@
             ]
           },
           "expression": {
-            "greaterOrEquals": [
-              "@ticks(body('Auftrag_lesen')?['Created'])",
-              "@ticks(addMinutes(utcNow(), -30))"
+            "or": [
+              {
+                "equals": [
+                  "@triggerOutputs()?['body/Action']",
+                  "mailnotice"
+                ]
+              },
+              {
+                "greaterOrEquals": [
+                  "@ticks(body('Auftrag_lesen')?['Created'])",
+                  "@ticks(addMinutes(utcNow(), -30))"
+                ]
+              }
             ]
           },
           "actions": {},
@@ -463,13 +584,59 @@
                   }
                 }
               },
+              "Mail_zu_spaet": {
+                "type": "If",
+                "runAfter": {
+                  "Status_zu_spaet": [
+                    "Succeeded"
+                  ]
+                },
+                "expression": {
+                  "and": [
+                    {
+                      "equals": [
+                        "@triggerOutputs()?['body/Action']",
+                        "soldelete"
+                      ]
+                    },
+                    {
+                      "equals": [
+                        "@empty(triggerOutputs()?['body/Author/Email'])",
+                        false
+                      ]
+                    }
+                  ]
+                },
+                "actions": {
+                  "Mail_zu_spaet_senden": {
+                    "type": "OpenApiConnection",
+                    "inputs": {
+                      "host": {
+                        "connectionName": "shared_office365",
+                        "operationId": "SendEmailV2",
+                        "apiId": "/providers/Microsoft.PowerApps/apis/shared_office365"
+                      },
+                      "parameters": {
+                        "emailMessage/To": "@triggerOutputs()?['body/Author/Email']",
+                        "emailMessage/Subject": "@{concat('CoE Cockpit: Solution „', triggerOutputs()?['body/ResourceName'], '“ nicht gelöscht')}",
+                        "emailMessage/Body": "<div style=\"font-family:Segoe UI,Arial,sans-serif;font-size:14px\"><p>Hallo @{replace(replace(replace(replace(coalesce(triggerOutputs()?['body/Author/DisplayName'], ''), '&', '&amp;'), '<', '&lt;'), '>', '&gt;'), decodeUriComponent('%0A'), '<br>')},</p><p>dein Auftrag <b>„Solution löschen“</b> für die Solution <b>„@{replace(replace(replace(replace(coalesce(triggerOutputs()?['body/ResourceName'], ''), '&', '&amp;'), '<', '&lt;'), '>', '&gt;'), decodeUriComponent('%0A'), '<br>')}“</b> wurde nicht ausgeführt – <b>die Solution wurde nicht gelöscht</b>.</p><p><b>Status:</b> @{'Abgelehnt'}<br><b>Grund:</b> @{replace(replace(replace(replace(coalesce('Nicht ausgeführt: Der Flow konnte den Auftrag erst nach mehr als 30 Minuten übernehmen (Wiederholungen beim Setzen von „In Arbeit“). Das Cockpit hatte die Ressource schon wieder freigegeben – bei Bedarf im Cockpit neu anfordern.', ''), '&', '&amp;'), '<', '&lt;'), '>', '&gt;'), decodeUriComponent('%0A'), '<br>')}</p><p><b>Environment:</b> @{replace(replace(replace(replace(coalesce(triggerOutputs()?['body/EnvironmentId'], ''), '&', '&amp;'), '<', '&lt;'), '>', '&gt;'), decodeUriComponent('%0A'), '<br>')}<br><b>Auftrag vom:</b> @{convertFromUtc(triggerOutputs()?['body/Created'], 'W. Europe Standard Time', 'dd.MM.yyyy HH:mm')}<br><b>Begründung:</b> @{replace(replace(replace(replace(coalesce(triggerOutputs()?['body/Reason'], ''), '&', '&amp;'), '<', '&lt;'), '>', '&gt;'), decodeUriComponent('%0A'), '<br>')}</p><p style=\"color:#605e5c;font-size:12px\">Automatische Nachricht des Flows „CoE Cockpit | Aktion ausführen“ (Liste „CoE Cockpit Aktionen“, Eintrag @{triggerOutputs()?['body/ID']}).</p></div>",
+                        "emailMessage/Importance": "Normal"
+                      },
+                      "authentication": "@parameters('$authentication')"
+                    }
+                  }
+                },
+                "else": {
+                  "actions": {}
+                }
+              },
               "Zu_spaet_beenden": {
                 "type": "Terminate",
                 "inputs": {
                   "runStatus": "Cancelled"
                 },
                 "runAfter": {
-                  "Status_zu_spaet": [
+                  "Mail_zu_spaet": [
                     "Succeeded",
                     "Failed",
                     "Skipped",
@@ -714,6 +881,75 @@
                           }
                         }
                       }
+                    },
+                    "Fall_mailnotice": {
+                      "case": "mailnotice",
+                      "actions": {
+                        "Adresse_bekannt_mailnotice": {
+                          "type": "If",
+                          "expression": {
+                            "equals": [
+                              "@empty(triggerOutputs()?['body/Author/Email'])",
+                              false
+                            ]
+                          },
+                          "actions": {
+                            "Benachrichtigung_senden_mailnotice": {
+                              "type": "OpenApiConnection",
+                              "inputs": {
+                                "host": {
+                                  "connectionName": "shared_office365",
+                                  "operationId": "SendEmailV2",
+                                  "apiId": "/providers/Microsoft.PowerApps/apis/shared_office365"
+                                },
+                                "parameters": {
+                                  "emailMessage/To": "@triggerOutputs()?['body/Author/Email']",
+                                  "emailMessage/Subject": "@{concat('CoE Cockpit: ', triggerOutputs()?['body/ResourceName'])}",
+                                  "emailMessage/Body": "<div style=\"font-family:Segoe UI,Arial,sans-serif;font-size:14px\"><p>Hallo @{replace(replace(replace(replace(coalesce(triggerOutputs()?['body/Author/DisplayName'], ''), '&', '&amp;'), '<', '&lt;'), '>', '&gt;'), decodeUriComponent('%0A'), '<br>')},</p><p>@{replace(replace(replace(replace(coalesce(triggerOutputs()?['body/Reason'], ''), '&', '&amp;'), '<', '&lt;'), '>', '&gt;'), decodeUriComponent('%0A'), '<br>')}</p><p style=\"color:#605e5c;font-size:12px\">Automatische Nachricht des Flows „CoE Cockpit | Aktion ausführen“ (Liste „CoE Cockpit Aktionen“, Eintrag @{triggerOutputs()?['body/ID']}).</p></div>",
+                                  "emailMessage/Importance": "Normal"
+                                },
+                                "authentication": "@parameters('$authentication')"
+                              }
+                            },
+                            "Benachrichtigung_Fehler_mailnotice": {
+                              "type": "SetVariable",
+                              "inputs": {
+                                "name": "Fehler",
+                                "value": "@{concat('E-Mail nicht gesendet: ', coalesce(body('Benachrichtigung_senden_mailnotice')?['error']?['message'], body('Benachrichtigung_senden_mailnotice')?['message'], actions('Benachrichtigung_senden_mailnotice')?['error']?['message'], 'Aktion Benachrichtigung_senden_mailnotice ist fehlgeschlagen.'))}"
+                              },
+                              "runAfter": {
+                                "Benachrichtigung_senden_mailnotice": [
+                                  "Failed",
+                                  "TimedOut"
+                                ]
+                              }
+                            },
+                            "Benachrichtigung_gesendet_mailnotice": {
+                              "type": "SetVariable",
+                              "inputs": {
+                                "name": "Ergebnis",
+                                "value": "@{concat('E-Mail an ', triggerOutputs()?['body/Author/Email'], ' gesendet.')}"
+                              },
+                              "runAfter": {
+                                "Benachrichtigung_senden_mailnotice": [
+                                  "Succeeded"
+                                ]
+                              }
+                            }
+                          },
+                          "else": {
+                            "actions": {
+                              "Keine_Adresse_mailnotice": {
+                                "type": "SetVariable",
+                                "inputs": {
+                                  "name": "Fehler",
+                                  "value": "E-Mail nicht gesendet: Die E-Mail-Adresse der Person, die den Eintrag angelegt hat, ist nicht bekannt."
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
                     }
                   },
                   "default": {
@@ -785,6 +1021,83 @@
               "Failed",
               "TimedOut"
             ]
+          }
+        },
+        "Mail_Ergebnis": {
+          "type": "If",
+          "runAfter": {
+            "Status_zurueckschreiben": [
+              "Succeeded",
+              "Failed",
+              "TimedOut"
+            ]
+          },
+          "expression": {
+            "and": [
+              {
+                "equals": [
+                  "@triggerOutputs()?['body/Action']",
+                  "soldelete"
+                ]
+              },
+              {
+                "equals": [
+                  "@empty(triggerOutputs()?['body/Author/Email'])",
+                  false
+                ]
+              }
+            ]
+          },
+          "actions": {
+            "Mail_Ergebnis_senden": {
+              "type": "OpenApiConnection",
+              "inputs": {
+                "host": {
+                  "connectionName": "shared_office365",
+                  "operationId": "SendEmailV2",
+                  "apiId": "/providers/Microsoft.PowerApps/apis/shared_office365"
+                },
+                "parameters": {
+                  "emailMessage/To": "@triggerOutputs()?['body/Author/Email']",
+                  "emailMessage/Subject": "@{concat('CoE Cockpit: Solution „', triggerOutputs()?['body/ResourceName'], '“ nicht gelöscht')}",
+                  "emailMessage/Body": "<div style=\"font-family:Segoe UI,Arial,sans-serif;font-size:14px\"><p>Hallo @{replace(replace(replace(replace(coalesce(triggerOutputs()?['body/Author/DisplayName'], ''), '&', '&amp;'), '<', '&lt;'), '>', '&gt;'), decodeUriComponent('%0A'), '<br>')},</p><p>dein Auftrag <b>„Solution löschen“</b> für die Solution <b>„@{replace(replace(replace(replace(coalesce(triggerOutputs()?['body/ResourceName'], ''), '&', '&amp;'), '<', '&lt;'), '>', '&gt;'), decodeUriComponent('%0A'), '<br>')}“</b> wurde nicht ausgeführt – <b>die Solution wurde nicht gelöscht</b>.</p><p><b>Status:</b> @{if(not(empty(variables('Abgelehnt'))), 'Abgelehnt', if(not(empty(variables('Fehler'))), 'Fehler', if(empty(variables('Ergebnis')), 'Fehler', 'Erledigt')))}<br><b>Grund:</b> @{replace(replace(replace(replace(coalesce(if(not(empty(variables('Abgelehnt'))), variables('Abgelehnt'), if(not(empty(variables('Fehler'))), variables('Fehler'), if(empty(variables('Ergebnis')), 'Unerwarteter Fehler im Flow – Details im Ausführungsverlauf von „CoE Cockpit | Aktion ausführen“.', concat(variables('Ergebnis'), variables('Hinweis'))))), ''), '&', '&amp;'), '<', '&lt;'), '>', '&gt;'), decodeUriComponent('%0A'), '<br>')}</p><p><b>Environment:</b> @{replace(replace(replace(replace(coalesce(triggerOutputs()?['body/EnvironmentId'], ''), '&', '&amp;'), '<', '&lt;'), '>', '&gt;'), decodeUriComponent('%0A'), '<br>')}<br><b>Auftrag vom:</b> @{convertFromUtc(triggerOutputs()?['body/Created'], 'W. Europe Standard Time', 'dd.MM.yyyy HH:mm')}<br><b>Begründung:</b> @{replace(replace(replace(replace(coalesce(triggerOutputs()?['body/Reason'], ''), '&', '&amp;'), '<', '&lt;'), '>', '&gt;'), decodeUriComponent('%0A'), '<br>')}</p><p style=\"color:#605e5c;font-size:12px\">Automatische Nachricht des Flows „CoE Cockpit | Aktion ausführen“ (Liste „CoE Cockpit Aktionen“, Eintrag @{triggerOutputs()?['body/ID']}).</p></div>",
+                  "emailMessage/Importance": "Normal"
+                },
+                "authentication": "@parameters('$authentication')"
+              }
+            },
+            "Mail_Ergebnis_Fehler_vermerken": {
+              "type": "OpenApiConnection",
+              "inputs": {
+                "host": {
+                  "connectionName": "shared_sharepointonline",
+                  "operationId": "HttpRequest",
+                  "apiId": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline"
+                },
+                "parameters": {
+                  "dataset": "@parameters('CoE Cockpit – SharePoint-Website (coeck_CockpitSiteUrl)')",
+                  "parameters/method": "POST",
+                  "parameters/uri": "_api/web/@{if(equals(length(trim(parameters('CoE Cockpit – Name der Aktionsliste (coeck_ActionListName)'))), 36), concat('lists(guid''', trim(parameters('CoE Cockpit – Name der Aktionsliste (coeck_ActionListName)')), ''')'), concat('lists/getbytitle(''', replace(trim(parameters('CoE Cockpit – Name der Aktionsliste (coeck_ActionListName)')), '''', ''''''), ''')'))}/items(@{triggerOutputs()?['body/ID']})",
+                  "parameters/headers": {
+                    "Accept": "application/json;odata=nometadata",
+                    "Content-Type": "application/json;odata=nometadata",
+                    "IF-MATCH": "*",
+                    "X-HTTP-Method": "MERGE"
+                  },
+                  "parameters/body": "@string(addProperty(json('{}'), 'Result', concat(if(not(empty(variables('Abgelehnt'))), variables('Abgelehnt'), if(not(empty(variables('Fehler'))), variables('Fehler'), if(empty(variables('Ergebnis')), 'Unerwarteter Fehler im Flow – Details im Ausführungsverlauf von „CoE Cockpit | Aktion ausführen“.', concat(variables('Ergebnis'), variables('Hinweis'))))), ' (E-Mail-Benachrichtigung an ', triggerOutputs()?['body/Author/Email'], ' nicht gesendet: ', coalesce(body('Mail_Ergebnis_senden')?['error']?['message'], body('Mail_Ergebnis_senden')?['message'], actions('Mail_Ergebnis_senden')?['error']?['message'], 'Aktion Mail_Ergebnis_senden ist fehlgeschlagen.'), ')')))"
+                },
+                "authentication": "@parameters('$authentication')"
+              },
+              "runAfter": {
+                "Mail_Ergebnis_senden": [
+                  "Failed",
+                  "TimedOut"
+                ]
+              }
+            }
+          },
+          "else": {
+            "actions": {}
           }
         }
       },

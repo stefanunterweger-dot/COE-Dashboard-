@@ -5,7 +5,7 @@ import { DATABASES } from './data';
 interface IList { exists: boolean; fields: string[]; items: Record<string, unknown>[]; unique: boolean; nextId: number }
 interface IGroup { Id: number; Title: string; members: string[] }
 interface IStore { lists: { [title: string]: IList }; groups: IGroup[]; nextGroupId: number }
-interface ISpWindow { __spStore?: IList; __spAll?: IStore; __spReset?: () => void; __spFlowDelayMs?: number; __spFlowOff?: boolean; __spNotMember?: boolean }
+interface ISpWindow { __spStore?: IList; __spAll?: IStore; __spReset?: () => void; __spFlowDelayMs?: number; __spFlowOff?: boolean; __spNotMember?: boolean; __flowMailFail?: boolean }
 
 const NOTIFY = 'CoE Cockpit Benachrichtigungen';
 const ACTIONS = 'CoE Cockpit Aktionen';
@@ -63,7 +63,24 @@ function etagOf(it: Record<string, unknown>): string {
 }
 const notFound = (what: string): IMockResponse => respond(404, { 'odata.error': { code: '-1, System.ArgumentException', message: { lang: 'de-DE', value: `${what} ist nicht vorhanden.` } } });
 
-/** Simulierter Flow „CoE Cockpit | Aktion ausführen“ (ab 1.2.0.0 nur noch „Solution löschen“; 1.3.0.0: Auftrag neu lesen, max. 30 Minuten): In Arbeit → Erledigt, CoE-Daten anpassen. */
+/** Adresse der angemeldeten Person in der Vorschau (Erstellt von) – der echte Flow schreibt nur an sie */
+const AUTHOR_MAIL = 'alex.admin@contoso.com';
+/** E-Mails des simulierten Flows (1.4.0.0) – für Tests: window.__flowMails */
+function flowMail(subject: string, body: string): void {
+  const ww = w as unknown as { __flowMails?: { to: string; subject: string; body: string }[] };
+  (ww.__flowMails = ww.__flowMails || []).push({ to: AUTHOR_MAIL, subject, body });
+}
+/** „Solution löschen“ nicht erledigt → E-Mail an die anfragende Person (wie Flow 1.4.0.0) */
+function solFailMail(item: Record<string, unknown>): void {
+  if (item.Action === 'soldelete' && item.Status !== 'Erledigt') {
+    flowMail(`CoE Cockpit: Solution „${String(item.ResourceName || '')}“ nicht gelöscht`, `Status: ${String(item.Status)}\nGrund: ${String(item.Result || '')}`);
+  }
+}
+
+/**
+ * Simulierter Flow „CoE Cockpit | Aktion ausführen“ (ab 1.2.0.0 nur noch „Solution löschen“; 1.3.0.0: Auftrag neu lesen, max. 30 Minuten;
+ * 1.4.0.0: E-Mail bei nicht gelöschter Solution, Benachrichtigungen „mailnotice“ ohne Frist): In Arbeit → Erledigt, CoE-Daten anpassen.
+ */
 function simulateFlow(item: Record<string, unknown>): void {
   if (w.__spFlowOff) {
     return;
@@ -74,10 +91,11 @@ function simulateFlow(item: Record<string, unknown>): void {
     if (item.Status && item.Status !== 'Angefordert') {
       return;
     }
-    if (Date.now() - Date.parse(String(item.Created)) > 30 * 60000) {
+    if (item.Action !== 'mailnotice' && Date.now() - Date.parse(String(item.Created)) > 30 * 60000) {
       item.Status = 'Abgelehnt';
       item.Result = 'Nicht ausgeführt: Der Flow hat den Auftrag erst nach mehr als 30 Minuten abgeholt (Vorschau – simulierter Flow).';
       item.CompletedAt = new Date().toISOString();
+      solFailMail(item);
       return;
     }
     item.Status = 'In Arbeit';
@@ -87,10 +105,23 @@ function simulateFlow(item: Record<string, unknown>): void {
       // Wie der echte Flow: Solution im Environment über ResourceId (= Solution-ID im Environment, nicht die CoE-ID)
       const id = String(item.ResourceId || '').toLowerCase();
       const sol = coe.admin_solution.rows.filter(r => String(r.admin_solutionenvtguid || '').toLowerCase() === id)[0];
+      if (item.Action === 'mailnotice') {
+        if (w.__flowMailFail) {
+          item.Status = 'Fehler';
+          item.Result = 'E-Mail nicht gesendet: Die Verbindung „CoE Cockpit – Office 365 Outlook“ ist nicht eingerichtet (Vorschau – simulierter Flow).';
+        } else {
+          flowMail(`CoE Cockpit: ${String(item.ResourceName || '')}`, String(item.Reason || ''));
+          item.Status = 'Erledigt';
+          item.Result = `E-Mail an ${AUTHOR_MAIL} gesendet (Vorschau – simulierter Flow).`;
+        }
+        item.CompletedAt = new Date().toISOString();
+        return;
+      }
       if (item.Action === 'soldelete' && !sol) {
         item.Status = 'Fehler';
         item.Result = 'Solution im Environment nicht gefunden (404) – Vorschau – simulierter Flow.';
         item.CompletedAt = new Date().toISOString();
+        solFailMail(item);
         return;
       }
       let result = 'Ausgeführt (Vorschau – simulierter Flow).';
@@ -103,6 +134,7 @@ function simulateFlow(item: Record<string, unknown>): void {
             item.Status = 'Abgelehnt';
             item.Result = 'Verwaltete Solution – nicht gelöscht.';
             item.CompletedAt = new Date().toISOString();
+            solFailMail(item);
             return;
           }
           break;

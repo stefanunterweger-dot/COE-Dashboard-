@@ -6,7 +6,9 @@ Erzeugt die importierbare Power-Platform-Lösung „CoE Cockpit Aktionen“ (nic
 Ab Webpart-Version 1.14 führt das CoE Cockpit alle Aktionen, für die die Rolle „Power Platform Administrator“
 reicht, selbst aus (im Namen der angemeldeten Person). Der Flow mit Dienstkonto bleibt nur für Aktionen, die
 zusätzlich Rechte im jeweiligen Environment brauchen – derzeit „Solution löschen“ (System Administrator bzw.
-System Customizer im Ziel-Environment).
+System Customizer im Ziel-Environment) – und (ab 1.4.0.0) für E-Mail-Benachrichtigungen über Office 365 Outlook
+(Postfach des Dienstkontos): Auftrag „mailnotice“ des Webparts (z. B. nach „Solution gesamt löschen“: was nicht gelöscht
+wurde bzw. erhalten blieb). E-Mails gehen immer nur an die Person, die den Eintrag angelegt hat (Erstellt von).
 
 Der Flow arbeitet nur Aufträge mit Status „Angefordert“ ab (Auslösebedingung). Einträge, die das Webpart
 für direkt ausgeführte Aktionen ins Protokoll schreibt („In Arbeit“ → „Erledigt“/„Fehler“), ignoriert er.
@@ -22,6 +24,9 @@ für direkt ausgeführte Aktionen ins Protokoll schreibt („In Arbeit“ → �
   3. Aktion ausführen (Dataverse-Verbindung des Dienstkontos)
   4. CoE-Inventar nachziehen (Solution gelöscht) – Fehler dabei sind nur ein Hinweis
   5. Status „Erledigt“, „Fehler“ oder „Abgelehnt“ mit Ergebnistext und Zeitpunkt zurückschreiben
+  6. „Solution löschen“ nicht erledigt (auch zu alt, zu spät übernommen, nicht übernommen): E-Mail an die anfragende Person mit
+     Status, Grund, Environment und Begründung (ab 1.4.0.0); scheitert die E-Mail, steht das im Ergebnis.
+  Benachrichtigungen („mailnotice“) sperren keine Ressource – für sie gilt die 30-Minuten-Frist nicht.
 """
 import io
 import json
@@ -31,7 +36,7 @@ import zipfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 # Aufträge, die älter sind, führt der Flow nicht mehr aus (das Cockpit gibt die Ressource nach 30 Minuten wieder frei – hasOpenRequest)
 MAX_AGE_MINUTES = 30
-VERSION = '1.3.0.0'
+VERSION = '1.4.0.0'
 SOLUTION = 'CoECockpitAktionen'
 FLOW_ID = '7c0c0c4a-3b1e-4f6a-9d2e-5a1b2c3d4e01'
 FLOW_NAME = 'CoE Cockpit | Aktion ausführen'
@@ -55,6 +60,8 @@ CONN = {
     'sp': ('shared_sharepointonline', 'coeck_SharePoint', 'CoE Cockpit – SharePoint', 'Liest Aufträge aus der Liste „CoE Cockpit Aktionen“ und schreibt das Ergebnis zurück.'),
     'dv': ('shared_commondataserviceforapps', 'coeck_Dataverse', 'CoE Cockpit – Dataverse',
            'Löscht Solutions im Ziel-Environment (Dienstkonto mit System Administrator dort) und aktualisiert das CoE-Inventar.'),
+    'mail': ('shared_office365', 'coeck_Office365Outlook', 'CoE Cockpit – Office 365 Outlook',
+             'Schickt der Person, die einen Auftrag angelegt hat, eine E-Mail, wenn eine Solution bzw. ihre Komponenten nicht gelöscht wurden (Postfach des Dienstkontos).'),
 }
 
 
@@ -108,6 +115,66 @@ def err_of(action):
             f"actions('{action}')?['error']?['message'], 'Aktion {action} ist fehlgeschlagen.')}}")
 
 
+# Werte aus dem Auftrag
+ACTION = "@triggerOutputs()?['body/Action']"
+RTYPE = "triggerOutputs()?['body/ResourceType']"
+RID = "@triggerOutputs()?['body/ResourceId']"
+COEID = "@triggerOutputs()?['body/CoeRecordId']"
+
+
+def lit(text):
+    """Zeichenkette als Literal in einem Ausdruck (einfache Anführungszeichen verdoppelt)."""
+    return "'" + text.replace("'", "''") + "'"
+
+
+def html(expr):
+    """Ausdruck als HTML-Text: &, <, > maskiert, Zeilenumbrüche als <br> (Inhalt stammt aus dem Auftrag)."""
+    return (f"replace(replace(replace(replace(coalesce({expr}, ''), '&', '&amp;'), '<', '&lt;'), '>', '&gt;'), "
+            "decodeUriComponent('%0A'), '<br>')")
+
+
+# E-Mails gehen nur an die Person, die den Auftrag angelegt hat (Erstellt von) – nie an eine Adresse aus dem Auftrag
+AUTHOR_MAIL = "triggerOutputs()?['body/Author/Email']"
+MAIL_FOOT = ("<p style=\"color:#605e5c;font-size:12px\">Automatische Nachricht des Flows „CoE Cockpit | Aktion ausführen“ "
+             "(Liste „CoE Cockpit Aktionen“, Eintrag @{triggerOutputs()?['body/ID']}).</p></div>")
+MAIL_HEAD = "<div style=\"font-family:Segoe UI,Arial,sans-serif;font-size:14px\">"
+
+
+def send_mail(subject, body, run_after=None):
+    """Office 365 Outlook „E-Mail senden (V2)“ an die anfragende Person (Standard-Wiederholung des Connectors)."""
+    return op('mail', 'SendEmailV2', {
+        'emailMessage/To': f'@{AUTHOR_MAIL}',
+        'emailMessage/Subject': subject,
+        'emailMessage/Body': body,
+        'emailMessage/Importance': 'Normal'
+    }, run_after)
+
+
+def sol_fail_mail(name, status_expr, text_expr, run_after, extra=None):
+    """
+    „Solution löschen“ nicht ausgeführt (Abgelehnt/Fehler): E-Mail an die anfragende Person. Nur für diese Aktion und nur mit bekannter
+    Adresse; status_expr/text_expr sind Ausdrücke ohne @.
+    """
+    body = (MAIL_HEAD
+            + "<p>Hallo @{" + html("triggerOutputs()?['body/Author/DisplayName']") + "},</p>"
+            + "<p>dein Auftrag <b>„Solution löschen“</b> für die Solution <b>„@{" + html("triggerOutputs()?['body/ResourceName']") + "}“</b> wurde nicht "
+            + "ausgeführt – <b>die Solution wurde nicht gelöscht</b>.</p>"
+            + "<p><b>Status:</b> @{" + status_expr + "}<br><b>Grund:</b> @{" + html(text_expr) + "}</p>"
+            + "<p><b>Environment:</b> @{" + html("triggerOutputs()?['body/EnvironmentId']") + "}<br>"
+            + "<b>Auftrag vom:</b> @{convertFromUtc(triggerOutputs()?['body/Created'], 'W. Europe Standard Time', 'dd.MM.yyyy HH:mm')}<br>"
+            + "<b>Begründung:</b> @{" + html("triggerOutputs()?['body/Reason']") + "}</p>"
+            + MAIL_FOOT)
+    acts = {f'{name}_senden': send_mail("@{concat('CoE Cockpit: Solution „', triggerOutputs()?['body/ResourceName'], '“ nicht gelöscht')}", body)}
+    acts.update(extra or {})
+    return {
+        'type': 'If',
+        'runAfter': run_after,
+        'expression': {'and': [{'equals': [ACTION, 'soldelete']}, {'equals': [f'@empty({AUTHOR_MAIL})', False]}]},
+        'actions': acts,
+        'else': {'actions': {}}
+    }
+
+
 def guarded(steps, ok_text, coe_steps=None):
     """
     Folge von Admin-Aktionen; jede Aktion bekommt einen Fehler-Merker. Nach Erfolg: Ergebnistext setzen und
@@ -136,11 +203,6 @@ def guarded(steps, ok_text, coe_steps=None):
     return acts
 
 
-# Werte aus dem Auftrag
-ACTION = "@triggerOutputs()?['body/Action']"
-RTYPE = "triggerOutputs()?['body/ResourceType']"
-RID = "@triggerOutputs()?['body/ResourceId']"
-COEID = "@triggerOutputs()?['body/CoeRecordId']"
 
 
 def is_type(t):
@@ -237,8 +299,34 @@ def case_soldelete():
     }}
 
 
+def case_mailnotice():
+    """
+    Benachrichtigung des Webparts (z. B. nach „Solution gesamt löschen“: was nicht gelöscht wurde bzw. erhalten blieb): E-Mail an die Person,
+    die den Eintrag angelegt hat – nie an eine andere Adresse. Betreff = ResourceName, Text = Reason (reiner Text, wird maskiert).
+    """
+    body = (MAIL_HEAD
+            + "<p>Hallo @{" + html("triggerOutputs()?['body/Author/DisplayName']") + "},</p>"
+            + "<p>@{" + html("triggerOutputs()?['body/Reason']") + "}</p>"
+            + MAIL_FOOT)
+    return {'Adresse_bekannt': {
+        'type': 'If',
+        'expression': {'equals': [f'@empty({AUTHOR_MAIL})', False]},
+        'actions': {
+            'Benachrichtigung_senden': send_mail("@{concat('CoE Cockpit: ', triggerOutputs()?['body/ResourceName'])}", body),
+            'Benachrichtigung_Fehler': set_var('Fehler', "@{concat('E-Mail nicht gesendet: ', " + err_of('Benachrichtigung_senden')[2:-1] + ")}",
+                                               {'Benachrichtigung_senden': ['Failed', 'TimedOut']}),
+            'Benachrichtigung_gesendet': set_var('Ergebnis', f"@{{concat('E-Mail an ', {AUTHOR_MAIL}, ' gesendet.')}}",
+                                                 {'Benachrichtigung_senden': ['Succeeded']})
+        },
+        'else': {'actions': {
+            'Keine_Adresse': set_var('Fehler', 'E-Mail nicht gesendet: Die E-Mail-Adresse der Person, die den Eintrag angelegt hat, ist nicht bekannt.')
+        }}
+    }}
+
+
 CASES = {
     'soldelete': case_soldelete(),
+    'mailnotice': case_mailnotice(),
 }
 
 
@@ -300,16 +388,22 @@ def definition():
                 "if(empty(variables('Ergebnis')), 'Unerwarteter Fehler im Flow – Details im Ausführungsverlauf von „CoE Cockpit | Aktion ausführen“.', "
                 "concat(variables('Ergebnis'), variables('Hinweis')))))")
     end_body = f"@string(addProperty(addProperty(addProperty(json('{{}}'), 'Status', {end_status}), 'Result', {end_text}), 'CompletedAt', utcNow()))"
+    mail_err = err_of('Mail_Ergebnis_senden')[2:-1]
+    mail_fail_body = (f"@string(addProperty(json('{{}}'), 'Result', concat({end_text}, ' (E-Mail-Benachrichtigung an ', {AUTHOR_MAIL}, "
+                      f"' nicht gesendet: ', {mail_err}, ')')))")
 
     # 0. Auftrag neu lesen – Status und Alter jetzt, nicht beim Abfragen des Auslösers; ETag für das bedingte Schreiben von „In Arbeit“
     #    (odata=minimalmetadata liefert „odata.etag“ im Text)
     etag = "@{body('Auftrag_lesen')?['odata.etag']}"
     still_requested = {'or': [{'equals': ["@empty(body('Auftrag_lesen')?['Status'])", True]},
                               {'equals': ["@body('Auftrag_lesen')?['Status']", 'Angefordert']}]}
-    fresh = {'greaterOrEquals': ["@ticks(body('Auftrag_lesen')?['Created'])", f"@ticks(addMinutes(utcNow(), -{MAX_AGE_MINUTES}))"]}
+    # Benachrichtigungen (mailnotice) sperren keine Ressource – für sie gilt die Frist nicht
+    notice = {'equals': [ACTION, 'mailnotice']}
+    fresh = {'or': [notice, {'greaterOrEquals': ["@ticks(body('Auftrag_lesen')?['Created'])", f"@ticks(addMinutes(utcNow(), -{MAX_AGE_MINUTES}))"]}]}
+    too_old_text = (f'Nicht ausgeführt: Der Flow hat den Auftrag erst nach mehr als {MAX_AGE_MINUTES} Minuten abgeholt (war er aus bzw. ausgesetzt?). '
+                    'Das Cockpit hatte die Ressource schon wieder freigegeben – bei Bedarf im Cockpit neu anfordern.')
     too_old_body = ("@{string(addProperty(addProperty(addProperty(json('{}'), 'Status', 'Abgelehnt'), 'Result', "
-                    f"'Nicht ausgeführt: Der Flow hat den Auftrag erst nach mehr als {MAX_AGE_MINUTES} Minuten abgeholt (war er aus bzw. ausgesetzt?). "
-                    "Das Cockpit hatte die Ressource schon wieder freigegeben – bei Bedarf im Cockpit neu anfordern.'), 'CompletedAt', utcNow()))}")
+                    f"{lit(too_old_text)}), 'CompletedAt', utcNow()))}}")
     open_check = {
         'type': 'If',
         'runAfter': {'Auftrag_lesen': ['Succeeded']},
@@ -319,7 +413,8 @@ def definition():
             'Zu_alt_ablehnen': {
                 'type': 'If',
                 'expression': still_requested,
-                'actions': {'Status_zu_alt': sp_http('POST', item_uri, too_old_body, merge=True, if_match=etag)},
+                'actions': {'Status_zu_alt': sp_http('POST', item_uri, too_old_body, merge=True, if_match=etag),
+                            'Mail_zu_alt': sol_fail_mail('Mail_zu_alt', "'Abgelehnt'", lit(too_old_text), {'Status_zu_alt': ['Succeeded']})},
                 'else': {'actions': {}},
                 'runAfter': {}
             },
@@ -333,20 +428,22 @@ def definition():
 
     # 1b. „In Arbeit“ erst nach Ablauf der Frist bestätigt (Wiederholungen beim Schreiben): nicht mehr ausführen – das Cockpit hat die Ressource
     #     nach 30 Minuten „Angefordert“ schon wieder freigegeben (sonst liefe womöglich ein zweiter Auftrag parallel)
+    late_text = (f'Nicht ausgeführt: Der Flow konnte den Auftrag erst nach mehr als {MAX_AGE_MINUTES} Minuten übernehmen (Wiederholungen beim Setzen von „In Arbeit“). '
+                 'Das Cockpit hatte die Ressource schon wieder freigegeben – bei Bedarf im Cockpit neu anfordern.')
     late_body = ("@{string(addProperty(addProperty(addProperty(json('{}'), 'Status', 'Abgelehnt'), 'Result', "
-                 f"'Nicht ausgeführt: Der Flow konnte den Auftrag erst nach mehr als {MAX_AGE_MINUTES} Minuten übernehmen (Wiederholungen beim Setzen von „In Arbeit“). "
-                 "Das Cockpit hatte die Ressource schon wieder freigegeben – bei Bedarf im Cockpit neu anfordern.'), 'CompletedAt', utcNow()))}")
+                 f"{lit(late_text)}), 'CompletedAt', utcNow()))}}")
     take_check = {
         'type': 'If',
         'runAfter': {'Status_In_Arbeit': ['Succeeded']},
-        'expression': {'greaterOrEquals': ["@ticks(body('Auftrag_lesen')?['Created'])", f"@ticks(addMinutes(utcNow(), -{MAX_AGE_MINUTES}))"]},
+        'expression': {'or': [notice, {'greaterOrEquals': ["@ticks(body('Auftrag_lesen')?['Created'])", f"@ticks(addMinutes(utcNow(), -{MAX_AGE_MINUTES}))"]}]},
         'actions': {},
         'else': {'actions': {
             'Status_zu_spaet': sp_http('POST', item_uri, late_body, merge=True, retry=True),
+            'Mail_zu_spaet': sol_fail_mail('Mail_zu_spaet', "'Abgelehnt'", lit(late_text), {'Status_zu_spaet': ['Succeeded']}),
             'Zu_spaet_beenden': {
                 'type': 'Terminate',
                 'inputs': {'runStatus': 'Cancelled'},
-                'runAfter': {'Status_zu_spaet': ['Succeeded', 'Failed', 'Skipped', 'TimedOut']}
+                'runAfter': {'Mail_zu_spaet': ['Succeeded', 'Failed', 'Skipped', 'TimedOut']}
             }
         }}
     }
@@ -356,9 +453,9 @@ def definition():
     # wird er mit Vermerk auf „Fehler“ gesetzt – sonst (zurückgezogen, von einem anderen Lauf übernommen) bleibt er, wie er ist.
     taken_marker = "concat('Übernommen von Flow-Lauf ', workflow()?['run']?['name'])"
     taken_body = f"@{{string(addProperty(addProperty(json('{{}}'), 'Status', 'In Arbeit'), 'Result', {taken_marker}))}}"
+    not_run_text = 'Nicht ausgeführt: Der Flow konnte den Auftrag nicht übernehmen (Status „In Arbeit“ ließ sich nicht setzen) – bitte im Cockpit neu anfordern.'
     not_run_body = ("@{string(addProperty(addProperty(addProperty(json('{}'), 'Status', 'Fehler'), 'Result', "
-                    "'Nicht ausgeführt: Der Flow konnte den Auftrag nicht übernehmen (Status „In Arbeit“ ließ sich nicht setzen) – bitte im Cockpit neu anfordern.'), "
-                    "'CompletedAt', utcNow()))}")
+                    f"{lit(not_run_text)}), 'CompletedAt', utcNow()))}}")
     not_taken = {
         'type': 'Scope',
         'runAfter': {'Status_In_Arbeit': ['Failed', 'TimedOut']},
@@ -374,7 +471,9 @@ def definition():
                                                {'equals': ["@body('Auftrag_erneut_lesen')?['Result']", f"@{taken_marker}"]}]}]},
                 # 412 hier: inzwischen geändert (zurückgezogen bzw. übernommen) – dann bleibt er, wie er ist
                 'actions': {'Status_nicht_uebernommen': sp_http('POST', item_uri, not_run_body, merge=True,
-                                                                if_match="@{body('Auftrag_erneut_lesen')?['odata.etag']}", retry=True)},
+                                                                if_match="@{body('Auftrag_erneut_lesen')?['odata.etag']}", retry=True),
+                            'Mail_nicht_uebernommen': sol_fail_mail('Mail_nicht_uebernommen', "'Fehler'", lit(not_run_text),
+                                                                    {'Status_nicht_uebernommen': ['Succeeded']})},
                 'else': {'actions': {}}
             }
         }
@@ -395,7 +494,11 @@ def definition():
         'Rechtzeitig_uebernommen': take_check,
         'Ausfuehrung': scope,
         # nur nach einer Ausführung (nicht, wenn „In Arbeit“ nicht geschrieben werden konnte – dann lief nichts)
-        'Status_zurueckschreiben': sp_http('POST', item_uri, end_body, {'Ausfuehrung': ['Succeeded', 'Failed', 'TimedOut']}, merge=True)
+        'Status_zurueckschreiben': sp_http('POST', item_uri, end_body, {'Ausfuehrung': ['Succeeded', 'Failed', 'TimedOut']}, merge=True),
+        # „Solution löschen“ nicht erledigt → E-Mail an die anfragende Person (auch wenn das Zurückschreiben scheiterte)
+        'Mail_Ergebnis': sol_fail_mail('Mail_Ergebnis', end_status, end_text, {'Status_zurueckschreiben': ['Succeeded', 'Failed', 'TimedOut']}, {
+            'Mail_Ergebnis_Fehler_vermerken': sp_http('POST', item_uri, mail_fail_body, {'Mail_Ergebnis_senden': ['Failed', 'TimedOut']}, merge=True)
+        })
     }
     # Fehler im Scope (z. B. Gruppe nicht gefunden) als Fehlertext übernehmen
     scope['actions']['Gruppe_nicht_lesbar'] = set_var(
@@ -470,7 +573,7 @@ def solution_xml():
       <LocalizedName description="CoE Cockpit Aktionen" languagecode="1033" />
     </LocalizedNames>
     <Descriptions>
-      <Description description="Führt die Aufträge des SharePoint-Webparts „CoE Cockpit“ aus, die Rechte im Environment brauchen (derzeit „Solution löschen“). Alle anderen Aktionen führt das Webpart selbst aus." languagecode="1033" />
+      <Description description="Führt die Aufträge des SharePoint-Webparts „CoE Cockpit“ aus, die Rechte im Environment brauchen (derzeit „Solution löschen“), und verschickt E-Mail-Benachrichtigungen an die anfragende Person. Alle anderen Aktionen führt das Webpart selbst aus." languagecode="1033" />
     </Descriptions>
     <Version>{VERSION}</Version>
     <Managed>0</Managed>
@@ -510,7 +613,8 @@ def customizations_xml():
       <statecode>0</statecode>
       <statuscode>1</statuscode>
     </connectionreference>''' for k in CONN)
-    desc = 'Führt Aufträge mit Status „Angefordert“ aus der SharePoint-Liste „CoE Cockpit Aktionen“ aus, die Rechte im Environment brauchen (derzeit „Solution löschen“).'
+    desc = ('Führt Aufträge mit Status „Angefordert“ aus der SharePoint-Liste „CoE Cockpit Aktionen“ aus, die Rechte im Environment brauchen (derzeit „Solution löschen“), '
+            'und schickt der anfragenden Person E-Mails (nicht gelöschte Solutions, Benachrichtigungen des Webparts).')
     return f'''<?xml version="1.0" encoding="utf-8"?>
 <ImportExportXml xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" OrganizationVersion="9.2.25123.166" OrganizationSchemaType="Standard" CRMServerServiceabilityVersion="9.2.25123.00166">
   <Entities />

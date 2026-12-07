@@ -17,7 +17,9 @@ export type ActionCode = 'quarantine' | 'unquarantine' | 'delete' | 'setowner' |
   | 'envmanaged' | 'envunmanaged' | 'envdisable' | 'envenable' | 'envdelete' | 'envtoprod' | 'envtosandbox'
   | 'envadminon' | 'envadminoff' | 'envselfadmin' | 'envsecgroup' | 'envrename' | 'envsharing' | 'envchecker'
   | 'appunshare' | 'appbypasson' | 'appbypassoff' | 'flowrestore' | 'tenantsetting'
-  | 'soldelete' | 'solpurge' | 'conndelete' | 'dlpupdate' | 'dlpcreate' | 'dlpdelete';
+  | 'soldelete' | 'solpurge' | 'conndelete' | 'dlpupdate' | 'dlpcreate' | 'dlpdelete'
+  /** E-Mail an die Person, die den Eintrag anlegt (der Flow ab 1.4.0.0 sendet sie) – keine Aktion an einer Ressource */
+  | 'mailnotice';
 export type ResourceType = 'app' | 'flow' | 'environment' | 'solution' | 'connection' | 'dlppolicy' | 'tenant';
 
 export const ACTION_LABEL: { [c in ActionCode]: string } = {
@@ -54,7 +56,8 @@ export const ACTION_LABEL: { [c in ActionCode]: string } = {
   conndelete: 'Verbindung löschen',
   dlpupdate: 'DLP-Richtlinie ändern',
   dlpcreate: 'DLP-Richtlinie anlegen',
-  dlpdelete: 'DLP-Richtlinie löschen'
+  dlpdelete: 'DLP-Richtlinie löschen',
+  mailnotice: 'E-Mail-Benachrichtigung'
 };
 
 export const ACTION_ICON: { [c in ActionCode]: string } = {
@@ -65,7 +68,7 @@ export const ACTION_ICON: { [c in ActionCode]: string } = {
   envadminon: 'Lock', envadminoff: 'Unlock', envselfadmin: 'AddFriend', envsecgroup: 'Group', envrename: 'Rename',
   envsharing: 'Share', envchecker: 'CheckList', appunshare: 'UserRemove', appbypasson: 'SkypeCheck', appbypassoff: 'Cancel',
   flowrestore: 'Undo', tenantsetting: 'Settings',
-  dlpupdate: 'Shield', dlpcreate: 'Copy', dlpdelete: 'Delete'
+  dlpupdate: 'Shield', dlpcreate: 'Copy', dlpdelete: 'Delete', mailnotice: 'Mail'
 };
 
 /** Themenbereiche der Aktionen in der Detailansicht (Reihenfolge = Anzeige). */
@@ -89,7 +92,7 @@ export const ACTION_GROUP: { [c in ActionCode]: string } = {
   envrename: GROUP_GOVERNANCE, envsharing: GROUP_GOVERNANCE, envchecker: GROUP_GOVERNANCE, appbypasson: GROUP_GOVERNANCE, appbypassoff: GROUP_GOVERNANCE,
   dlpupdate: GROUP_GOVERNANCE, dlpcreate: GROUP_GOVERNANCE, tenantsetting: GROUP_GOVERNANCE,
   delete: GROUP_DELETE, envdelete: GROUP_DELETE, soldelete: GROUP_DELETE, solpurge: GROUP_DELETE, conndelete: GROUP_DELETE,
-  dlpdelete: GROUP_DELETE, flowrestore: GROUP_DELETE
+  dlpdelete: GROUP_DELETE, flowrestore: GROUP_DELETE, mailnotice: GROUP_COMMUNICATION
 };
 
 /** Aktionen, die sich für mehrere Einträge gesammelt ausführen lassen (je Ressourcentyp, Reihenfolge = Menü). */
@@ -161,18 +164,23 @@ export const ACTION_HINT: { [c in ActionCode]: string } = {
     + 'überschreiben. Mit Microsofts neuer Speicherprüfung gilt bei Speicherüberschreitung im Tenant: Sandboxen kommen nach 30 Tagen in den '
     + 'Administrationsmodus und werden nach 90 Tagen deaktiviert (nicht bei Pay-as-you-go).',
   soldelete: 'Gelöscht wird nur die Solution selbst (der „Container“). Apps, Flows, Tabellen und alle anderen Komponenten bleiben im Environment erhalten '
-    + 'und gehören danach nur noch zur Default Solution. Das lässt sich nicht rückgängig machen.',
+    + 'und gehören danach nur noch zur Default Solution. Das lässt sich nicht rückgängig machen. Kann der Flow die Solution nicht löschen, bekommst du '
+    + 'eine E-Mail mit dem Grund (Flow ab Version 1.4.0.0).',
   solpurge: 'Die Solution wird mit ihrem Inhalt gelöscht. Verwaltete Solutions werden deinstalliert – Microsoft entfernt dabei alle ihre Komponenten '
     + 'samt Daten. Bei nicht verwalteten löscht das Cockpit nur Komponenten, die ausschließlich zu dieser Solution gehören und von nichts anderem '
     + 'verwendet werden (Flows, Apps, Tabellen mit ihren Daten …), danach die Solution selbst. Komponenten anderer Solutions bleiben erhalten. '
     + 'Verbindungen der Solution werden anschließend nur gelöscht, wenn sie nirgends sonst verwendet werden (Flows, Apps, Solutions). '
-    + 'Unmittelbar vorher prüft das Cockpit alles noch einmal live. Das lässt sich nicht rückgängig machen.',
+    + 'Unmittelbar vorher prüft das Cockpit alles noch einmal live. Das lässt sich nicht rückgängig machen. Wurde eine Solution nicht gelöscht oder '
+    + 'blieben Komponenten erhalten (noch verwendet bzw. in anderen Solutions), bekommst du danach eine E-Mail mit allen Gründen (Flow ab Version 1.4.0.0).',
   conndelete: 'Die Verbindung wird im Environment gelöscht. Unmittelbar vorher prüft das Cockpit live, dass sie in keinem Flow, keiner App und '
     + 'keiner Solution (Verbindungsreferenz) mehr verwendet wird. Die Besitzerin bzw. der Besitzer müsste sie bei Bedarf neu anlegen. '
     + 'Das lässt sich nicht rückgängig machen.',
   dlpupdate: 'Die DLP-Richtlinie wird im Tenant geändert. Apps und Flows, die danach gegen sie verstoßen, werden blockiert bzw. ausgesetzt.',
   dlpcreate: 'Eine neue DLP-Richtlinie wird im Tenant angelegt und gilt sofort für die gewählten Environments.',
-  dlpdelete: 'Die DLP-Richtlinie wird im Tenant gelöscht. Ihre Regeln gelten danach nicht mehr. Das lässt sich nicht rückgängig machen.'
+  dlpdelete: 'Die DLP-Richtlinie wird im Tenant gelöscht. Ihre Regeln gelten danach nicht mehr. Das lässt sich nicht rückgängig machen.',
+  mailnotice: 'Nach „Solution gesamt löschen (inkl. Inhalt)“ bekommst du automatisch eine E-Mail, wenn eine Solution nicht gelöscht wurde oder Komponenten '
+    + 'erhalten blieben – mit allen Gründen. Der Flow „CoE Cockpit | Aktion ausführen“ (ab Version 1.4.0.0) verschickt sie über Office 365 Outlook, '
+    + 'immer nur an die Person, die das Löschen gestartet hat.'
 };
 
 export type ActionStatus = 'Angefordert' | 'In Arbeit' | 'Erledigt' | 'Fehler' | 'Abgelehnt';
@@ -371,7 +379,7 @@ export const ENV_CONFIRMED = 'Microsoft bestätigt:';
 export const COE_WRITTEN = 'Im CoE-Inventar sofort nachgezogen.';
 
 /** Aktionen, die der Flow „CoE Cockpit | Aktion ausführen“ ausführt (Auftrag „Angefordert“ → Flow setzt „In Arbeit“) */
-const FLOW_CODES: ActionCode[] = ['soldelete'];
+const FLOW_CODES: ActionCode[] = ['soldelete', 'mailnotice'];
 /**
  * Offener Auftrag zu dieser Ressource? „Angefordert“ bis 30 Minuten (so alte führt der Flow nicht mehr aus); „In Arbeit“ bis 15 Minuten bzw.
  * bei Aufträgen an den Flow bis 90 Minuten ab Anlage (er übernimmt sie bis zur 30. Minute, Ausführung samt Wiederholungen dauert) – danach gilt
