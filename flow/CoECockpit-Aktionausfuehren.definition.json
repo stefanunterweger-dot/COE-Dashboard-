@@ -312,6 +312,35 @@
                           },
                           "authentication": "@parameters('$authentication')"
                         }
+                      },
+                      "Mail_zu_alt_Fehler_vermerken": {
+                        "type": "OpenApiConnection",
+                        "inputs": {
+                          "host": {
+                            "connectionName": "shared_sharepointonline",
+                            "operationId": "HttpRequest",
+                            "apiId": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline"
+                          },
+                          "parameters": {
+                            "dataset": "@parameters('CoE Cockpit – SharePoint-Website (coeck_CockpitSiteUrl)')",
+                            "parameters/method": "POST",
+                            "parameters/uri": "_api/web/@{if(equals(length(trim(parameters('CoE Cockpit – Name der Aktionsliste (coeck_ActionListName)'))), 36), concat('lists(guid''', trim(parameters('CoE Cockpit – Name der Aktionsliste (coeck_ActionListName)')), ''')'), concat('lists/getbytitle(''', replace(trim(parameters('CoE Cockpit – Name der Aktionsliste (coeck_ActionListName)')), '''', ''''''), ''')'))}/items(@{triggerOutputs()?['body/ID']})",
+                            "parameters/headers": {
+                              "Accept": "application/json;odata=nometadata",
+                              "Content-Type": "application/json;odata=nometadata",
+                              "IF-MATCH": "*",
+                              "X-HTTP-Method": "MERGE"
+                            },
+                            "parameters/body": "@string(addProperty(json('{}'), 'Result', concat('Nicht ausgeführt: Der Flow hat den Auftrag erst nach mehr als 30 Minuten abgeholt (war er aus bzw. ausgesetzt?). Das Cockpit hatte die Ressource schon wieder freigegeben – bei Bedarf im Cockpit neu anfordern.', ' (E-Mail-Benachrichtigung an ', triggerOutputs()?['body/Author/Email'], ' nicht gesendet: ', coalesce(body('Mail_zu_alt_senden')?['error']?['message'], body('Mail_zu_alt_senden')?['message'], actions('Mail_zu_alt_senden')?['error']?['message'], 'Aktion Mail_zu_alt_senden ist fehlgeschlagen.'), ')')))"
+                          },
+                          "authentication": "@parameters('$authentication')"
+                        },
+                        "runAfter": {
+                          "Mail_zu_alt_senden": [
+                            "Failed",
+                            "TimedOut"
+                          ]
+                        }
                       }
                     },
                     "else": {
@@ -517,6 +546,35 @@
                         },
                         "authentication": "@parameters('$authentication')"
                       }
+                    },
+                    "Mail_nicht_uebernommen_Fehler_vermerken": {
+                      "type": "OpenApiConnection",
+                      "inputs": {
+                        "host": {
+                          "connectionName": "shared_sharepointonline",
+                          "operationId": "HttpRequest",
+                          "apiId": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline"
+                        },
+                        "parameters": {
+                          "dataset": "@parameters('CoE Cockpit – SharePoint-Website (coeck_CockpitSiteUrl)')",
+                          "parameters/method": "POST",
+                          "parameters/uri": "_api/web/@{if(equals(length(trim(parameters('CoE Cockpit – Name der Aktionsliste (coeck_ActionListName)'))), 36), concat('lists(guid''', trim(parameters('CoE Cockpit – Name der Aktionsliste (coeck_ActionListName)')), ''')'), concat('lists/getbytitle(''', replace(trim(parameters('CoE Cockpit – Name der Aktionsliste (coeck_ActionListName)')), '''', ''''''), ''')'))}/items(@{triggerOutputs()?['body/ID']})",
+                          "parameters/headers": {
+                            "Accept": "application/json;odata=nometadata",
+                            "Content-Type": "application/json;odata=nometadata",
+                            "IF-MATCH": "*",
+                            "X-HTTP-Method": "MERGE"
+                          },
+                          "parameters/body": "@string(addProperty(json('{}'), 'Result', concat('Nicht ausgeführt: Der Flow konnte den Auftrag nicht übernehmen (Status „In Arbeit“ ließ sich nicht setzen) – bitte im Cockpit neu anfordern.', ' (E-Mail-Benachrichtigung an ', triggerOutputs()?['body/Author/Email'], ' nicht gesendet: ', coalesce(body('Mail_nicht_uebernommen_senden')?['error']?['message'], body('Mail_nicht_uebernommen_senden')?['message'], actions('Mail_nicht_uebernommen_senden')?['error']?['message'], 'Aktion Mail_nicht_uebernommen_senden ist fehlgeschlagen.'), ')')))"
+                        },
+                        "authentication": "@parameters('$authentication')"
+                      },
+                      "runAfter": {
+                        "Mail_nicht_uebernommen_senden": [
+                          "Failed",
+                          "TimedOut"
+                        ]
+                      }
                     }
                   },
                   "else": {
@@ -623,6 +681,35 @@
                         "emailMessage/Importance": "Normal"
                       },
                       "authentication": "@parameters('$authentication')"
+                    }
+                  },
+                  "Mail_zu_spaet_Fehler_vermerken": {
+                    "type": "OpenApiConnection",
+                    "inputs": {
+                      "host": {
+                        "connectionName": "shared_sharepointonline",
+                        "operationId": "HttpRequest",
+                        "apiId": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline"
+                      },
+                      "parameters": {
+                        "dataset": "@parameters('CoE Cockpit – SharePoint-Website (coeck_CockpitSiteUrl)')",
+                        "parameters/method": "POST",
+                        "parameters/uri": "_api/web/@{if(equals(length(trim(parameters('CoE Cockpit – Name der Aktionsliste (coeck_ActionListName)'))), 36), concat('lists(guid''', trim(parameters('CoE Cockpit – Name der Aktionsliste (coeck_ActionListName)')), ''')'), concat('lists/getbytitle(''', replace(trim(parameters('CoE Cockpit – Name der Aktionsliste (coeck_ActionListName)')), '''', ''''''), ''')'))}/items(@{triggerOutputs()?['body/ID']})",
+                        "parameters/headers": {
+                          "Accept": "application/json;odata=nometadata",
+                          "Content-Type": "application/json;odata=nometadata",
+                          "IF-MATCH": "*",
+                          "X-HTTP-Method": "MERGE"
+                        },
+                        "parameters/body": "@string(addProperty(json('{}'), 'Result', concat('Nicht ausgeführt: Der Flow konnte den Auftrag erst nach mehr als 30 Minuten übernehmen (Wiederholungen beim Setzen von „In Arbeit“). Das Cockpit hatte die Ressource schon wieder freigegeben – bei Bedarf im Cockpit neu anfordern.', ' (E-Mail-Benachrichtigung an ', triggerOutputs()?['body/Author/Email'], ' nicht gesendet: ', coalesce(body('Mail_zu_spaet_senden')?['error']?['message'], body('Mail_zu_spaet_senden')?['message'], actions('Mail_zu_spaet_senden')?['error']?['message'], 'Aktion Mail_zu_spaet_senden ist fehlgeschlagen.'), ')')))"
+                      },
+                      "authentication": "@parameters('$authentication')"
+                    },
+                    "runAfter": {
+                      "Mail_zu_spaet_senden": [
+                        "Failed",
+                        "TimedOut"
+                      ]
                     }
                   }
                 },
@@ -1045,6 +1132,14 @@
                   "@empty(triggerOutputs()?['body/Author/Email'])",
                   false
                 ]
+              },
+              {
+                "not": {
+                  "equals": [
+                    "@if(not(empty(variables('Abgelehnt'))), 'Abgelehnt', if(not(empty(variables('Fehler'))), 'Fehler', if(empty(variables('Ergebnis')), 'Fehler', 'Erledigt')))",
+                    "Erledigt"
+                  ]
+                }
               }
             ]
           },
@@ -1094,6 +1189,60 @@
                   "TimedOut"
                 ]
               }
+            }
+          },
+          "else": {
+            "actions": {}
+          }
+        },
+        "Lauf_pruefen": {
+          "type": "If",
+          "runAfter": {
+            "Mail_Ergebnis": [
+              "Succeeded",
+              "Failed",
+              "TimedOut"
+            ]
+          },
+          "expression": {
+            "or": [
+              {
+                "equals": [
+                  "@actions('Status_zurueckschreiben')?['status']",
+                  "Failed"
+                ]
+              },
+              {
+                "equals": [
+                  "@actions('Status_zurueckschreiben')?['status']",
+                  "TimedOut"
+                ]
+              },
+              {
+                "equals": [
+                  "@actions('Mail_Ergebnis')?['status']",
+                  "Failed"
+                ]
+              },
+              {
+                "equals": [
+                  "@actions('Mail_Ergebnis')?['status']",
+                  "TimedOut"
+                ]
+              }
+            ]
+          },
+          "actions": {
+            "Lauf_fehlgeschlagen": {
+              "type": "Terminate",
+              "inputs": {
+                "runStatus": "Failed",
+                "runError": {
+                  "code": "ErgebnisNichtZurueckgeschrieben",
+                  "message": "Status bzw. Ergebnis ließ sich nicht in die Liste „CoE Cockpit Aktionen“ zurückschreiben (der Eintrag steht ggf. noch auf „In Arbeit“) oder der Fehler der E-Mail-Benachrichtigung ließ sich nicht vermerken – Details in den Aktionen „Status_zurueckschreiben“ bzw. „Mail_Ergebnis“."
+                }
+              },
+              "runAfter": {}
             }
           },
           "else": {

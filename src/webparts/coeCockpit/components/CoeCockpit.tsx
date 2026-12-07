@@ -28,7 +28,7 @@ import { BulkNotifyPanel } from './BulkNotifyPanel';
 import { MailService } from '../services/MailService';
 import { describeEntry, INotifyLogMap, NotifyLogService, NotifyMethod } from '../services/NotifyLogService';
 import { ActionService, IActionSetupState } from '../services/ActionService';
-import { ACTION_GROUP, ACTION_GROUP_ORDER, DEFAULT_ACTION_GROUP, isDeletedInCoe, recentEnvAction, ACTION_ICON, ACTION_LABEL, ACTION_LOG_KEY, ActionCode, actionsFor, BULK_CODES, GROUP_COMMUNICATION, hasOpenRequest, IActionItem, resourceOf, withEnvActions } from '../models/actions';
+import { ACTION_GROUP, ACTION_GROUP_ORDER, DEFAULT_ACTION_GROUP, isDeletedInCoe, recentEnvAction, ACTION_ICON, ACTION_LABEL, ACTION_LOG_KEY, ActionCode, actionsFor, BULK_CODES, GROUP_COMMUNICATION, hasOpenRequest, IActionItem, itemsFor, resourceOf, withEnvActions } from '../models/actions';
 import { BulkActionDialog } from './BulkActionDialog';
 import { ActionDialog, IActionTarget } from './ActionDialog';
 import { ActionLogView } from './ActionLogView';
@@ -2519,7 +2519,7 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
   const panelLastAction = (): { code: string; label: string; date: string; by: string; reason?: string; status?: string } | undefined => {
     const rec = actionRecord();
     const res = panel && rec && canAct ? resourceOf(panel.table.logicalName, rec) : undefined;
-    const it = res ? (actionItems || []).filter(i => i.resourceId === res.id && i.status === 'Erledigt')[0] : undefined;
+    const it = res ? itemsFor(actionItems, res.id).filter(i => i.status === 'Erledigt')[0] : undefined;
     return it ? { code: it.action, label: ACTION_LABEL[it.action] || it.action, date: it.completedAt || it.created, by: it.requestedBy, reason: it.reason, status: it.status } : undefined;
   };
   /**
@@ -2533,7 +2533,7 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
     const rec = actionRecord();
     const res = pair && panel && rec && canAct ? resourceOf(panel.table.logicalName, rec) : undefined;
     // Liste ist nach Zeit absteigend sortiert: erster passender Eintrag = jüngster
-    const it = res && pair ? (actionItems || []).filter(i => i.resourceId === res.id && i.status === 'Erledigt' && pair.indexOf(i.action) >= 0)[0] : undefined;
+    const it = res && pair ? itemsFor(actionItems, res.id).filter(i => i.status === 'Erledigt' && pair.indexOf(i.action) >= 0)[0] : undefined;
     return it && pair && it.action === pair[0]
       ? { code: it.action, label: ACTION_LABEL[it.action] || it.action, date: it.completedAt || it.created, by: it.requestedBy, reason: it.reason, status: it.status }
       : undefined;
@@ -2541,7 +2541,7 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
   const panelActionHistory = (): JSX.Element | undefined => {
     const rec = actionRecord();
     const res = panel && rec && canAct ? resourceOf(panel.table.logicalName, rec) : undefined;
-    const list = res ? (actionItems || []).filter(i => i.resourceId === res.id).slice(0, 3) : [];
+    const list = res ? itemsFor(actionItems, res.id).slice(0, 3) : [];
     if (!list.length) {
       return undefined;
     }

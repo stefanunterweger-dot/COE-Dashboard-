@@ -70,9 +70,14 @@ function flowMail(subject: string, body: string): void {
   const ww = w as unknown as { __flowMails?: { to: string; subject: string; body: string }[] };
   (ww.__flowMails = ww.__flowMails || []).push({ to: AUTHOR_MAIL, subject, body });
 }
-/** „Solution löschen“ nicht erledigt → E-Mail an die anfragende Person (wie Flow 1.4.0.0) */
+/** „Solution löschen“ nicht erledigt → E-Mail an die anfragende Person (wie Flow 1.4.0.0); scheitert sie, steht das im Ergebnis. Bei „Erledigt“ keine. */
 function solFailMail(item: Record<string, unknown>): void {
   if (item.Action === 'soldelete' && item.Status !== 'Erledigt') {
+    if (w.__flowMailFail) {
+      item.Result = `${String(item.Result || '')} (E-Mail-Benachrichtigung an ${AUTHOR_MAIL} nicht gesendet: Die Verbindung „CoE Cockpit – Office 365 Outlook“ `
+        + 'ist nicht eingerichtet (Vorschau – simulierter Flow).)';
+      return;
+    }
     flowMail(`CoE Cockpit: Solution „${String(item.ResourceName || '')}“ nicht gelöscht`, `Status: ${String(item.Status)}\nGrund: ${String(item.Result || '')}`);
   }
 }

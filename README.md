@@ -12,7 +12,7 @@ Apps, Flows, Environments und Maker sind vorkonfiguriert, weitere Tabellen lasse
 Nachbau der CoE-App **„Power Platform Admin View“** (CoE Starter Kit, Core Components) als SharePoint-Webpart. Die Daten kommen
 direkt aus den Dataverse-Tabellen des CoE; nur **Copilot-Credits / Abrechnungspläne** werden live über die Power Platform API gelesen.
 Ändernde Aktionen führt das Cockpit direkt mit den Rechten der angemeldeten Person aus (aktive Rolle „Power Platform Administrator“) und
-protokolliert jede in einer SharePoint-Liste; nur „Solution löschen“ läuft über einen Flow mit Dienstkonto (siehe „Aktionen“).
+protokolliert jede in einer SharePoint-Liste; nur „Solution löschen“ und die E-Mail-Benachrichtigungen nach „Solution gesamt löschen“ laufen über einen Flow mit Dienstkonto (siehe „Aktionen“).
 „Solution gesamt löschen (inkl. Inhalt)“ läuft direkt im Webpart – mit der Rolle **Systemadministrator** der angemeldeten Person im Ziel-Environment.
 
 | Bereich | Beschreibung |
@@ -280,7 +280,7 @@ Organisations- bzw. Geschäftsbereichs-Reichweite). Fehlt das Recht, steht im Er
 **Grundsatz:** Was die Rolle **Power Platform Administrator** kann, führt das Cockpit **direkt** aus – im Namen der angemeldeten Person,
 ohne Flow und ohne Dienstkonto. Microsoft prüft dabei bei jedem Aufruf selbst, ob die Rolle **aktiv** ist (PIM wird also erzwungen), und im
 Audit-Log steht die echte Person. Nur was zusätzlich Rechte **im jeweiligen Environment** braucht (System Administrator bzw. System Customizer),
-läuft als Auftrag über den Flow – derzeit nur „Solution löschen“. Ausnahme: **„Solution gesamt löschen (inkl. Inhalt)“** läuft direkt im Webpart
+läuft als Auftrag über den Flow – derzeit nur „Solution löschen“; außerdem verschickt der Flow (ab 1.4.0.0) die E-Mail-Benachrichtigungen (`mailnotice`). Ausnahme: **„Solution gesamt löschen (inkl. Inhalt)“** läuft direkt im Webpart
 mit der Rolle Systemadministrator der angemeldeten Person im Ziel-Environment (Microsoft prüft die Rolle bei jedem Aufruf).
 
 **Protokoll:** Jede Aktion steht in der SharePoint-Liste **„CoE Cockpit Aktionen“** (Aktion, Ressource, IDs, Zielperson, Pflicht-Begründung,
@@ -376,7 +376,7 @@ Person nach; klappt das nicht, steht ein Hinweis im Ergebnis – der nächste Co
 1. **SharePoint-Gruppe** wählen oder mit „Gruppe anlegen“ erstellen (Standard: **„CoE Cockpit Admins“**).
 2. **„Aktionsliste einrichten“**: legt die Liste an und gibt ihr eigene Berechtigungen – nur die Gruppe (Bearbeiten) und die Websitebesitzer (Vollzugriff).
 3. Berechtigungen für die direkten Aufrufe freigeben: `.\scripts\Grant-CoeCockpitPermissions.ps1 -Actions` (oder unter „API-Zugriff“ genehmigen).
-4. Für „Solution löschen“: Flow „CoE Cockpit | Aktion ausführen“ im CoE-Environment importieren (siehe nächster Abschnitt); dort denselben Gruppennamen eintragen.
+4. Für „Solution löschen“ **und für die E-Mail-Benachrichtigungen nach „Solution gesamt löschen (inkl. Inhalt)“**: Flow „CoE Cockpit | Aktion ausführen“ **ab Version 1.4.0.0** im CoE-Environment importieren (siehe nächster Abschnitt); dort denselben Gruppennamen eintragen. Ohne den Flow kommt keine E-Mail, und die Einträge „E-Mail-Benachrichtigung“ bleiben auf „Angefordert“.
 
 ### Flow „CoE Cockpit | Aktion ausführen“ („Solution löschen“ und E-Mail-Benachrichtigungen)
 
@@ -387,7 +387,8 @@ Die Lösung enthält nur, was ein Dienstkonto braucht – **3 Verbindungsreferen
 neu in 1.4.0.0). **Neu in 1.4.0.0 – E-Mail an die Person, die den Auftrag angelegt hat** („Erstellt von“; nie an eine andere Adresse), aus dem
 Postfach des Dienstkontos:
 - **„Solution löschen“ nicht erledigt** (Abgelehnt oder Fehler – auch „zu alt“, „zu spät übernommen“ und „nicht übernommen“): Betreff „CoE Cockpit:
-  Solution „…“ nicht gelöscht“ mit Status, Grund, Environment, Zeitpunkt und Begründung. Scheitert die E-Mail, steht das im Ergebnis des Auftrags.
+  Solution „…“ nicht gelöscht“ mit Status, Grund, Environment, Zeitpunkt und Begründung. Bei „Erledigt“ keine E-Mail. Scheitert die E-Mail, steht das
+  im Ergebnis des Auftrags; ließ sich das Ergebnis nicht zurückschreiben, endet der Lauf als „Fehlgeschlagen“ (Benachrichtigung von Power Automate).
 - **Benachrichtigungen des Webparts** (Auftrag `mailnotice`, im Aktionsprotokoll „E-Mail-Benachrichtigung“): nach „Solution gesamt löschen (inkl.
   Inhalt)“ die Liste der nicht gelöschten Solutions und der gelöschten mit erhaltenen Komponenten, jeweils mit Grund (siehe
   [Solutions ohne gültigen Besitzer](#solutions-ohne-gültigen-besitzer-bereinigen)). Für sie gilt die 30-Minuten-Frist nicht (sie sperren keine Ressource).
@@ -634,10 +635,13 @@ werden – bitte neu laden.“
    noch verwendet wird –, Rolle fehlt, nicht prüfbar, abgelehnt, Fehler, Datenverlust nicht bestätigt, Lauf vorher angehalten) oder blieben bei einer
    gelöschten **Komponenten erhalten** (noch verwendet bzw. auch in anderen Solutions, Verweise auf System- bzw. verwaltete Komponenten), legt das
    Cockpit nach dem Lauf **einen** Auftrag „E-Mail-Benachrichtigung“ (`mailnotice`) an. Der Flow schickt ihn an die Person, die gelöscht hat –
-   Betreff z. B. „CoE Cockpit: 2 Solutions nicht gelöscht, bei 1 blieben Komponenten erhalten“, Text: Zeitpunkt, Begründung, Abschnitt „NICHT
-   GELÖSCHT“ und Abschnitt „GELÖSCHT, ABER KOMPONENTEN BLIEBEN ERHALTEN“ je Solution mit Environment und allen Gründen (je Solution höchstens
-   1.500 Zeichen bzw. 25 Komponenten, insgesamt 20.000 Zeichen). Wurde alles gelöscht und blieb nichts erhalten, kommt keine E-Mail. Wird gar
-   nicht gestartet (nichts löschbar), gibt es keinen Lauf und keine E-Mail – die Gründe stehen dann in der Vorschau. Die Regel selbst bleibt:
+   Betreff z. B. „CoE Cockpit: 2 Solutions nicht gelöscht, bei 1 blieben Komponenten erhalten“, Text: Zeitpunkt, Begründung und je Solution mit
+   Environment und allen Gründen die Abschnitte „NICHT GELÖSCHT“ (unverändert im Environment), „NICHT VOLLSTÄNDIG GELÖSCHT“ (das Löschen bzw. die
+   Deinstallation hatte begonnen und scheiterte – ein Teil kann schon gelöscht sein, bitte im Environment prüfen) und „GELÖSCHT, ABER KOMPONENTEN
+   BLIEBEN ERHALTEN“ (je Solution höchstens 1.500 Zeichen bzw. 25 Komponenten, bei vielen Solutions entsprechend weniger, insgesamt 20.000 Zeichen).
+   War eine Solution beim Löschen schon von anderer Seite gelöscht, meldet die E-Mail sie nicht. Wurde alles gelöscht und blieb nichts erhalten,
+   kommt keine E-Mail. Nicht ausgeführte Solutions der Auswahl stehen mit Grund auch in der Ergebnisliste des Dialogs (und in „Ergebnisse als CSV“).
+   Wird gar nicht gestartet (nichts löschbar), gibt es keinen Lauf und keine E-Mail – die Gründe stehen dann in der Vorschau. Die Regel selbst bleibt:
    Komponenten, die noch verwendet werden, sperren die ganze Solution; Komponenten, die auch zu einer anderen Solution gehören, bleiben erhalten.
 
 **Nicht umkehrbar:** Gelöschte Tabellendaten lassen sich nur über eine Wiederherstellung des Environments (Backup) zurückholen.

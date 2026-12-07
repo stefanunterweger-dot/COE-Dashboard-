@@ -1776,6 +1776,10 @@ export interface IPurgeOutcome {
   remaining: string[];
   connections: string[];
   coeUpdated: boolean;
+  /** Löschen bzw. Deinstallation begonnen – bei „Fehler“ kann ein Teil schon gelöscht bzw. ausgeschaltet sein (Stand im Environment prüfen) */
+  touched?: boolean;
+  /** bei der Ausführung bereits gelöscht – das Cockpit hat nichts entfernt (nur das CoE-Inventar nachgezogen) */
+  alreadyGone?: boolean;
 }
 
 export interface IPurgeRun {
@@ -1809,6 +1813,7 @@ export async function executePurge(ctx: IPurgeContext, approved: IPurgePlan, run
   run.onProgress('Live-Prüfung wird wiederholt …');
   const fresh = await previewPurge(ctx, c, t => run.onProgress(t));
   if (fresh.state === 'gone') {
+    out.alreadyGone = true;
     out.coeUpdated = await markCoeDeleted(ctx.coe, c.coeId);
     out.status = 'Erledigt';
     out.text = `Die Solution war im Environment bereits gelöscht – ${out.coeUpdated ? 'CoE-Inventar nachgezogen' : 'CoE-Inventar konnte nicht nachgezogen werden (keine Schreibrechte)'}.`;
@@ -1851,6 +1856,8 @@ export async function executePurge(ctx: IPurgeContext, approved: IPurgePlan, run
     }
   }
   const deletedIds: string[] = [];
+  // ab hier ändern die Aufrufe das Environment – auch ein gescheiterter Aufruf kann schon gewirkt haben (Zeitüberschreitung)
+  out.touched = true;
   if (c.managed) {
     await uninstall(svc, c, fresh, run, out, envSaved);
   } else {

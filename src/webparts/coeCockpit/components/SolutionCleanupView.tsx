@@ -450,7 +450,15 @@ export const SolutionCleanupView: React.FC<ISolutionCleanupViewProps> = props =>
 };
 
 interface IPlanRow { item: ISolCandidate; plan?: IPurgePlan; step: string }
-interface IRunResult { item: ISolCandidate; status: string; text: string }
+interface IRunResult {
+  item: ISolCandidate;
+  status: string;
+  text: string;
+  /** Löschen bzw. Deinstallation hatte begonnen (bei „Fehler“: ein Teil kann schon gelöscht sein) */
+  begun?: boolean;
+  /** bei der Ausführung bereits gelöscht – nichts vom Cockpit entfernt */
+  alreadyGone?: boolean;
+}
 
 const STATE_LABEL: { [s: string]: string } = { ready: 'Löschbar', blocked: 'Gesperrt', gone: 'Bereits gelöscht', norole: 'Rolle fehlt', error: 'Nicht prüfbar' };
 
@@ -565,29 +573,47 @@ const PurgeDialog: React.FC<{
   /**
    * Nach dem Lauf: Nicht Gelöschtes der Auswahl (gesperrt, nicht prüfbar, abgelehnt, Fehler, übersprungen, nicht gestartet) und gelöschte
    * Solutions mit erhaltenen Komponenten als E-Mail an die Person, die gelöscht hat – als Auftrag „mailnotice“ an den Flow (ab 1.4.0.0).
+   * Nicht ausgeführte Solutions der Auswahl kommen mit Grund auch in die Ergebnisliste (und damit in „Ergebnisse als CSV“).
    */
   const sendNotice = async (out: IRunResult[], started: Date): Promise<void> => {
     const res: { [coeId: string]: IRunResult } = {};
     out.forEach(r => { res[r.item.coeId] = r; });
+    const extra: IRunResult[] = [];
     const noticeRows: INoticeRow[] = rowsRef.current.map(r => {
       const p = r.plan;
       const base: INoticeRow = { name: r.item.displayName, env: r.item.envName };
       const x = res[r.item.coeId];
       if (x) {
-        return x.status === 'Erledigt' ? { ...base, keeps: p && p.state === 'ready' ? p.keeps : [] } : { ...base, notDeleted: `${x.status} – ${x.text}` };
+        if (x.status === 'Erledigt') {
+          // bei der Ausführung schon gelöscht (z. B. von anderer Seite): nichts vom Cockpit entfernt – keine „erhaltenen“ Komponenten melden
+          return { ...base, keeps: p && p.state === 'ready' && !x.alreadyGone ? p.keeps : [] };
+        }
+        // vor dem Lauf schon gelöscht: nur das CoE-Inventar ließ sich nicht nachziehen (außer die Live-Prüfung fand sie wieder)
+        if (p && p.state === 'gone' && x.status !== 'Abgelehnt') {
+          return base;
+        }
+        return { ...base, notDeleted: `${x.status} – ${x.text}`, begun: !!x.begun };
       }
+      let status: string;
+      let why: string;
       if (!p) {
-        return { ...base, notDeleted: 'nicht geprüft – die Live-Vorschau war noch nicht fertig.' };
-      }
-      if (p.state === 'gone') {
+        status = 'Nicht geprüft';
+        why = 'Die Live-Vorschau war noch nicht fertig.';
+      } else if (p.state === 'gone') {
         return base;
+      } else if (p.state === 'ready') {
+        status = 'Nicht gestartet';
+        why = 'Der Lauf wurde vorher angehalten.';
+      } else {
+        status = STATE_LABEL[p.state] || p.state;
+        why = p.blocks.join(' ') || (p.state === 'norole' ? 'Dir fehlt die Rolle Systemadministrator im Environment – nicht prüfbar.' : 'Nicht prüfbar.');
       }
-      if (p.state === 'ready') {
-        return { ...base, notDeleted: 'nicht gestartet – der Lauf wurde vorher angehalten.' };
-      }
-      const why = p.blocks.join(' ') || (p.state === 'norole' ? 'Dir fehlt die Rolle Systemadministrator im Environment – nicht prüfbar.' : 'nicht prüfbar.');
-      return { ...base, notDeleted: `${STATE_LABEL[p.state] || p.state} – ${why}` };
+      extra.push({ item: r.item, status, text: why });
+      return { ...base, notDeleted: `${status} – ${why}` };
     });
+    if (extra.length) {
+      setResults(out.concat(extra));
+    }
     const n = purgeNotice(noticeRows, rowsRef.current.length, started, reason);
     if (!n) {
       return;
@@ -597,11 +623,15 @@ const PurgeDialog: React.FC<{
         props.requestedBy, 'Angefordert');
       setChanged(true);
       setNotice({
-        ok: true, text: 'Du bekommst eine E-Mail mit den nicht gelöschten Solutions bzw. den erhaltenen Komponenten und allen Gründen: Der Flow „CoE Cockpit | '
-          + 'Aktion ausführen“ (ab Version 1.4.0.0) verschickt sie in den nächsten Minuten (Eintrag „E-Mail-Benachrichtigung“ im Aktionsprotokoll).'
+        ok: true, text: 'E-Mail-Benachrichtigung angefordert: Ist der Flow „CoE Cockpit | Aktion ausführen“ ab Version 1.4.0.0 eingerichtet, bekommst du in den '
+          + 'nächsten Minuten eine E-Mail mit den nicht gelöschten Solutions bzw. den erhaltenen Komponenten und allen Gründen. Den Stand zeigt der Eintrag '
+          + '„E-Mail-Benachrichtigung“ im Aktionsprotokoll – bleibt er auf „Angefordert“, ist der Flow nicht eingerichtet oder ausgeschaltet.'
       });
     } catch (e) {
-      setNotice({ ok: false, text: `E-Mail-Benachrichtigung nicht möglich (Aktionsprotokoll): ${e instanceof Error ? e.message : String(e)} – die Gründe stehen in der Ergebnisliste.` });
+      setNotice({
+        ok: false, text: `E-Mail-Benachrichtigung nicht möglich (Aktionsprotokoll): ${e instanceof Error ? e.message : String(e)} – die Gründe stehen in der `
+          + 'Ergebnisliste; vor dem Schließen mit „Ergebnisse als CSV“ sichern.'
+      });
     }
   };
 
@@ -657,7 +687,8 @@ const PurgeDialog: React.FC<{
             onEnvValues: t => props.actions.progress(id, ('Wird ausgeführt … ' + t).slice(0, PROTOCOL_TEXT_MAX))
           });
         } catch (e) {
-          outcome = { status: 'Fehler', text: e instanceof Error ? e.message : String(e), deleted: [], remaining: [], connections: [], coeUpdated: false };
+          // Stand unbekannt (der Fehler kann nach einem Löschschritt kommen)
+          outcome = { status: 'Fehler', text: e instanceof Error ? e.message : String(e), deleted: [], remaining: [], connections: [], coeUpdated: false, touched: true };
         }
         // Anzeige (Ergebnisliste, Tooltip, CSV) mit dem vollständigen Text; das Protokoll mit der nach Wichtigkeit begrenzten Fassung
         let text = outcome.text;
@@ -665,7 +696,7 @@ const PurgeDialog: React.FC<{
         if (!logged) {
           text += ' (Aktionsprotokoll nicht abgeschlossen – Eintrag steht noch auf „In Arbeit“)';
         }
-        out.push({ item, status: outcome.status, text });
+        out.push({ item, status: outcome.status, text, begun: !!outcome.touched, alreadyGone: !!outcome.alreadyGone });
         props.onResult(item.coeId, { status: outcome.status, text });
         setResults(out.slice());
       }
@@ -813,7 +844,7 @@ const PurgeDialog: React.FC<{
             {results.map(r => (
               <div key={r.item.coeId} data-sol-result={r.item.uniqueName} data-sol-status={r.status}>
                 <b>{r.item.displayName}:</b>{' '}
-                <Pill tone={r.status === 'Erledigt' ? 'success' : r.status === 'Abgelehnt' || r.status === 'Übersprungen' ? 'warning' : 'danger'}>{r.status === 'Erledigt' ? 'Gelöscht' : r.status}</Pill> {r.text}
+                <Pill tone={r.status === 'Erledigt' ? 'success' : r.status === 'Fehler' ? 'danger' : 'warning'}>{r.status === 'Erledigt' ? 'Gelöscht' : r.status}</Pill> {r.text}
               </div>
             ))}
           </div>

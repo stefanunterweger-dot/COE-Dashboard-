@@ -25,7 +25,8 @@ für direkt ausgeführte Aktionen ins Protokoll schreibt („In Arbeit“ → �
   4. CoE-Inventar nachziehen (Solution gelöscht) – Fehler dabei sind nur ein Hinweis
   5. Status „Erledigt“, „Fehler“ oder „Abgelehnt“ mit Ergebnistext und Zeitpunkt zurückschreiben
   6. „Solution löschen“ nicht erledigt (auch zu alt, zu spät übernommen, nicht übernommen): E-Mail an die anfragende Person mit
-     Status, Grund, Environment und Begründung (ab 1.4.0.0); scheitert die E-Mail, steht das im Ergebnis.
+     Status, Grund, Environment und Begründung (ab 1.4.0.0); scheitert die E-Mail, steht das im Ergebnis. Bei „Erledigt“ keine E-Mail.
+     Ließ sich das Ergebnis nicht zurückschreiben, endet der Lauf als „Fehlgeschlagen“.
   Benachrichtigungen („mailnotice“) sperren keine Ressource – für sie gilt die 30-Minuten-Frist nicht.
 """
 import io
@@ -138,6 +139,10 @@ AUTHOR_MAIL = "triggerOutputs()?['body/Author/Email']"
 MAIL_FOOT = ("<p style=\"color:#605e5c;font-size:12px\">Automatische Nachricht des Flows „CoE Cockpit | Aktion ausführen“ "
              "(Liste „CoE Cockpit Aktionen“, Eintrag @{triggerOutputs()?['body/ID']}).</p></div>")
 MAIL_HEAD = "<div style=\"font-family:Segoe UI,Arial,sans-serif;font-size:14px\">"
+# Auftrag in der Liste – Liste über Titel oder ID (GUID) ansprechen
+LIST_SEG = (f"@{{if(equals(length(trim({P_LIST})), 36), concat('lists(guid''', trim({P_LIST}), ''')'), "
+            f"concat('lists/getbytitle(''', replace(trim({P_LIST}), '''', ''''''), ''')'))}}")
+ITEM_URI = f"_api/web/{LIST_SEG}/items(@{{triggerOutputs()?['body/ID']}})"
 
 
 def send_mail(subject, body, run_after=None):
@@ -150,10 +155,11 @@ def send_mail(subject, body, run_after=None):
     }, run_after)
 
 
-def sol_fail_mail(name, status_expr, text_expr, run_after, extra=None):
+def sol_fail_mail(name, status_expr, text_expr, run_after, cond=None):
     """
     „Solution löschen“ nicht ausgeführt (Abgelehnt/Fehler): E-Mail an die anfragende Person. Nur für diese Aktion und nur mit bekannter
-    Adresse; status_expr/text_expr sind Ausdrücke ohne @.
+    Adresse; status_expr/text_expr sind Ausdrücke ohne @ (text_expr = Ergebnistext, wie er im Auftrag steht). Scheitert die E-Mail, wird
+    das an den Ergebnistext angehängt. cond: zusätzliche Bedingung.
     """
     body = (MAIL_HEAD
             + "<p>Hallo @{" + html("triggerOutputs()?['body/Author/DisplayName']") + "},</p>"
@@ -164,12 +170,20 @@ def sol_fail_mail(name, status_expr, text_expr, run_after, extra=None):
             + "<b>Auftrag vom:</b> @{convertFromUtc(triggerOutputs()?['body/Created'], 'W. Europe Standard Time', 'dd.MM.yyyy HH:mm')}<br>"
             + "<b>Begründung:</b> @{" + html("triggerOutputs()?['body/Reason']") + "}</p>"
             + MAIL_FOOT)
-    acts = {f'{name}_senden': send_mail("@{concat('CoE Cockpit: Solution „', triggerOutputs()?['body/ResourceName'], '“ nicht gelöscht')}", body)}
-    acts.update(extra or {})
+    err = err_of(f'{name}_senden')[2:-1]
+    note = (f"@string(addProperty(json('{{}}'), 'Result', concat({text_expr}, ' (E-Mail-Benachrichtigung an ', {AUTHOR_MAIL}, "
+            f"' nicht gesendet: ', {err}, ')')))")
+    acts = {
+        f'{name}_senden': send_mail("@{concat('CoE Cockpit: Solution „', triggerOutputs()?['body/ResourceName'], '“ nicht gelöscht')}", body),
+        f'{name}_Fehler_vermerken': sp_http('POST', ITEM_URI, note, {f'{name}_senden': ['Failed', 'TimedOut']}, merge=True)
+    }
+    conds = [{'equals': [ACTION, 'soldelete']}, {'equals': [f'@empty({AUTHOR_MAIL})', False]}]
+    if cond:
+        conds.append(cond)
     return {
         'type': 'If',
         'runAfter': run_after,
-        'expression': {'and': [{'equals': [ACTION, 'soldelete']}, {'equals': [f'@empty({AUTHOR_MAIL})', False]}]},
+        'expression': {'and': conds},
         'actions': acts,
         'else': {'actions': {}}
     }
@@ -339,10 +353,7 @@ def strip_none(x):
 
 
 def definition():
-    # Liste über Titel oder ID (GUID) ansprechen
-    list_seg = (f"@{{if(equals(length(trim({P_LIST})), 36), concat('lists(guid''', trim({P_LIST}), ''')'), "
-                f"concat('lists/getbytitle(''', replace(trim({P_LIST}), '''', ''''''), ''')'))}}")
-    item_uri = f"_api/web/{list_seg}/items(@{{triggerOutputs()?['body/ID']}})"
+    item_uri = ITEM_URI
 
     switch = {
         'type': 'Switch',
@@ -388,9 +399,6 @@ def definition():
                 "if(empty(variables('Ergebnis')), 'Unerwarteter Fehler im Flow – Details im Ausführungsverlauf von „CoE Cockpit | Aktion ausführen“.', "
                 "concat(variables('Ergebnis'), variables('Hinweis')))))")
     end_body = f"@string(addProperty(addProperty(addProperty(json('{{}}'), 'Status', {end_status}), 'Result', {end_text}), 'CompletedAt', utcNow()))"
-    mail_err = err_of('Mail_Ergebnis_senden')[2:-1]
-    mail_fail_body = (f"@string(addProperty(json('{{}}'), 'Result', concat({end_text}, ' (E-Mail-Benachrichtigung an ', {AUTHOR_MAIL}, "
-                      f"' nicht gesendet: ', {mail_err}, ')')))")
 
     # 0. Auftrag neu lesen – Status und Alter jetzt, nicht beim Abfragen des Auslösers; ETag für das bedingte Schreiben von „In Arbeit“
     #    (odata=minimalmetadata liefert „odata.etag“ im Text)
@@ -495,10 +503,29 @@ def definition():
         'Ausfuehrung': scope,
         # nur nach einer Ausführung (nicht, wenn „In Arbeit“ nicht geschrieben werden konnte – dann lief nichts)
         'Status_zurueckschreiben': sp_http('POST', item_uri, end_body, {'Ausfuehrung': ['Succeeded', 'Failed', 'TimedOut']}, merge=True),
-        # „Solution löschen“ nicht erledigt → E-Mail an die anfragende Person (auch wenn das Zurückschreiben scheiterte)
-        'Mail_Ergebnis': sol_fail_mail('Mail_Ergebnis', end_status, end_text, {'Status_zurueckschreiben': ['Succeeded', 'Failed', 'TimedOut']}, {
-            'Mail_Ergebnis_Fehler_vermerken': sp_http('POST', item_uri, mail_fail_body, {'Mail_Ergebnis_senden': ['Failed', 'TimedOut']}, merge=True)
-        })
+        # „Solution löschen“ nicht erledigt → E-Mail an die anfragende Person (auch wenn das Zurückschreiben scheiterte); bei „Erledigt“ keine
+        'Mail_Ergebnis': sol_fail_mail('Mail_Ergebnis', end_status, end_text, {'Status_zurueckschreiben': ['Succeeded', 'Failed', 'TimedOut']},
+                                       {'not': {'equals': [f'@{end_status}', 'Erledigt']}}),
+        # Zurückschreiben gescheitert (Eintrag bleibt „In Arbeit“) bzw. E-Mail-Zweig unbehandelt gescheitert: Lauf als „Fehlgeschlagen“
+        # kennzeichnen – sonst wäre die E-Mail-Prüfung die letzte Aktion und der Lauf erschiene erfolgreich
+        'Lauf_pruefen': {
+            'type': 'If',
+            'runAfter': {'Mail_Ergebnis': ['Succeeded', 'Failed', 'TimedOut']},
+            'expression': {'or': [
+                {'equals': ["@actions('Status_zurueckschreiben')?['status']", 'Failed']},
+                {'equals': ["@actions('Status_zurueckschreiben')?['status']", 'TimedOut']},
+                {'equals': ["@actions('Mail_Ergebnis')?['status']", 'Failed']},
+                {'equals': ["@actions('Mail_Ergebnis')?['status']", 'TimedOut']}]},
+            'actions': {'Lauf_fehlgeschlagen': {
+                'type': 'Terminate',
+                'inputs': {'runStatus': 'Failed', 'runError': {
+                    'code': 'ErgebnisNichtZurueckgeschrieben',
+                    'message': 'Status bzw. Ergebnis ließ sich nicht in die Liste „CoE Cockpit Aktionen“ zurückschreiben (der Eintrag steht ggf. '
+                               'noch auf „In Arbeit“) oder der Fehler der E-Mail-Benachrichtigung ließ sich nicht vermerken – Details in den '
+                               'Aktionen „Status_zurueckschreiben“ bzw. „Mail_Ergebnis“.'}},
+                'runAfter': {}}},
+            'else': {'actions': {}}
+        }
     }
     # Fehler im Scope (z. B. Gruppe nicht gefunden) als Fehlertext übernehmen
     scope['actions']['Gruppe_nicht_lesbar'] = set_var(

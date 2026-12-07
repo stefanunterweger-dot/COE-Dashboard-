@@ -395,6 +395,14 @@ function sameId(a: string, b: string): boolean {
   return !!a && !!b && a.toLowerCase() === b.toLowerCase();
 }
 
+/**
+ * Protokolleinträge zu einer Ressource (gleiche, nicht leere ID; Reihenfolge der Liste). Ohne ID (z. B. Solution-ID noch nicht geladen bzw.
+ * im CoE nicht erfasst) keine – Einträge ohne Ressource (E-Mail-Benachrichtigungen, neue DLP-Richtlinien) gehören zu keinem Datensatz.
+ */
+export function itemsFor(items: IActionItem[] | undefined, resourceId: string | undefined): IActionItem[] {
+  return resourceId ? (items || []).filter(i => i.action !== 'mailnotice' && sameId(i.resourceId, resourceId)) : [];
+}
+
 function itemTime(i: IActionItem): number {
   return Date.parse(i.completedAt || i.created);
 }
