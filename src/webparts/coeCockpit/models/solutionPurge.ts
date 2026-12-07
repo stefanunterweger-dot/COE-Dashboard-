@@ -1260,8 +1260,8 @@ async function runChecks(ctx: IPurgeContext, svc: DataverseService, c: ISolCandi
   try {
     const old = await svc.raw<IPage>(`flowruns?$select=flowrunid&$filter=${enc(`modifiedon le ${new Date(need).toISOString()}`)}&$top=1`, 1);
     if (!(old.value || []).length) {
-      passed.forEach(p => block(`${p.x.typeName} „${p.x.name}“ ist eingeschaltet – der Laufverlauf im Environment enthält keinen Lauf vor dem ${day(new Date(need).toISOString())} `
-        + `(Aufbewahrung erst kürzlich erhöht oder eingeschaltet?), „Flow Last Run On“ ist dort nur bis ${day(envNewest)} erfasst – die Zeit dazwischen ist nicht prüfbar.`));
+      passed.forEach(p => block(`${p.x.typeName} „${p.x.name}“ ist eingeschaltet – der Laufverlauf im Environment enthält keinen Lauf, der vor dem ${day(new Date(need).toISOString())} `
+        + `gespeichert wurde (Aufbewahrung erst kürzlich erhöht oder eingeschaltet, oder liefen dort vorher keine Flows?), „Flow Last Run On“ ist dort nur bis ${day(envNewest)} erfasst – die Zeit dazwischen ist nicht prüfbar.`));
       return;
     }
   } catch (e) {
