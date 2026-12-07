@@ -558,15 +558,23 @@ werden – bitte neu laden.“
    - **Gesperrt** u. a.: **Flow eingeschaltet** und
      (a) laut **„Flow Last Run On“** (für den Flow und den jüngsten Wert im Environment **live im CoE nachgelesen**) innerhalb der Frist gelaufen
      bzw. nicht belegbar (Spalte fehlt/veraltet/Lücke, im Environment nicht aktuell befüllt, Wert leer, Flow im CoE für dieses Environment nicht
-     erfasst oder als gelöscht markiert, Abfrage fehlgeschlagen), oder
-     (b) laut **Laufverlauf im Environment** (Dataverse-Tabelle **„Flow Run“**, `flowruns`, nur Solution-Flows; Aufbewahrung laut Organisation
+     erfasst, mehrfach erfasst oder als gelöscht markiert, Abfrage fehlgeschlagen; zugeordnet über `admin_workflowentityid` = Dataverse-ID des
+     Flows, ältere CoE-Versionen ohne diese Spalte über `admin_flowid`), oder
+     (b) laut **Ausführungsverlauf in Power Automate** (Admin-Schnittstelle `…/scopes/admin/environments/{env}/flows/{flow}/runs`, Flow-ID aus
+     `admin_flowid`; laut Microsoft transaktional, 28–30 Tage, enthält auch **laufende bzw. wartende Läufe**, z. B. auf eine Genehmigung) im
+     Zeitraum gelaufen, gerade laufend oder nicht lesbar – eine leere Antwort allein gilt nicht als Beleg (nicht nachgewiesen, dass die
+     Admin-Schnittstelle alle Läufe liefert), deshalb zusätzlich (c), oder
+     (c) laut **Laufverlauf im Environment** (Dataverse-Tabelle **„Flow Run“**, `flowruns`, nur Solution-Flows; Aufbewahrung laut Organisation
      `flowruntimetoliveinseconds`, Standard 28 Tage) im Zeitraum gelaufen – ebenso gesperrt, wenn der Laufverlauf nicht lesbar oder abgeschaltet
      ist (Aufbewahrung 0 bzw. unbekannt) oder nicht bis vor den jüngsten „Flow Last Run On“ des Environments zurückreicht, sonst wäre die Zeit
      dazwischen unbelegt. Geprüft wird das laut Aufbewahrung, **unverändert seit diesem Tag** (die Aufbewahrung gilt je Lauf ab seiner Erfassung;
      war sie zwischendurch 0 oder kürzer, fehlen Läufe – deshalb sperrt jede Änderung der Einstellungen des Environments seit diesem Tag, erkennbar am
      Änderungsdatum der Organisationseinstellungen, auch wenn eine andere Einstellung geändert wurde) **und tatsächlich** (ein vor diesem Tag
      geschriebener Lauf ist noch vorhanden; lange Läufe werden erst am Ende geschrieben). In einem Environment ohne ältere Solution-Flow-Läufe sperrt
-     das im Zweifel. Grenze: Läufe, die Microsoft bei sehr hohem Aufkommen nicht in „Flow Run“ schreibt, kann das Cockpit nicht erkennen.
+     das im Zweifel. Meldet die Tabelle **„Flow Event“** seit diesem Tag eine unvollständige Erfassung (z. B. `ElasticTableNoRoleForUser` – ein
+     Flow-Besitzer hat kein Leserecht auf „Flow Run“, dann speichert Microsoft seine Läufe nicht; hohe Last, Speicher voll, Aufbewahrung 0) oder
+     ist sie nicht lesbar → gesperrt. **Grenze:** Microsoft schreibt „Flow Run“ nicht verlustfrei, und fehlende „Flow Event“-Meldungen beweisen keine
+     Vollständigkeit – deshalb müssen alle drei Quellen (a)–(c) passen.
      Ist er nachweislich nicht gelaufen, steht er als Warnung in der Vorschau und wird beim Löschen zuerst ausgeschaltet (nicht verwaltet; bei
      verwalteten entfernt ihn die Deinstallation). Scheitert danach das Löschen, sagt das Ergebnis „… ist jetzt ausgeschaltet, aber nicht
      gelöscht“ (eine neue Live-Vorschau sperrt ihn wegen dieser Änderung – im Environment manuell löschen oder wieder einschalten); Daten kürzlich geändert, wird von außen verwendet, Beziehung legt eine Nachschlagespalte an einer bleibenden

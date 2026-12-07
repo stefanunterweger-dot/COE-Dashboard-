@@ -45,6 +45,8 @@ const DAY = 86400000;
 const NOW = Date.now();
 /** Testhilfe: window.__coeNoFlowLastRun = true (vor dem Laden) – CoE ohne Spalte „Flow Last Run On“ (admin_flowlastrunon) */
 const noFlowLastRun = (): boolean => !!(window as unknown as { __coeNoFlowLastRun?: boolean }).__coeNoFlowLastRun;
+/** Testhilfe: window.__coeNoWorkflowEntityId = true (vor dem Laden) – ältere CoE-Version ohne Spalte admin_workflowentityid */
+const noWorkflowEntityId = (): boolean => !!(window as unknown as { __coeNoWorkflowEntityId?: boolean }).__coeNoWorkflowEntityId;
 function daysAgo(d: number): string {
   return new Date(NOW - d * DAY - int(0, 86000) * 1000).toISOString().replace(/\.\d{3}Z$/, 'Z');
 }
@@ -771,7 +773,8 @@ export const DATABASES: IDatabase[] = [
       A('admin_flowmodifiedon', 'DateTime', 'Flow Modified On'), A('admin_flowcreatedon', 'DateTime', 'Flow Created On'), A('admin_flowdeleted', 'Boolean', 'Flow Deleted'), A('admin_flowdeletedon', 'DateTime', 'Flow Deleted On'), A('admin_flowispublished', 'Boolean', 'Flow Is Published'),
       A('admin_flowsharedguestuser', 'Boolean', 'Flow Shared With Guest User'),
       A('admin_issolutionflow', 'Boolean', 'Is Solution Flow'), A('admin_flowconnections', 'Memo', 'Flow Connections')
-    ].concat(noFlowLastRun() ? [] : [A('admin_flowlastrunon', 'DateTime', 'Flow Last Run On')]), flows),
+    ].concat(noFlowLastRun() ? [] : [A('admin_flowlastrunon', 'DateTime', 'Flow Last Run On')])
+      .concat(noWorkflowEntityId() ? [] : [A('admin_workflowentityid', 'String', 'Workflow Entity Id')]), flows),
     table('admin_environment', 'admin_environments', 'Environment', 'admin_environmentid', 'admin_displayname', [
       A('admin_displayname', 'String', 'Display Name'), A('admin_environmentname', 'String', 'Name'), A('admin_environmentsku', 'String', 'Environment Sku'),
       MAKER_LK('admin_maker', 'Environment Maker'), A('admin_environmentmakerdisplayname', 'String', 'Environment Maker'),

@@ -818,7 +818,7 @@ export function evaluateUsage(c: ISolCandidate, months: number, launchesTracked:
     const names = on.slice(0, 3).map(f => `„${f.name}“`).join(', ') + (on.length > 3 ? ` und ${on.length - 3} weitere` : '');
     const ran = on.map(f => f.lastRun).sort().slice(-1)[0];
     hints.push(`Eingeschaltet: ${on.length === 1 ? 'Flow' : 'Flows'} ${names} – laut „Flow Last Run On“ seit ${fmt(new Date(cut).toISOString())} nicht gelaufen`
-      + ` (zuletzt ${fmt(ran)}). Die Live-Vorschau liest „Flow Last Run On“ und den Laufverlauf im Environment erneut; `
+      + ` (zuletzt ${fmt(ran)}). Die Live-Vorschau liest „Flow Last Run On“ erneut und prüft den Ausführungsverlauf (Power Automate) und den Laufverlauf im Environment; `
       + `${c.managed ? 'die Deinstallation entfernt sie.' : 'beim Löschen werden sie zuerst ausgeschaltet.'}`);
   }
   return { usage: 'unused', text: `Seit > ${months} Monaten ungenutzt (zuletzt ${day}: ${what})`, lastUsed: last, lastWhat: what, hint: hintOf() };

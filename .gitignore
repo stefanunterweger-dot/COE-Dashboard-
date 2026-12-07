@@ -37,3 +37,4 @@ Thumbs.db
 
 # Lokale Arbeitsverzeichnisse von Claude Code (Worktrees)
 .claude/worktrees/
+__pycache__/

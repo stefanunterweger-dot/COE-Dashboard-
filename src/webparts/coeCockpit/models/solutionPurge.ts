@@ -1,6 +1,6 @@
 import { AadHttpClientFactory } from '@microsoft/sp-http';
 import { DataverseError, DataverseService } from '../services/DataverseService';
-import { adminRequest, DirectActionError, POWERAPPS_RESOURCE } from '../services/DirectActionService';
+import { adminRequest, DirectActionError, FLOW_RESOURCE, POWERAPPS_RESOURCE } from '../services/DirectActionService';
 import { IRunDeps, runLoggedAction } from '../services/actionRunner';
 import { IRecord } from './ITableConfig';
 import { connectionDeleteRequest, IConnVerdict, verifyConnections } from './connections';
@@ -1089,14 +1089,20 @@ async function usageChecks(ctx: IPurgeContext, svc: DataverseService, c: ISolCan
 }
 
 /**
- * Eingeschaltete Flows: Nur Cloud-Flows (Kategorie 5) lassen sich belegen – über „Flow Last Run On“ im CoE und den Laufverlauf im Environment:
+ * Eingeschaltete Flows: Nur Cloud-Flows (Kategorie 5) lassen sich belegen – über „Flow Last Run On“ im CoE, den Ausführungsverlauf in Power Automate
+ * und den Laufverlauf im Environment (alle drei müssen passen):
  * 1. Erfassung im Tenant (vom Laden) und im Environment (jüngster Wert jetzt neu gelesen, höchstens RUN_STALE_DAYS alt) – runsIssue wie die Liste.
- * 2. Je Flow die CoE-Zeile desselben Environments (workflowid = admin_flowid): fehlt sie, ist sie als gelöscht geführt, ist der Wert leer
+ * 2. Je Flow die CoE-Zeile desselben Environments (admin_workflowentityid = workflowid; die Flow-ID in Power Automate, admin_flowid, kann davon
+ *    abweichen – ältere CoE-Versionen ohne die Spalte: admin_flowid): fehlt sie, ist sie mehrdeutig oder als gelöscht geführt, ist der Wert leer
  *    (nicht belegt) oder lief der Flow im Zeitraum → sperren.
+ * 2b. Ausführungsverlauf in Power Automate (Admin-Schnittstelle, laut Microsoft transaktional, 28–30 Tage, enthält auch laufende bzw. wartende
+ *    Läufe, die „Flow Run“ erst nach dem Ende schreibt): ein Lauf im Zeitraum, ein nicht beendeter Lauf oder nicht lesbar → sperren. Eine leere
+ *    Antwort allein gilt nicht als Beleg (nicht nachgewiesen, dass die Admin-Schnittstelle alle Läufe liefert) – deshalb zusätzlich Schritt 3.
  * 3. Laufverlauf im Environment (Dataverse-Tabelle „Flow Run“, nur Solution-Flows, Aufbewahrung laut Organisation, Standard 28 Tage): ein Lauf
  *    im Zeitraum → sperren. Er muss mindestens bis zum jüngsten „Flow Last Run On“ des Environments zurückreichen (sonst wäre die Zeit dazwischen
  *    unbelegt) – laut Aufbewahrung, unverändert seit diesem Tag (Änderungsdatum der Organisationseinstellungen) und tatsächlich (ein vor diesem Tag
- *    geschriebener Lauf ist vorhanden); Aufbewahrung 0/unbekannt, nicht lesbar, zu kurz oder seither geändert → sperren.
+ *    geschriebener Lauf ist vorhanden); Aufbewahrung 0/unbekannt, nicht lesbar, zu kurz oder seither geändert → sperren. Meldet „Flow Event“ seit
+ *    diesem Tag eine unvollständige Erfassung (z. B. Besitzer ohne Leserecht auf „Flow Run“, hohe Last, Speicher voll) → sperren.
  * Sonst Hinweis: Das Löschen schaltet den Flow zuerst aus (nicht verwaltet) bzw. die Deinstallation entfernt ihn (verwaltet).
  */
 async function runChecks(ctx: IPurgeContext, svc: DataverseService, c: ISolCandidate, on: IComp[], recent: (iso: string) => boolean,
@@ -1139,33 +1145,77 @@ async function runChecks(ctx: IPurgeContext, svc: DataverseService, c: ISolCandi
     notCheckable(`${issue.reason} Läufe sind nicht prüfbar.`);
     return;
   }
-  // 2. je Flow „Flow Last Run On“ im CoE
-  const passed: Array<{ x: IComp; ran: string }> = [];
+  // 2. je Flow „Flow Last Run On“ im CoE (Zuordnung über admin_workflowentityid, sonst admin_flowid)
+  let passed: Array<{ x: IComp; ran: string; flowName: string }> = [];
+  let byEntity = true;
   for (const part of chunks(cloud, 25)) {
-    try {
-      const filter = `(${part.map(x => `admin_flowid eq ${x.objectId}`).join(' or ')}) and _admin_flowenvironment_value eq ${envCoeId}`;
-      const rows = await ctx.coe.query('admin_flows', ['admin_flowid', FLOW_LAST_RUN, 'admin_flowdeleted'], filter, 100);
-      const m: { [id: string]: IRecord } = {};
-      rows.forEach(r => { m[str(r.admin_flowid).toLowerCase()] = r; });
-      part.forEach(x => {
-        const r = m[x.objectId.toLowerCase()];
-        const ran = r ? str(r[FLOW_LAST_RUN]) : '';
-        if (!r) {
-          block(`${x.typeName} „${x.name}“ ist eingeschaltet und im CoE für dieses Environment nicht erfasst – Läufe sind nicht prüfbar.`);
-        } else if (r.admin_flowdeleted === true) {
-          block(`${x.typeName} „${x.name}“ ist eingeschaltet, im CoE aber als gelöscht geführt – Läufe sind nicht prüfbar.`);
-        } else if (!ran || isNaN(Date.parse(ran))) {
-          block(`${x.typeName} „${x.name}“ ist eingeschaltet, „Flow Last Run On“ ist für ihn im CoE leer (nicht erfasst oder nie gelaufen) – Läufe sind nicht prüfbar.`);
-        } else if (recent(ran)) {
-          block(`${x.typeName} „${x.name}“ ist eingeschaltet und lief am ${day(ran)} (laut „Flow Last Run On“).`);
-        } else {
-          passed.push({ x, ran });
+    let rows: IRecord[] | undefined;
+    let failed = '';
+    for (;;) {
+      try {
+        const ids = part.map(x => (byEntity ? `admin_workflowentityid eq '${x.objectId}' or ` : '') + `admin_flowid eq ${x.objectId}`).join(' or ');
+        rows = await ctx.coe.query('admin_flows', ['admin_flowid', FLOW_LAST_RUN, 'admin_flowdeleted'].concat(byEntity ? ['admin_workflowentityid'] : []),
+          `(${ids}) and _admin_flowenvironment_value eq ${envCoeId}`, 100);
+        break;
+      } catch (e) {
+        // ältere CoE-Versionen ohne die Spalte: nur admin_flowid
+        if (byEntity && /admin_workflowentityid/i.test(errText(e))) {
+          byEntity = false;
+          continue;
         }
-      });
-    } catch (e) {
-      part.forEach(x => block(`${x.typeName} „${x.name}“ ist eingeschaltet – „Flow Last Run On“ im CoE nicht lesbar: ${errText(e)}`));
+        failed = errText(e);
+        break;
+      }
     }
+    if (!rows) {
+      part.forEach(x => block(`${x.typeName} „${x.name}“ ist eingeschaltet – „Flow Last Run On“ im CoE nicht lesbar: ${failed}`));
+      continue;
+    }
+    const found = rows;
+    part.forEach(x => {
+      const id = x.objectId.toLowerCase();
+      const mine = found.filter(r => str(r.admin_workflowentityid).toLowerCase() === id || str(r.admin_flowid).toLowerCase() === id);
+      const r = mine[0];
+      const ran = r ? str(r[FLOW_LAST_RUN]) : '';
+      if (!r) {
+        block(`${x.typeName} „${x.name}“ ist eingeschaltet und im CoE für dieses Environment nicht erfasst – Läufe sind nicht prüfbar.`);
+      } else if (mine.length > 1) {
+        block(`${x.typeName} „${x.name}“ ist eingeschaltet und im CoE mehrfach erfasst – Läufe sind nicht eindeutig prüfbar.`);
+      } else if (!GUID_RE.test(str(r.admin_flowid))) {
+        block(`${x.typeName} „${x.name}“ ist eingeschaltet, seine Flow-ID im CoE ist ungültig – Läufe sind nicht prüfbar.`);
+      } else if (r.admin_flowdeleted === true) {
+          block(`${x.typeName} „${x.name}“ ist eingeschaltet, im CoE aber als gelöscht geführt – Läufe sind nicht prüfbar.`);
+      } else if (!ran || isNaN(Date.parse(ran))) {
+        block(`${x.typeName} „${x.name}“ ist eingeschaltet, „Flow Last Run On“ ist für ihn im CoE leer (nicht erfasst oder nie gelaufen) – Läufe sind nicht prüfbar.`);
+      } else if (recent(ran)) {
+        block(`${x.typeName} „${x.name}“ ist eingeschaltet und lief am ${day(ran)} (laut „Flow Last Run On“).`);
+      } else {
+        passed.push({ x, ran, flowName: str(r.admin_flowid).toLowerCase() });
+      }
+    });
   }
+  if (!passed.length) {
+    return;
+  }
+  // 2b. Ausführungsverlauf in Power Automate (auch laufende Läufe)
+  if (!c.envId || !ENV_NAME_RE.test(c.envId)) {
+    passed.forEach(p => block(`${p.x.typeName} „${p.x.name}“ ist eingeschaltet – Environment in Power Automate unbekannt, der Ausführungsverlauf ist nicht prüfbar.`));
+    return;
+  }
+  const apiOk: typeof passed = [];
+  await pool(passed, 3, async p => {
+    try {
+      const hit = await flowApiRun(ctx, c.envId, p.flowName, cut);
+      if (hit) {
+        block(`${p.x.typeName} „${p.x.name}“ ist eingeschaltet und ${hit} (Ausführungsverlauf in Power Automate).`);
+      } else {
+        apiOk.push(p);
+      }
+    } catch (e) {
+      block(`${p.x.typeName} „${p.x.name}“ ist eingeschaltet – Ausführungsverlauf in Power Automate nicht lesbar: ${errText(e)}`);
+    }
+  });
+  passed = apiOk;
   if (!passed.length) {
     return;
   }
@@ -1218,6 +1268,24 @@ async function runChecks(ctx: IPurgeContext, svc: DataverseService, c: ISolCandi
     passed.forEach(p => block(`${p.x.typeName} „${p.x.name}“ ist eingeschaltet – Tiefe des Laufverlaufs im Environment („Flow Run“) nicht prüfbar: ${errText(e)}`));
     return;
   }
+  // … und vollständig: „Flow Event“ meldet ausgelassene Läufe (Besitzer ohne Leserecht auf „Flow Run“, hohe Last, Speicher, Aufbewahrung 0 …);
+  // fehlende Meldungen beweisen laut Microsoft keine Vollständigkeit – deshalb zusätzlich der Ausführungsverlauf in Power Automate (2b)
+  try {
+    const needIso = new Date(need).toISOString();
+    const codes = FLOW_EVENT_CODES.map(k => `eventcode eq '${k}'`).join(' or ');
+    const ev = await svc.raw<IPage>(`flowevents?$select=eventcode,createdon,modifiedon&$filter=${enc(`(createdon ge ${needIso} or modifiedon ge ${needIso}) `
+      + `and (eventtype eq 'FlowRunIngestion' or ${codes})`)}&$top=1`, 1);
+    const e0 = (ev.value || [])[0];
+    if (e0) {
+      const code = str(e0.eventcode) || 'unbekannt';
+      passed.forEach(p => block(`${p.x.typeName} „${p.x.name}“ ist eingeschaltet – der Laufverlauf im Environment ist seit dem ${day(needIso)} unvollständig `
+        + `(„Flow Event“ ${code}${code === 'ElasticTableNoRoleForUser' ? ': ein Flow-Besitzer hat kein Leserecht auf „Flow Run“' : ''}) – Läufe sind nicht sicher prüfbar.`));
+      return;
+    }
+  } catch (e) {
+    passed.forEach(p => block(`${p.x.typeName} „${p.x.name}“ ist eingeschaltet – Meldungen zur Vollständigkeit des Laufverlaufs („Flow Event“) nicht lesbar: ${errText(e)}`));
+    return;
+  }
   const from = new Date(cut).toISOString();
   await pool(passed, 3, async p => {
     try {
@@ -1226,14 +1294,65 @@ async function runChecks(ctx: IPurgeContext, svc: DataverseService, c: ISolCandi
       if (r) {
         block(`${p.x.typeName} „${p.x.name}“ ist eingeschaltet und lief am ${day(str(r.starttime))} (Laufverlauf im Environment).`);
       } else {
-        warn(`${p.x.typeName} „${p.x.name}“ ist eingeschaltet, lief laut „Flow Last Run On“ zuletzt am ${day(p.ran)} und laut Laufverlauf im Environment `
-          + `(${Math.floor(ttl / 86400)} Tage) seither nicht – ${c.managed ? 'die Deinstallation entfernt ihn (das Cockpit schaltet ihn vorher nicht aus).'
+        warn(`${p.x.typeName} „${p.x.name}“ ist eingeschaltet, lief laut „Flow Last Run On“ zuletzt am ${day(p.ran)} und laut Ausführungsverlauf in Power Automate `
+          + `und Laufverlauf im Environment (${Math.floor(ttl / 86400)} Tage) seither nicht und läuft gerade nicht – ${c.managed ? 'die Deinstallation entfernt ihn (das Cockpit schaltet ihn vorher nicht aus).'
             : 'wird beim Löschen zuerst ausgeschaltet.'}`);
       }
     } catch (e) {
       block(`${p.x.typeName} „${p.x.name}“ ist eingeschaltet – Laufverlauf im Environment („Flow Run“) nicht lesbar: ${errText(e)}`);
     }
   });
+}
+
+const FLOW_ADMIN_ENVS = 'https://api.flow.microsoft.com/providers/Microsoft.ProcessSimple/scopes/admin/environments';
+/** Name eines Environments in Power Automate (GUID bzw. „Default-<Tenant>“) */
+const ENV_NAME_RE = /^[A-Za-z0-9-]+$/;
+/** Folgeseiten nur auf dem Power-Automate-Host bzw. regionalen Unterdomains (sonst ginge das Token an einen fremden Server) */
+const FLOW_HOST_RE = /^https:\/\/([a-z0-9-]+\.)*api\.flow\.microsoft\.com\//i;
+/** beendete Läufe – alles andere (Running, Waiting, Suspended …) gilt als laufend */
+const RUN_DONE = ['succeeded', 'failed', 'cancelled', 'canceled', 'timedout', 'skipped', 'aborted', 'faulted', 'ignored'];
+/** „Flow Event“-Codes, die eine unvollständige Erfassung in „Flow Run“ melden (laut Microsoft) */
+const FLOW_EVENT_CODES = ['isFlowRunIngestionECSDisabled', 'TtlSettingEqual0', 'IngestionDisabledByOrgSettings', 'ElasticTableStorageCapacityReached',
+  'ElasticTablePartitionLimitReached', 'IngestionRateDataLoss', 'FlowRunsEventLoadingFailed', 'FlowRunsTTlSettingFailedMessage', 'ElasticTableNoRoleForUser'];
+interface IFlowApiRun { properties?: { startTime?: string; endTime?: string; status?: string } }
+
+/**
+ * Ausführungsverlauf eines Flows in Power Automate (Admin-Schnittstelle, neueste zuerst): '' = kein Lauf ab from und keiner, der noch läuft;
+ * sonst die Beschreibung des Treffers („lief am …“ bzw. „läuft gerade …“). Nur HTTP 200 mit Liste zählt; höchstens 10 Seiten.
+ */
+async function flowApiRun(ctx: IPurgeContext, envId: string, flowName: string, from: number): Promise<string> {
+  let url = `${FLOW_ADMIN_ENVS}/${enc(envId)}/flows/${enc(flowName)}/runs?api-version=2016-11-01`;
+  for (let page = 0; url; page++) {
+    if (page >= 10) {
+      throw new Error('mehr als 10 Seiten Läufe');
+    }
+    if (!FLOW_HOST_RE.test(url)) {
+      throw new Error('Folgeseite auf einem unerwarteten Server');
+    }
+    const text = await adminRequest(() => ctx.factory.getClient(FLOW_RESOURCE), FLOW_RESOURCE, 'GET', url);
+    let body: { value?: IFlowApiRun[]; nextLink?: string; '@odata.nextLink'?: string } | undefined;
+    try {
+      body = text ? JSON.parse(text) : undefined;
+    } catch (e) {
+      body = undefined;
+    }
+    if (!body || !Array.isArray(body.value)) {
+      throw new Error('unerwartete Antwort');
+    }
+    for (const r of body.value) {
+      const p = (r && r.properties) || {};
+      const start = Date.parse(p.startTime || '');
+      const status = String(p.status || '');
+      if (RUN_DONE.indexOf(status.toLowerCase()) < 0 || !p.endTime) {
+        return `läuft gerade${isNaN(start) ? '' : ` (gestartet am ${day(p.startTime || '')})`} – Status „${status || 'unbekannt'}“`;
+      }
+      if (isNaN(start) || start >= from) {
+        return isNaN(start) ? 'hat einen Lauf ohne lesbare Startzeit' : `lief am ${day(p.startTime || '')}`;
+      }
+    }
+    url = String(body.nextLink || body['@odata.nextLink'] || '');
+  }
+  return '';
 }
 
 /**

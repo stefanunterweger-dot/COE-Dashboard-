@@ -10,6 +10,10 @@ interface IAdminWindow {
   __coeAdminCalls?: { method: string; url: string; body: unknown; at?: number }[];
   /** Power Platform API lehnt Environment-Änderungen ab (eigenes Rollenmodell/RBAC), die Verwaltungsschnittstelle nicht */
   __coePpRbacDeny?: boolean;
+  /** Ausführungsverlauf in Power Automate je Flow-Name (klein geschrieben); fehlt = keine Läufe */
+  __flowApiRuns?: { [flow: string]: unknown[] };
+  /** Ausführungsverlauf in Power Automate nicht lesbar (403) */
+  __flowApiRunsDeny?: boolean;
 }
 const w = window as unknown as IAdminWindow;
 
@@ -33,7 +37,7 @@ export function adminConsentError(resource: string): Error | undefined {
 
 const ROUTES: RegExp[] = [
   /^\/providers\/Microsoft\.PowerApps\/scopes\/admin\/environments\/[^/]+\/apps\/[^/]+(\/(setPowerAppQuarantineState|modifyAppOwner|modifyPermissions|setPowerAppConnectionDirectConsentBypass|permissions))?$/i,
-  /^\/providers\/Microsoft\.ProcessSimple\/scopes\/admin\/environments\/[^/]+\/flows\/[^/]+(\/(start|stop|modifyOwners|restore))?$/i,
+  /^\/providers\/Microsoft\.ProcessSimple\/scopes\/admin\/environments\/[^/]+\/flows\/[^/]+(\/(start|stop|modifyOwners|restore|runs))?$/i,
   /^\/environmentmanagement\/environments\/[^/]+\/(governanceSetting\/enableManaged|Disable|Enable)$/i,
   /^\/usermanagement\/environments\/[^/]+\/user\/applyAdminRole$/i
 ];
@@ -63,6 +67,16 @@ export function mockAdminCall(method: string, url: string, body?: string): Promi
     }
     if (!ROUTES.some(r => r.test(u.pathname))) {
       resolve(respond(404, { error: { code: 'NotFound', message: `Keine simulierte Route für ${u.pathname}` } }));
+      return;
+    }
+    // Ausführungsverlauf eines Flows (Live-Vorschau „Solution gesamt löschen“)
+    const runs = /\/flows\/([^/]+)\/runs$/i.exec(u.pathname);
+    if (runs && method === 'GET') {
+      if (w.__flowApiRunsDeny) {
+        resolve(respond(403, { error: { code: 'Forbidden', message: 'The caller does not have permission to read the run history of this flow.' } }));
+        return;
+      }
+      resolve(respond(200, { value: (w.__flowApiRuns || {})[decodeURIComponent(runs[1]).toLowerCase()] || [] }));
       return;
     }
     if (/\/applyAdminRole$/i.test(u.pathname)) {

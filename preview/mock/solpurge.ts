@@ -125,6 +125,9 @@ export function solPurgeEnvTables(d: IDatabase): void {
     A('status', 'String', 'Status'), A('workflow', 'Lookup', 'Workflow', 'workflow')], [{ flowrunid: '0e1b0000-0000-4000-8000-000000000001',
     name: '08584000000000000000', starttime: ago(20), status: 'Succeeded', _workflow_value: '0e1b0000-0000-4000-8000-0000000000ff', statecode: 0,
     createdon: ago(20), modifiedon: ago(20) }]));
+  // Meldungen zur Vollständigkeit von „Flow Run“ (in der Vorschau keine)
+  add(table('flowevent', 'flowevents', 'Flow Event', 'floweventid', 'name', [A('name', 'String', 'Name'), A('eventcode', 'String', 'EventCode'),
+    A('eventtype', 'String', 'EventType'), A('level', 'String', 'Level')]));
 }
 
 const SYSTEMUSER_ATTRS = (): IAttr[] => [
@@ -287,7 +290,7 @@ export function seedSolPurgeFixtures(s: ISolPurgeSeed): void {
       admin_flowid: RES(n), admin_displayname: name, _admin_flowcreator_value: owner.admin_makerid, _admin_derivedowner_value: owner.admin_makerid,
       _admin_flowenvironment_value: e.admin_environmentid, admin_flowenvironmentid: e.admin_environmentname, admin_flowidstring: RES(n),
       admin_flowstate: state, cr5d5_flowisorphaned: 'No', cr5d5_flowtrigger: 'Request : manual', admin_flowmodifiedon: ago(modified),
-      admin_flowlastrunon: lastRun === null ? null : ago(lastRun),
+      admin_flowlastrunon: lastRun === null ? null : ago(lastRun), admin_workflowentityid: RES(n),
       admin_flowcreatedon: ago(modified + 300), admin_flowdeleted: false, admin_flowispublished: true, admin_issolutionflow: true,
       statecode: 0, createdon: ago(modified + 300), modifiedon: ago(4)
     };
@@ -1049,6 +1052,50 @@ export function seedSolPurgeFixtures(s: ISolPurgeSeed): void {
     },
     /** … Einstellungen des Environments gestern geändert (Aufbewahrung könnte zwischendurch kürzer gewesen sein) */
     orgChanged: on => { const o = (dA.tables.organization || { rows: [] as Row[] }).rows[0]; if (o) { o.modifiedon = on ? ago(1) : ago(90); } },
+    /** … „Flow Event“: ein Flow-Besitzer hat kein Leserecht auf „Flow Run“ (Läufe werden ausgelassen) */
+    flowEventNoRole: on => {
+      const t = dA.tables.flowevent;
+      if (t) {
+        t.rows = t.rows.filter(r => r.floweventid !== CMP(171));
+        if (on) {
+          t.rows.push({ floweventid: CMP(171), name: 'FlowRunIngestion', eventcode: 'ElasticTableNoRoleForUser', eventtype: 'FlowRunIngestion', level: 'Warning',
+            statecode: 0, createdon: ago(1), modifiedon: ago(1) });
+        }
+      }
+    },
+    /** „Altdaten – Export“ läuft laut Ausführungsverlauf in Power Automate gerade (seit 20 Tagen, wartet z. B. auf eine Genehmigung) */
+    flowApiRunning: on => {
+      const ww = window as unknown as { __flowApiRuns?: { [k: string]: unknown[] } };
+      ww.__flowApiRuns = ww.__flowApiRuns || {};
+      if (on) {
+        ww.__flowApiRuns[String(f11.admin_flowid).toLowerCase()] = [{ name: '08584000000000000002', properties: { startTime: ago(20), status: 'Running' } }];
+      } else {
+        delete ww.__flowApiRuns[String(f11.admin_flowid).toLowerCase()];
+      }
+    },
+    /** … lief laut Ausführungsverlauf in Power Automate vor 3 Tagen (weder im CoE noch in „Flow Run“) */
+    flowApiRecent: on => {
+      const ww = window as unknown as { __flowApiRuns?: { [k: string]: unknown[] } };
+      ww.__flowApiRuns = ww.__flowApiRuns || {};
+      if (on) {
+        ww.__flowApiRuns[String(f11.admin_flowid).toLowerCase()] = [{ name: '08584000000000000003', properties: { startTime: ago(3), endTime: ago(3), status: 'Succeeded' } }];
+      } else {
+        delete ww.__flowApiRuns[String(f11.admin_flowid).toLowerCase()];
+      }
+    },
+    /** … Ausführungsverlauf in Power Automate nicht lesbar (403) */
+    flowApiDenied: on => { (window as unknown as { __flowApiRunsDeny?: boolean }).__flowApiRunsDeny = on; },
+    /** … Flow-ID in Power Automate (admin_flowid) weicht von der Dataverse-ID ab: Workflow und Solution-Komponente tragen eine andere ID,
+     *  das CoE führt sie in admin_workflowentityid */
+    altdatenIdDiffers: on => {
+      const a = String(f11.admin_flowid).toLowerCase();
+      const b = '0e1c0000-0000-4000-8000-000000000021';
+      const from = on ? a : b;
+      const to = on ? b : a;
+      dA.tables.workflow.rows.forEach(r => { if (String(r.workflowid).toLowerCase() === from) { r.workflowid = to; } });
+      dA.tables.solutioncomponent.rows.forEach(r => { if (String(r.objectid).toLowerCase() === from) { r.objectid = to; } });
+      f11.admin_workflowentityid = to;
+    },
     /** … Tabelle „Flow Run“ nicht lesbar */
     flowRunUnreadable: on => {
       if (on && dA.tables.flowrun) {
