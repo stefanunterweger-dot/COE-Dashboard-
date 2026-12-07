@@ -313,7 +313,7 @@ function collection(t: ITableDef, all: Record<string, unknown>[], q: URLSearchPa
   }
   const skip = Number(q.get('$skiptoken') || 0);
   const pageRows = rows.slice(skip, skip + maxPage);
-  const body: Record<string, unknown> = { value: shapeRows(t, pageRows, select, q) };
+  const body: Record<string, unknown> = { value: shapeRows(t, pageRows, select, q, `${new URL(url).origin}/api/data/v9.2/`) };
   if (q.get('$count') === 'true') {
     body['@odata.count'] = Math.min(rows.length, 5000);
   }
@@ -325,8 +325,21 @@ function collection(t: ITableDef, all: Record<string, unknown>[], q: URLSearchPa
   return respond(200, body);
 }
 
-/** Zeilen mit $select projizieren und $expand anhängen: N:N-Navigation (Liste) bzw. einwertige Navigation (Lookup → Zeile), je mit ($select=…). */
-function shapeRows(t: ITableDef, pageRows: Record<string, unknown>[], select: string[] | undefined, q: URLSearchParams): Record<string, unknown>[] {
+/**
+ * Wie Dataverse erweiterte Beziehungen bei Abfragen MEHRERER Datensätze liefert (window.__coeNestedPaging):
+ * 'partial' (Standard) – nur der erste Eintrag inline plus „<nav>@odata.nextLink“ (ab zwei Einträgen);
+ * 'empty' – leere Liste plus Link (sobald es Einträge gibt); 'off' – alles inline, kein Link.
+ */
+function nestedPaging(): 'partial' | 'empty' | 'off' {
+  const m = (window as unknown as { __coeNestedPaging?: string }).__coeNestedPaging;
+  return m === 'empty' || m === 'off' ? m : 'partial';
+}
+
+/**
+ * Zeilen mit $select projizieren und $expand anhängen: N:N-Navigation (Liste) bzw. einwertige Navigation (Lookup → Zeile), je mit ($select=…).
+ * collectionBase gesetzt = Abfrage mehrerer Datensätze: N:N-Listen wie bei Dataverse ggf. nur teilweise plus Folgelink (nestedPaging).
+ */
+function shapeRows(t: ITableDef, pageRows: Record<string, unknown>[], select: string[] | undefined, q: URLSearchParams, collectionBase?: string): Record<string, unknown>[] {
   const expands = splitExpand(q.get('$expand') || '').map(e => {
     const m = /^([A-Za-z_][A-Za-z0-9_]*)(?:\((.*)\))?$/.exec(e);
     if (!m) {
@@ -347,7 +360,14 @@ function shapeRows(t: ITableDef, pageRows: Record<string, unknown>[], select: st
     expands.forEach(x => {
       if (x.many) {
         const ids = ((r[`__nav_${x.name}`] || []) as unknown[]).map(v => String(v).toLowerCase());
-        out[x.name] = x.target.rows.filter(v => ids.indexOf(String(v[x.target.primaryId]).toLowerCase()) >= 0).map(v => project(x.target, v, x.sel));
+        const all = x.target.rows.filter(v => ids.indexOf(String(v[x.target.primaryId]).toLowerCase()) >= 0).map(v => project(x.target, v, x.sel));
+        const mode = nestedPaging();
+        if (collectionBase && mode !== 'off' && all.length > (mode === 'empty' ? 0 : 1)) {
+          out[x.name] = mode === 'empty' ? [] : all.slice(0, 1);
+          out[`${x.name}@odata.nextLink`] = `${collectionBase}${t.entitySet}(${String(r[t.primaryId])})/${x.name}${x.sel ? `?$select=${x.sel.join(',')}` : ''}`;
+        } else {
+          out[x.name] = all;
+        }
       } else {
         const id = r[`_${x.attr}_value`];
         const row = id === null || id === undefined || id === '' ? undefined

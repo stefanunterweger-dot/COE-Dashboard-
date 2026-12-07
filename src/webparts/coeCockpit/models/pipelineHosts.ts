@@ -375,6 +375,13 @@ async function loadHostNow(factory: AadHttpClientFactory, host: IPipelineHost, c
     if (nav) {
       try {
         pipeRows = await pagedRaw(svc, `${base}&$expand=${nav}($select=deploymentenvironmentid)`, 20000);
+        // Dataverse liefert die N:N-Beziehung bei mehreren Datensätzen ggf. nur teilweise (bzw. leer) plus „<nav>@odata.nextLink“ – nachladen
+        const partial = pipeRows.filter(r => !!r[`${nav}@odata.nextLink`]);
+        for (let i = 0; i < partial.length; i += 4) {
+          await Promise.all(partial.slice(i, i + 4).map(async r => {
+            r[nav] = (await svc.completeNested(r, nav, 'deploymentenvironmentid', 5000)).rows;
+          }));
+        }
       } catch {
         nav = '';
       }

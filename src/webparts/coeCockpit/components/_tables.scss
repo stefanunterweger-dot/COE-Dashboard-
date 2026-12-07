@@ -332,6 +332,33 @@
   }
 }
 
+// eingeklappte Kennzahlenleiste: schmal, an derselben Stelle, mit gut sichtbarem „Kennzahlen ausklappen“
+.kpiFolded {
+  align-items: center;
+  min-height: 34px;
+
+  .kpiFold {
+    align-self: stretch;
+    font-weight: 600;
+    color: var(--coe-accent);
+  }
+}
+
+.kpiFoldedText {
+  display: inline-flex;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 0 14px;
+  font-size: 12px;
+  color: var(--coe-text-3);
+
+  i {
+    font-size: 12px;
+  }
+}
+
 .narrow {
   .kpiBar {
     margin: 4px 12px 12px;
@@ -343,6 +370,11 @@
 
   .kpiFold span {
     display: none;
+  }
+
+  // schmal: der Text der Gegen-Schaltfläche bleibt sichtbar – nur das Symbol wäre zu leicht zu übersehen
+  .kpiFolded .kpiFold span {
+    display: inline;
   }
 
   .pageTop .kpiBar {

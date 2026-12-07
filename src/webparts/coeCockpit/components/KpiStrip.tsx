@@ -156,6 +156,20 @@ const Highlight: React.FC<{ h: NonNullable<IKpiView['highlight']>; className: st
   );
 };
 
+/**
+ * Eingeklappte Kennzahlenleiste: eine schmale Leiste an derselben Stelle, damit das Ausklappen dort zu finden ist,
+ * wo die Kennzahlen vorher standen (nur Layout „Leiste“).
+ */
+export const KpiFoldedBar: React.FC<{ onUnfold: () => void }> = ({ onUnfold }) => (
+  <div className={`${styles.kpiBar} ${styles.kpiFolded}`} data-kpi-folded="1">
+    <span className={styles.kpiFoldedText}><Icon iconName="BarChartVertical" />Kennzahlen eingeklappt</span>
+    <button type="button" className={styles.kpiFold} onClick={onUnfold} title="Kennzahlen ausklappen (nur für Sie)" aria-expanded={false} data-kpi-unfold="1">
+      <Icon iconName="ChevronDownSmall" />
+      <span>Kennzahlen ausklappen</span>
+    </button>
+  </div>
+);
+
 export const KpiStrip: React.FC<IKpiStripProps> = props => {
   const { tables, kpis, activeKey, onSelect, onFold } = props;
   const { kpiLayout } = useDesign();

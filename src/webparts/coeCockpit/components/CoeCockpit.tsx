@@ -78,7 +78,8 @@ import { OebbLogo } from './OebbLogo';
 import { StatusShape, shapeForTone } from './StatusShape';
 import { DesignContext, DesignDensity, IDesignContext } from './DesignContext';
 import { DataTable, TableFooter } from './DataTable';
-import { IKpiState, KpiStrip, useKpiFolded } from './KpiStrip';
+import { IKpiState, KpiFoldedBar, KpiStrip, useKpiFolded } from './KpiStrip';
+import { PendingRequestHint } from './PendingRequestHint';
 import { RecordPanel } from './RecordPanel';
 import { TableEditor } from './TableEditor';
 
@@ -404,18 +405,16 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
   const compact = density === 'compact';
   /** Kennzahlenleiste eingeklappt (je Person im Browser gemerkt) */
   const [kpiFolded, setKpiFolded] = useKpiFolded(props.instanceId);
-  /** Tastaturfokus nach dem Ein-/Ausklappen der Kennzahlen: die gedrückte Schaltfläche verschwindet, der Fokus geht zur Gegen-Schaltfläche */
+  /**
+   * Tastaturfokus nach dem Ein-/Ausklappen der Kennzahlen: die gedrückte Schaltfläche verschwindet, der Fokus geht zur
+   * Gegen-Schaltfläche an derselben Stelle („Einklappen“ in der Leiste bzw. „Kennzahlen ausklappen“ in der schmalen Leiste)
+   */
   const kpiFocusRef = React.useRef<'fold' | 'unfold' | undefined>(undefined);
-  const kpiToggleRef = React.useRef<IButton>(null);
   React.useEffect(() => {
     const target = kpiFocusRef.current;
     kpiFocusRef.current = undefined;
-    if (target === 'fold') {
-      if (kpiToggleRef.current) {
-        kpiToggleRef.current.focus();
-      }
-    } else if (target === 'unfold') {
-      const el = rootRef.current && rootRef.current.querySelector<HTMLElement>('[data-kpi-fold]');
+    if (target) {
+      const el = rootRef.current && rootRef.current.querySelector<HTMLElement>(target === 'fold' ? '[data-kpi-unfold]' : '[data-kpi-fold]');
       if (el) {
         el.focus();
       }
@@ -1644,6 +1643,8 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
   const inUserLicenses = props.showUserLicenses !== false && activeKey === USER_LICENSES_KEY;
   const inOrphans = props.showOrphans !== false && activeKey === ORPHANS_KEY;
   const inConnections = props.showConnections !== false && activeKey === CONNECTIONS_KEY;
+  /** Tabelle „Connectors“ (Ziel des Zurück-Knopfs in „Verbindungen“) */
+  const connectorsTable = tables.filter(t => t.logicalName === 'admin_connector')[0];
   const inSolutionCleanup = solutionCleanup && !!activeTable && activeTable.logicalName === 'admin_solution' && !activeTable.unavailable;
   const inactiveMonths = inactiveMonthsOf(props.inactiveMonths);
   const inLicenseOpt = props.showLicenseOptimization !== false && activeKey === LICENSE_OPT_KEY;
@@ -1811,6 +1812,8 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
         openActions={actionItems}
         onActionsChanged={refreshActions}
         onOpenEnvironment={id => openRelated('admin_environment', id)}
+        onBack={connectorsTable ? () => setActiveKey(connectorsTable.key) : undefined}
+        backLabel={connectorsTable ? connectorsTable.title : undefined}
       />
     )
     : inUserLicenses
@@ -2064,6 +2067,9 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
             onFold={design.kpiLayout === 'bar' ? () => { kpiFocusRef.current = 'fold'; setKpiFolded(true); } : undefined}
           />
         )}
+        {showKpis && !special && kpiFolded && design.kpiLayout === 'bar' && (
+          <KpiFoldedBar onUnfold={() => { kpiFocusRef.current = 'unfold'; setKpiFolded(false); }} />
+        )}
         <section className={styles.tableCard} aria-label={activeTable.title}>
         <div className={styles.toolbar}>
           <SearchBox
@@ -2106,10 +2112,6 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
             </ActionButton>
           )}
           <span className={styles.grow} />
-          {showKpis && !special && kpiFolded && design.kpiLayout === 'bar' && (
-            <ActionButton className={styles.toolButton} iconProps={{ iconName: 'BarChartVertical' }} componentRef={kpiToggleRef} aria-expanded={false}
-              title="Kennzahlen ausklappen (nur für Sie)" onClick={() => { kpiFocusRef.current = 'unfold'; setKpiFolded(false); }}>Kennzahlen</ActionButton>
-          )}
           <TooltipHost content={`Zeilenhöhe: ${density === 'compact' ? 'Kompakt' : density === 'standard' ? 'Standard' : 'Komfortabel'}${densityOverride ? ' – nur für Sie' : ''}`}>
             <IconButton
               iconProps={{ iconName: 'LineSpacing' }}
@@ -2547,12 +2549,17 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
     return (
       <div className={styles.actionHistory} style={themeVars}>
         {list.map(i => (
-          <div key={i.id} className={styles.actionHistoryRow}>
-            <Icon iconName={ACTION_ICON[i.action] || 'Settings'} />
-            <span>{ACTION_LABEL[i.action]}{i.targetName ? ` – ${i.targetName}` : ''}</span>
-            <span className={styles.metaText}>{dt.format(new Date(i.created))} · {i.requestedBy}</span>
-            <span className={`${styles.actionHistoryStatus} ${i.status === 'Erledigt' ? styles.bulkOk : i.status === 'Fehler' || i.status === 'Abgelehnt' ? styles.bulkErr : styles.bulkInfo}`}>{i.status}</span>
-          </div>
+          <React.Fragment key={i.id}>
+            <div className={styles.actionHistoryRow}>
+              <Icon iconName={ACTION_ICON[i.action] || 'Settings'} />
+              <span>{ACTION_LABEL[i.action]}{i.targetName ? ` – ${i.targetName}` : ''}</span>
+              <span className={styles.metaText}>{dt.format(new Date(i.created))} · {i.requestedBy}</span>
+              <span className={`${styles.actionHistoryStatus} ${i.status === 'Erledigt' ? styles.bulkOk : i.status === 'Fehler' || i.status === 'Abgelehnt' ? styles.bulkErr : styles.bulkInfo}`}>{i.status}</span>
+            </div>
+            {(i.status === 'Angefordert' || i.status === 'In Arbeit') && (
+              <PendingRequestHint item={i} actions={actionService} by={props.currentUser.displayName} onChanged={refreshActions} />
+            )}
+          </React.Fragment>
         ))}
       </div>
     );

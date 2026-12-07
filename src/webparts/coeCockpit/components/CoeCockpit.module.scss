@@ -4064,6 +4064,19 @@ button.solItem {
   margin-left: auto;
 }
 
+// offener Auftrag, den der Flow (noch) nicht übernommen hat
+.pendingHint {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 4px 0 6px;
+  padding: 8px 10px;
+  color: var(--coe-text);
+  background: var(--coe-warning-bg, rgba(255, 185, 0, 0.12));
+  border: 1px solid var(--coe-warning-border, rgba(255, 185, 0, 0.45));
+  border-radius: var(--coe-r-8, 8px);
+}
+
 .actionLog {
   display: flex;
   flex-direction: column;

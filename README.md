@@ -413,8 +413,14 @@ Admins V2, Office 365 Users) danach in der Lösung bzw. unter *Verbindungsrefere
 - Der Flow prüft **nur die Gruppenmitgliedschaft** und dass die Solution nicht verwaltet und keine System-Solution ist. Die zusätzlichen Sperren
   des Webparts (aktive Rolle „Power Platform Administrator“, Solutions von Microsoft-Herausgebern) gelten nur im Cockpit – ein Gruppenmitglied
   könnte einen Auftrag auch direkt in der Liste anlegen. Deshalb nur Admins in die Gruppe aufnehmen; der Versionsverlauf der Liste zeigt Änderungen.
-- Flow **vor der ersten Nutzung** von „Solution löschen“ importieren und einschalten. Ein Auftrag, den der Flow nicht innerhalb von 30 Minuten
-  übernimmt, sperrt die Solution im Cockpit nicht mehr; solche Einträge im Aktionsprotokoll auf „Abgelehnt“ setzen.
+- Flow **vor der ersten Nutzung** von „Solution löschen“ importieren und einschalten. „Solution löschen“ löscht **nur genau diese eine Solution
+  (den Container)** – Flows, Apps und Verbindungen bleiben im Environment (Default Solution).
+- **Auftrag bleibt auf „Angefordert“:** Der Flow hat ihn nicht übernommen (sein erster Schritt setzt „In Arbeit“) – es wurde nichts ausgeführt.
+  Das Panel der Ressource lädt den Stand alle 15 Sekunden nach; nach **3 Minuten** zeigt es die Prüfschritte (Flow eingeschaltet bzw. nicht
+  ausgesetzt? Ausführungsverlauf leer → Umgebungsvariablen „SharePoint-Website“/„Name der Aktionsliste“; fehlgeschlagen → meist fehlt dem
+  Dienstkonto „Bearbeiten“ auf der Liste) und **„Auftrag zurückziehen“**: setzt den Eintrag auf „Abgelehnt“ (Vermerk „Zurückgezogen von …“), nur
+  solange er noch „Angefordert“ ist – die Auslösebedingung des Flows übergeht ihn dann. Hat der Flow ihn inzwischen übernommen, bleibt er unverändert.
+  Ein Auftrag, den der Flow nicht innerhalb von 30 Minuten übernimmt, sperrt die Solution im Cockpit ohnehin nicht mehr.
 - Die Flow-Definition konnte hier nicht gegen einen echten Tenant getestet werden – bitte zuerst mit einer Test-Solution prüfen.
 
 ## Verbindungen (live) – nicht mehr genutzte finden und löschen
@@ -422,7 +428,9 @@ Admins V2, Office 365 Users) danach in der Lösung bzw. unter *Verbindungsrefere
 **Wo:** Inventar → „Verbindungen“ (Webpart-Einstellungen → „Verbindungen“, Standard: an). In „Connectors“ öffnet der Knopf **„Nicht mehr genutzte
 Verbindungen“** die Ansicht gleich mit diesem Filter.
 
-**Umfang:** Oben ein Environment wählen. **„Alle Environments (dauert länger)“** prüft vier Environments gleichzeitig, zeigt den Fortschritt
+**Umfang:** Oben ein Environment wählen – oder **„Alle Environments prüfen“** (Knopf, solange noch nichts gewählt ist). Vor der ersten Prüfung zeigen
+die Kacheln **„–“** (nicht „0“) und der Zähler „Noch nicht geprüft“. **„Zurück zu Connectors“** im Kopfbereich führt zur Tabelle „Connectors“.
+**„Alle Environments (dauert länger)“** prüft vier Environments gleichzeitig, zeigt den Fortschritt
 („x von y Environments geprüft“), lässt sich abbrechen und zeigt Teilergebnisse sofort. Die letzte Wahl merkt sich der Browser. Ergebnisse
 liegen 15 Minuten im Webpart und 6 Stunden im Browser der jeweiligen Person („Stand: … (zwischengespeichert)“; „Aktualisieren“ prüft neu).
 **Löschen prüft immer frisch.**
@@ -485,7 +493,14 @@ schon in der Abfrage ausgeschlossen; Solutions in Environments, die das CoE nich
 keine ihrer Apps gestartet. **„Nutzung unklar“** (nicht auswählbar), wenn ein Flow eingeschaltet ist, das CoE keine App-Starts erfasst, der
 Audit-Log-Abgleich veraltet ist (jüngster erfasster App-Start älter als 14 Tage), App-Starts erst seit kürzerer Zeit als der Frist erfasst werden oder
 eine verwaltete Solution laut CoE keine Apps/Flows enthält. Bei Model-driven Apps (das CoE erfasst ihre Starts nicht) prüft die Live-Vorschau über
-ihre Tabellen. Die CoE-Daten können bis zu ~7 Tage alt sein.
+ihre Tabellen. Die CoE-Daten können bis zu ~7 Tage alt sein. Unter den Kacheln steht **„Nutzung unklar“ nach Grund** (Inhalt nicht lesbar, Flow
+eingeschaltet, App-Starts nicht bzw. zu kurz erfasst, verwaltet ohne Apps/Flows, kein Änderungsdatum) – so ist sichtbar, warum keine Solution als
+ungenutzt gilt.
+
+**Inhalt laut CoE (seit 1.24.1):** Apps und Flows je Solution kommen über die N:N-Beziehungen des CoE. Dataverse liefert diese bei Abfragen mehrerer
+Datensätze oft nur teilweise oder leer und daneben einen Folgelink (`<Beziehung>@odata.nextLink`). Das Cockpit folgt diesem Link (nur zum selben
+Host, bis 5.000 Apps bzw. Flows je Solution). Bis 1.24.0 galt jede solche Solution als „Nutzung unklar“ (Inhalt nicht vollständig gelesen) – deshalb
+konnte „Seit > 8 Monaten ungenutzt“ 0 zeigen. Nur wenn eine Folgeseite nicht lesbar ist, bleibt die Solution „Nutzung unklar“.
 
 **Audit-Log-Lücke:** Beim Laden prüft das Cockpit, ob das CoE durchgehend App-Starts erfasst hat – vom ältesten erfassten Start (höchstens 60 Monate
 zurück) bis heute − 2 Tage, für die **jüngsten 24 Monate in Abschnitten zu 7 Tagen**, davor zu 30 Tagen (bis zu rund 140 kleine Abfragen gegen das

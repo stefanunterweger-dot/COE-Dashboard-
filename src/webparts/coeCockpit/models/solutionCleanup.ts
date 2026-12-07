@@ -101,7 +101,21 @@ export interface IUsageResult {
   lastWhat: string;
   /** Zusatzhinweis (z. B. Model-driven App: Nutzung prüft erst die Live-Vorschau) */
   hint?: string;
+  /** Bei „Nutzung unklar“: der Grund als Schlüssel (Aufschlüsselung über den Kacheln) */
+  unclearKind?: UnclearKind;
 }
+
+/** Gründe für „Nutzung unklar“ – in der Reihenfolge, in der evaluateUsage sie prüft */
+export type UnclearKind = 'content' | 'flowOn' | 'launches' | 'coverage' | 'managed' | 'nodate';
+export const UNCLEAR_ORDER: UnclearKind[] = ['content', 'flowOn', 'launches', 'coverage', 'managed', 'nodate'];
+export const UNCLEAR_LABEL: { [k in UnclearKind]: string } = {
+  content: 'Inhalt laut CoE nicht (vollständig) lesbar',
+  flowOn: 'Flow eingeschaltet (Läufe erfasst das CoE nicht)',
+  launches: 'App-Starts im CoE nicht (aktuell) erfasst',
+  coverage: 'App-Starts zu kurz lückenlos erfasst',
+  managed: 'verwaltet, ohne Apps/Flows laut CoE',
+  nodate: 'kein Änderungsdatum im CoE'
+};
 
 export interface ISolCleanupData {
   items: ISolCandidate[];
@@ -141,6 +155,8 @@ const COVERAGE_POOL = 8;
  */
 const COVERAGE_END_DAYS = 2;
 const DAY_MS = 86400000;
+/** Höchstzahl Apps bzw. Flows je Solution, die aus dem CoE gelesen werden (darüber: „Nutzung unklar“) */
+const CONTENT_MAX = 5000;
 const GUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** Stichtag: heute minus N Monate */
@@ -430,25 +446,35 @@ export async function loadSolutionCandidates(service: DataverseService, maxRecor
       + '&$expand=admin_PPSolution_Apps($select=admin_appid,admin_displayname,admin_appmodifiedon,admin_applastlaunchedon,admin_powerappstype),'
       + 'admin_PPSolution_Flow($select=admin_flowid,admin_displayname,admin_flowmodifiedon,admin_flowstate)';
     try {
-      const res = await service.raw<IPage>(url, 100);
+      const res = await fetchPages(service, url, 5000);
       const rows: { [id: string]: IRecord } = {};
-      (res.value || []).forEach(r => { rows[str(r.admin_solutionid).toLowerCase()] = r; });
-      chunk.forEach(c => {
+      res.rows.forEach(r => { rows[str(r.admin_solutionid).toLowerCase()] = r; });
+      // Dataverse liefert die erweiterten Beziehungen bei Abfragen mehrerer Datensätze oft nur teilweise (oder leer) und daneben
+      // „<Beziehung>@odata.nextLink“ – diesem Link folgen, statt die Solution als „Inhalt nicht vollständig gelesen“ (unklar) zu werten
+      await pool(chunk, 3, async c => {
         const r = rows[c.coeId];
         if (!r) {
           c.contentProblem = 'Inhalt laut CoE nicht lesbar.';
           return;
         }
-        if (r['admin_PPSolution_Apps@odata.nextLink'] || r['admin_PPSolution_Flow@odata.nextLink']) {
-          c.contentProblem = 'Sehr viele Apps/Flows – Inhalt laut CoE nicht vollständig gelesen.';
+        try {
+          const [apps, flows] = await Promise.all([
+            service.completeNested(r, 'admin_PPSolution_Apps', 'admin_appid', CONTENT_MAX),
+            service.completeNested(r, 'admin_PPSolution_Flow', 'admin_flowid', CONTENT_MAX)
+          ]);
+          if (apps.truncated || flows.truncated) {
+            c.contentProblem = `Mehr als ${CONTENT_MAX} Apps bzw. Flows – Inhalt laut CoE nicht vollständig gelesen.`;
+          }
+          c.apps = apps.rows.map(a => ({
+            id: str(a.admin_appid).toLowerCase(), name: str(a.admin_displayname), modified: str(a.admin_appmodifiedon),
+            launched: str(a.admin_applastlaunchedon), modelDriven: str(a.admin_powerappstype) === '597910001'
+          }));
+          c.flows = flows.rows.map(f => ({
+            id: str(f.admin_flowid).toLowerCase(), name: str(f.admin_displayname), modified: str(f.admin_flowmodifiedon), state: str(f.admin_flowstate)
+          }));
+        } catch (e) {
+          c.contentProblem = `Inhalt laut CoE nicht vollständig lesbar: ${errText(e)}`;
         }
-        c.apps = ((r.admin_PPSolution_Apps || []) as IRecord[]).map(a => ({
-          id: str(a.admin_appid).toLowerCase(), name: str(a.admin_displayname), modified: str(a.admin_appmodifiedon),
-          launched: str(a.admin_applastlaunchedon), modelDriven: str(a.admin_powerappstype) === '597910001'
-        }));
-        c.flows = ((r.admin_PPSolution_Flow || []) as IRecord[]).map(f => ({
-          id: str(f.admin_flowid).toLowerCase(), name: str(f.admin_displayname), modified: str(f.admin_flowmodifiedon), state: str(f.admin_flowstate)
-        }));
       });
     } catch (e) {
       chunk.forEach(c => { c.contentProblem = `Inhalt laut CoE nicht lesbar: ${errText(e)}`; });
@@ -603,21 +629,28 @@ export function evaluateUsage(c: ISolCandidate, months: number, launchesTracked:
   const sinceOk = !!launchesSince && !isNaN(Date.parse(launchesSince)) && Date.parse(launchesSince) <= cut;
   const on = c.flows.filter(f => /^started$/i.test(f.state))[0];
   let unclear = '';
+  let kind: UnclearKind | undefined;
   if (c.contentProblem) {
     unclear = c.contentProblem;
+    kind = 'content';
   } else if (on) {
     unclear = `Flow „${on.name}“ ist eingeschaltet – Läufe erfasst das CoE nicht.`;
+    kind = 'flowOn';
   } else if (canvas && launchesTracked !== true) {
     unclear = 'App-Starts werden im CoE nicht (aktuell) erfasst.';
+    kind = 'launches';
   } else if (canvas && !sinceOk) {
     unclear = `App-Starts erst seit ${launchesSince && !isNaN(Date.parse(launchesSince)) ? fmt(launchesSince) : 'unbekannt'} lückenlos erfasst – kürzer als ${months} Monate.`;
+    kind = 'coverage';
   } else if (c.managed && !c.apps.length && !c.flows.length) {
     unclear = 'Inhalt ohne Apps/Flows laut CoE – Nutzung nicht ableitbar.';
+    kind = 'managed';
   } else if (!last) {
     unclear = 'Kein Änderungsdatum im CoE.';
+    kind = 'nodate';
   }
   if (unclear) {
-    return { usage: 'unclear', text: `Nutzung unklar: ${unclear}`, lastUsed: last, lastWhat: what, hint };
+    return { usage: 'unclear', text: `Nutzung unklar: ${unclear}`, lastUsed: last, lastWhat: what, hint, unclearKind: kind };
   }
   return { usage: 'unused', text: `Seit > ${months} Monaten ungenutzt (zuletzt ${day}: ${what})`, lastUsed: last, lastWhat: what, hint };
 }

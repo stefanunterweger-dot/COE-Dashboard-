@@ -57,6 +57,10 @@ export interface IConnectionsViewProps {
   onActionsChanged: () => void;
   /** Environment im CoE öffnen (CoE-ID admin_environmentid) */
   onOpenEnvironment?: (coeEnvironmentId: string) => void;
+  /** Zurück zur Tabelle „Connectors“ (Knopf im Kopfbereich; fehlt, wenn es die Tabelle nicht gibt) */
+  onBack?: () => void;
+  /** Titel der Tabelle für den Zurück-Knopf (Standard „Connectors“) */
+  backLabel?: string;
 }
 
 const PAGE = 300;
@@ -270,6 +274,9 @@ export const ConnectionsView: React.FC<IConnectionsViewProps> = props => {
 
   const count = (s: ConnUsage): number => rows.filter(r => r.status === s).length;
   const errors = rows.filter(isError).length;
+  /** Schon ein Ergebnis im gewählten Umfang? Vorher zeigen die Kacheln „–“ statt „0“ (0 hieße: geprüft, keine gefunden). */
+  const scanned = shownScans.length > 0;
+  const tileValue = (n: number): string => (scanned ? formatNumber(n) : '–');
   const notes: string[] = [];
   shownScans.forEach(s => s.notes.forEach(n => notes.push(targets.length > 1 ? `${s.env.displayName}: ${n}` : n)));
   const failures = targets.filter(e => !!envErrors[e.envId]).map(e => `${e.displayName}: ${envErrors[e.envId]}`);
@@ -399,6 +406,11 @@ export const ConnectionsView: React.FC<IConnectionsViewProps> = props => {
             unmittelbar vorher prüft das Cockpit jede Verbindung erneut.
           </div>
           <div className={styles.ovHeroChips}>
+            {props.onBack && (
+              <button type="button" className={styles.ovHeroChip} onClick={props.onBack} data-conn-back="1" title={`Zurück zur Tabelle „${props.backLabel || 'Connectors'}“`}>
+                <Icon iconName="Back" /> Zurück zu {props.backLabel || 'Connectors'}
+              </button>
+            )}
             <button type="button" className={styles.ovHeroChip} onClick={() => start(scope, envs, true)} disabled={!scope || !envs || !!busy || !props.roleActive}
               title={!props.roleActive ? 'Die Admin-Schnittstellen verlangen die aktive Rolle „Power Platform Administrator“.' : undefined}>
               <Icon iconName="Refresh" /> {busy ? 'Prüft …' : 'Aktualisieren'}
@@ -418,18 +430,18 @@ export const ConnectionsView: React.FC<IConnectionsViewProps> = props => {
       {envs && (
         <>
           <div className={styles.ccGrid}>
-            <Tile label="Alle" hint="Verbindungen im gewählten Umfang" icon="PlugConnected" tone={styles.ovToneInfo} value={formatNumber(rows.length)}
+            <Tile label="Alle" hint="Verbindungen im gewählten Umfang" icon="PlugConnected" tone={styles.ovToneInfo} value={tileValue(rows.length)}
               active={filter === 'all'} onClick={() => setFilter('all')} />
             <Tile label="Nicht mehr genutzt" hint={`nirgends verwendet, älter als ${months} Monate – löschbar`} icon="PlugDisconnected"
-              tone={count('unused') ? styles.ovToneWarning : styles.ovToneInfo} value={formatNumber(count('unused'))} active={filter === 'unused'} onClick={filterTile('unused')} />
-            <Tile label="In Verwendung" hint="in Flows, Apps oder Verbindungsreferenzen" icon="PlugConnected" tone={styles.ovToneGood} value={formatNumber(count('used'))}
+              tone={count('unused') ? styles.ovToneWarning : styles.ovToneInfo} value={tileValue(count('unused'))} active={filter === 'unused'} onClick={filterTile('unused')} />
+            <Tile label="In Verwendung" hint="in Flows, Apps oder Verbindungsreferenzen" icon="PlugConnected" tone={styles.ovToneGood} value={tileValue(count('used'))}
               active={filter === 'used'} onClick={filterTile('used')} />
-            <Tile label={`Ungenutzt, jünger als ${months} Monate`} hint="bleiben vorerst stehen" icon="Clock" tone={styles.ovToneInfo} value={formatNumber(count('recent'))}
+            <Tile label={`Ungenutzt, jünger als ${months} Monate`} hint="bleiben vorerst stehen" icon="Clock" tone={styles.ovToneInfo} value={tileValue(count('recent'))}
               active={filter === 'recent'} onClick={filterTile('recent')} />
             <Tile label="Nicht prüfbar" hint="nie löschbar – Grund steht in der Zeile" icon="Unknown" tone={count('unknown') ? styles.ovToneSerious : styles.ovToneInfo}
-              value={formatNumber(count('unknown'))} active={filter === 'unknown'} onClick={filterTile('unknown')} />
+              value={tileValue(count('unknown'))} active={filter === 'unknown'} onClick={filterTile('unknown')} />
             <Tile label="Fehlerhaft" hint="Zustand „Fehler“ laut Microsoft (z. B. Anmeldung abgelaufen)" icon="PlugDisconnected" tone={errors ? styles.ovToneCritical : styles.ovToneInfo}
-              value={formatNumber(errors)} active={filter === 'error'} onClick={filterTile('error')} />
+              value={tileValue(errors)} active={filter === 'error'} onClick={filterTile('error')} />
           </div>
           {busy && (
             <div className={styles.ovCard} data-conn-progress="1">
@@ -468,7 +480,9 @@ export const ConnectionsView: React.FC<IConnectionsViewProps> = props => {
               />
               <span className={`${styles.resultBadge} ${narrowed ? styles.resultBadgeActive : ''}`} role="status" aria-live="polite">
                 {narrowed && <Icon iconName="Filter" />}
-                <strong>{formatNumber(visible.length)}</strong> von {formatNumber(rows.length)} Verbindungen
+                {scanned
+                  ? <><strong>{formatNumber(visible.length)}</strong> von {formatNumber(rows.length)} Verbindungen</>
+                  : busy ? 'Wird geprüft …' : 'Noch nicht geprüft'}
               </span>
               {(narrowed || filter !== 'all') && (
                 <button type="button" className={styles.textButton} onClick={() => { setSearch(''); setFilter('all'); }}>Filter zurücksetzen</button>
@@ -495,9 +509,13 @@ export const ConnectionsView: React.FC<IConnectionsViewProps> = props => {
             {!scope ? (
               <div className={styles.ccLoading} data-conn-hint="1">
                 <span className={styles.muted}>
-                  <Icon iconName="PlugConnected" /> Bitte oben ein Environment wählen – seine Verbindungen werden dann live bei Microsoft geprüft (Flows, Apps,
-                  Verbindungsreferenzen). „Alle Environments“ prüft alle nacheinander und dauert bei vielen Environments entsprechend länger.
+                  <Icon iconName="PlugConnected" /> {filter === 'unused' ? 'Welche Verbindungen nicht mehr genutzt werden, zeigt erst eine Live-Prüfung – bisher ist nichts geprüft. ' : 'Noch nichts geprüft. '}
+                  Die Verbindungen werden live bei Microsoft geprüft (Flows, Apps, Verbindungsreferenzen). „Alle Environments prüfen“ prüft alle nacheinander
+                  und dauert bei vielen Environments entsprechend länger – Teilergebnisse erscheinen sofort. Alternativ oben ein einzelnes Environment wählen.
                 </span>
+                <PrimaryButton text="Alle Environments prüfen" iconProps={{ iconName: 'Play' }} onClick={() => changeScope(ALL)} disabled={!envs.length || !props.roleActive}
+                  title={!props.roleActive ? 'Die Admin-Schnittstellen verlangen die aktive Rolle „Power Platform Administrator“.' : undefined} data-conn-scan-all="1"
+                  styles={{ root: { alignSelf: 'flex-start' } }} />
               </div>
             ) : (
               <>

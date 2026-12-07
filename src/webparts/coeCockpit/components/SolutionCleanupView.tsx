@@ -15,7 +15,8 @@ import { IColumn, SortTable, Tile } from './CopilotCreditsView';
 import { ACTION_TIMING } from './ActionDialog';
 import { hasOpenRequest, IActionItem, IActionRequest, logResourceId } from '../models/actions';
 import {
-  creatorLabel, evaluateUsage, ISolCandidate, ISolCleanupData, IUsageResult, loadSolutionCandidates, REASON_LABEL, REASON_SHORT, SOL_REASONS, SolReason, SolUsage, USAGE_LABEL
+  creatorLabel, evaluateUsage, ISolCandidate, ISolCleanupData, IUsageResult, loadSolutionCandidates, REASON_LABEL, REASON_SHORT, SOL_REASONS, SolReason, SolUsage, UNCLEAR_LABEL,
+  UNCLEAR_ORDER, USAGE_LABEL
 } from '../models/solutionCleanup';
 import { dataLossText, executePurge, IPurgeContext, IPurgeOutcome, IPurgePlan, planSummary, previewPurge, PROTOCOL_TEXT_MAX } from '../models/solutionPurge';
 import { ActionService } from '../services/ActionService';
@@ -117,6 +118,12 @@ export const SolutionCleanupView: React.FC<ISolutionCleanupViewProps> = props =>
   /** Nutzungs-Kacheln: nur Kandidaten, die sich bearbeiten lassen – nicht bearbeitbare stehen in der Hinweiszeile */
   const count = (u: SolUsage): number => base.filter(i => !i.blocked && usage[i.coeId].usage === u).length;
   const blockedItems = React.useMemo(() => base.filter(i => !!i.blocked), [base]);
+  /** „Nutzung unklar“ nach Grund (macht sichtbar, warum keine Solution als ungenutzt gilt) */
+  const unclearBreakdown = React.useMemo(() => {
+    const m: { [k: string]: number } = {};
+    base.forEach(i => { const u = usage[i.coeId]; if (!i.blocked && u.usage === 'unclear') { const k = u.unclearKind || 'nodate'; m[k] = (m[k] || 0) + 1; } });
+    return UNCLEAR_ORDER.filter(k => !!m[k]).map(k => `${UNCLEAR_LABEL[k]}: ${formatNumber(m[k])}`).join(' · ');
+  }, [base, usage]);
   const blockedReasons = React.useMemo(() => {
     const m: { [k: string]: number } = {};
     blockedItems.forEach(i => { const k = i.blockedShort || 'sonstiger Grund'; m[k] = (m[k] || 0) + 1; });
@@ -304,6 +311,11 @@ export const SolutionCleanupView: React.FC<ISolutionCleanupViewProps> = props =>
               <div className={styles.muted} data-sol-envmissing={data.envMissing}>
                 <Icon iconName="Warning" /> {formatNumber(data.envMissing)} {data.envMissing === 1 ? 'Solution liegt' : 'Solutions liegen'} in Environments, die das CoE nicht
                 (mehr) kennt (gelöscht?) – nicht in der Liste und nicht in den Kacheln{data.envMissingNames.length ? `: ${data.envMissingNames.join(', ')}` : ''}.
+              </div>
+            )}
+            {unclearBreakdown && (
+              <div className={styles.muted} data-sol-unclear-breakdown="1">
+                <Icon iconName="Unknown" /> „Nutzung unklar“ nach Grund – {unclearBreakdown}.
               </div>
             )}
             {blockedItems.length > 0 && (

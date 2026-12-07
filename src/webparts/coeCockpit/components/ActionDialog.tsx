@@ -331,7 +331,9 @@ export const ActionDialog: React.FC<IActionDialogProps> = props => {
   };
 
   const statusText = item ? ({
-    'Angefordert': 'Auftrag angelegt – wartet auf den Flow (meist unter einer Minute) …',
+    'Angefordert': phase === 'done'
+      ? 'Der Flow hat den Auftrag bisher nicht übernommen – es wurde noch nichts ausgeführt. Im Panel der Ressource stehen die Prüfschritte; dort lässt sich der Auftrag auch zurückziehen.'
+      : 'Auftrag angelegt – wartet auf den Flow (meist unter einer Minute) …',
     'In Arbeit': direct ? 'Wird ausgeführt und im Aktionsprotokoll vermerkt …' : 'Der Flow führt den Auftrag gerade aus …',
     'Erledigt': 'Erledigt.',
     'Fehler': 'Fehler beim Ausführen.',

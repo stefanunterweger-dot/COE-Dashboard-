@@ -866,6 +866,56 @@ export class DataverseService {
     return this._get<T>(pathOrUrl, maxPageSize);
   }
 
+  /**
+   * Per $expand gelesene 1:N- bzw. N:N-Beziehung eines Datensatzes vervollständigen. Dataverse liefert bei Abfragen mehrerer
+   * Datensätze (mit odata.maxpagesize) für die erweiterte Beziehung oft nur einen Teil – oder gar nichts – und daneben
+   * „<nav>@odata.nextLink“. Diesem Link wird hier gefolgt (nur auf demselben Host – das Token geht nie an einen anderen),
+   * die Zeilen werden mit den mitgelieferten zusammengeführt (doppelte über key entfernt).
+   * truncated = bei max abgeschnitten; wirft, wenn eine Folgeseite nicht lesbar ist.
+   */
+  public async completeNested(row: IRecord, nav: string, key: string, max: number = 5000): Promise<{ rows: IRecord[]; truncated: boolean }> {
+    const out: IRecord[] = [];
+    const seen: { [k: string]: true } = {};
+    const add = (r: IRecord): void => {
+      const k = String(r[key] === null || r[key] === undefined ? '' : r[key]).toLowerCase();
+      if (k) {
+        if (seen[k]) {
+          return;
+        }
+        seen[k] = true;
+      }
+      out.push(r);
+    };
+    const inline = row[nav];
+    (Array.isArray(inline) ? inline as IRecord[] : []).forEach(add);
+    const first = row[`${nav}@odata.nextLink`];
+    let link: string | undefined = typeof first === 'string' && first ? first : undefined;
+    let pages = 0;
+    while (link && out.length < max) {
+      if (++pages > 1000) {
+        throw new DataverseError('Zu viele Folgeseiten – abgebrochen.', 400);
+      }
+      const page: { value?: IRecord[]; '@odata.nextLink'?: string } = await this._get(this._sameHostLink(link), Math.max(1, Math.min(5000, max)));
+      (page.value || []).forEach(add);
+      link = page['@odata.nextLink'] || undefined;
+    }
+    return { rows: out.slice(0, max), truncated: !!link || out.length > max };
+  }
+
+  /**
+   * Folgelink aus einer Antwort nur auf diesem Host abrufen: absolute Adressen müssen mit der Environment-URL beginnen;
+   * „/api/data/…“ wird an die Environment-URL gehängt, alles andere gilt relativ zur Web API.
+   */
+  private _sameHostLink(link: string): string {
+    if (/^[a-z][a-z0-9+.-]*:/i.test(link) || link.indexOf('//') === 0 || link.indexOf('\\') === 0) {
+      if (link.toLowerCase().indexOf(`${this.baseUrl.toLowerCase()}/`) !== 0) {
+        throw new DataverseError('Die Folgeseite verweist auf einen anderen Host – abgebrochen.', 400);
+      }
+      return link;
+    }
+    return link.charAt(0) === '/' ? this.baseUrl + link : link;
+  }
+
   /** Kurzer Zugriffstest auf diese Umgebung (wirft bei fehlenden Rechten). */
   public async whoAmI(): Promise<{ UserId?: string }> {
     return this._get<{ UserId?: string }>('WhoAmI');
