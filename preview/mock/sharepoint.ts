@@ -81,6 +81,7 @@ function simulateFlow(item: Record<string, unknown>): void {
       return;
     }
     item.Status = 'In Arbeit';
+    item.Result = 'Übernommen von Flow-Lauf 08584VORSCHAU (simulierter Flow)';
     setTimeout(() => {
       const coe = DATABASES[0].tables;
       // Wie der echte Flow: Solution im Environment über ResourceId (= Solution-ID im Environment, nicht die CoE-ID)

@@ -2358,8 +2358,8 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
     const res = canAct ? resourceOf(panel.table.logicalName, rec) : undefined;
     // gelöschte Flows: nur „Wiederherstellen“ (actionsFor liefert dann nur diese Aktion)
     if (res && !isDeletedInCoe(res.type, rec)) {
-      // „In Arbeit“ länger als 15 Minuten bzw. „Angefordert“ länger als 30 Minuten (Flow aus, noch nicht eingerichtet
-      // oder auf einer anderen Website) gilt als hängengeblieben und sperrt nicht mehr
+      // „In Arbeit“ länger als 15 Minuten (Aufträge an den Flow: 90 Minuten) bzw. „Angefordert“ länger als 30 Minuten (Flow aus, noch nicht
+      // eingerichtet oder auf einer anderen Website) gilt als hängengeblieben und sperrt nicht mehr
       const pending = hasOpenRequest(actionItems, res.id);
       // dieselbe Environment-Aktion 60 Minuten nach „Erledigt“ nicht noch einmal anbieten (gemeinsame Regel mit den Sammel-Aktionen)
       const recentEnv = (code: ActionCode): IActionItem | undefined => (res.type === 'environment' ? recentEnvAction(actionItems, res.id, code) : undefined);

@@ -329,7 +329,8 @@ erkennen weder das Cockpit noch der Flow.
   gilt je Person und ist nie gesperrt).
   Dieselbe Regel gilt für Sammel-Aktionen; im CoE als gelöscht markierte Einträge werden dort übersprungen. Nach einem Durchgang (auch nach
   „Anhalten“) werden nur die bearbeiteten bzw. übersprungenen Einträge abgewählt – der Rest bleibt für den nächsten Durchgang ausgewählt.
-  Ein Eintrag, der länger als 15 Minuten auf „In Arbeit“ steht (z. B. Protokoll nicht abgeschlossen), sperrt die Ressource nicht mehr; das Cockpit
+  Ein Eintrag, der länger als 15 Minuten (Aufträge an den Flow wie „Solution löschen“: 90 Minuten ab Anlage) auf „In Arbeit“ steht (z. B. Protokoll
+  nicht abgeschlossen), sperrt die Ressource nicht mehr; das Cockpit
   meldet es, wenn ein Protokolleintrag nicht abgeschlossen werden konnte.
 - **Quarantäne:** Das Cockpit setzt im CoE „App Is Quarantined“. Ist im CoE der Flow „Admin | Set app quarantine status“ eingeschaltet, reagiert er darauf
   und schickt dem Maker die CoE-Benachrichtigung (Quarantäne bzw. Freigabe) – wie bei Quarantäne über die CoE-Apps.
@@ -392,7 +393,8 @@ seit dem Lesen unverändert ist (ETag), und gelöscht wird nur, wenn das geklapp
 30 Minuten (Flow war aus bzw. ausgesetzt) → „Abgelehnt“ mit Vermerk „Nicht ausgeführt …“ und Abbruch → Status „In Arbeit“ mit Vermerk „Übernommen von Flow-Lauf …“
 (nur wenn seit dem Lesen unverändert; vorübergehende Fehler wiederholt der Flow – gelingt es endgültig nicht, wird nichts ausgeführt: steht der Auftrag
 dann noch auf „Angefordert“ oder trägt er den Vermerk dieses Laufs, vermerkt der Flow „Fehler – Nicht ausgeführt …“, zurückgezogene bzw. anderweitig
-übernommene bleiben unverändert) → prüfen, ob „Erstellt von“ Mitglied der SharePoint-Gruppe ist (sonst „Abgelehnt“) →
+übernommene bleiben unverändert; gelingt die Übernahme erst nach Ablauf der 30 Minuten, „Abgelehnt“ und Abbruch – das Cockpit hat die Ressource dann
+schon wieder freigegeben) → prüfen, ob „Erstellt von“ Mitglied der SharePoint-Gruppe ist (sonst „Abgelehnt“) →
 Solution im Environment lesen (nur nicht verwaltet, keine System-Solution) → löschen (`DeleteRecordWithOrganization`) → CoE-Inventar
 „Solution Deleted“ + Datum → Status „Erledigt“, „Fehler“ oder „Abgelehnt“ zurückschreiben. Andere Aktionen lehnt der Flow mit dem Hinweis ab,
 das Webpart zu aktualisieren.
@@ -559,10 +561,12 @@ werden – bitte neu laden.“
      erfasst oder als gelöscht markiert, Abfrage fehlgeschlagen), oder
      (b) laut **Laufverlauf im Environment** (Dataverse-Tabelle **„Flow Run“**, `flowruns`, nur Solution-Flows; Aufbewahrung laut Organisation
      `flowruntimetoliveinseconds`, Standard 28 Tage) im Zeitraum gelaufen – ebenso gesperrt, wenn der Laufverlauf nicht lesbar oder abgeschaltet
-     ist (Aufbewahrung 0 bzw. unbekannt) oder nicht bis vor den jüngsten „Flow Last Run On“ des Environments zurückreicht – laut Aufbewahrung
-     **und tatsächlich** (es muss ein Lauf vor diesem Tag vorhanden sein; die Aufbewahrung gilt je Lauf ab seiner Erfassung, nach einem kürzlichen
-     Erhöhen oder Einschalten fehlen ältere Läufe), sonst wäre die Zeit dazwischen unbelegt. In einem Environment ganz ohne ältere Läufe sperrt das
-     im Zweifel.
+     ist (Aufbewahrung 0 bzw. unbekannt) oder nicht bis vor den jüngsten „Flow Last Run On“ des Environments zurückreicht, sonst wäre die Zeit
+     dazwischen unbelegt. Geprüft wird das laut Aufbewahrung, **unverändert seit diesem Tag** (die Aufbewahrung gilt je Lauf ab seiner Erfassung;
+     war sie zwischendurch 0 oder kürzer, fehlen Läufe – deshalb sperrt jede Änderung der Einstellungen des Environments seit diesem Tag, erkennbar am
+     Änderungsdatum der Organisationseinstellungen, auch wenn eine andere Einstellung geändert wurde) **und tatsächlich** (ein vor diesem Tag
+     geschriebener Lauf ist noch vorhanden; lange Läufe werden erst am Ende geschrieben). In einem Environment ohne ältere Solution-Flow-Läufe sperrt
+     das im Zweifel. Grenze: Läufe, die Microsoft bei sehr hohem Aufkommen nicht in „Flow Run“ schreibt, kann das Cockpit nicht erkennen.
      Ist er nachweislich nicht gelaufen, steht er als Warnung in der Vorschau und wird beim Löschen zuerst ausgeschaltet (nicht verwaltet; bei
      verwalteten entfernt ihn die Deinstallation). Scheitert danach das Löschen, sagt das Ergebnis „… ist jetzt ausgeschaltet, aber nicht
      gelöscht“ (eine neue Live-Vorschau sperrt ihn wegen dieser Änderung – im Environment manuell löschen oder wieder einschalten); Daten kürzlich geändert, wird von außen verwendet, Beziehung legt eine Nachschlagespalte an einer bleibenden

@@ -419,10 +419,71 @@
             }
           }
         },
+        "Rechtzeitig_uebernommen": {
+          "type": "If",
+          "runAfter": {
+            "Status_In_Arbeit": [
+              "Succeeded"
+            ]
+          },
+          "expression": {
+            "greaterOrEquals": [
+              "@ticks(body('Auftrag_lesen')?['Created'])",
+              "@ticks(addMinutes(utcNow(), -30))"
+            ]
+          },
+          "actions": {},
+          "else": {
+            "actions": {
+              "Status_zu_spaet": {
+                "type": "OpenApiConnection",
+                "inputs": {
+                  "host": {
+                    "connectionName": "shared_sharepointonline",
+                    "operationId": "HttpRequest",
+                    "apiId": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline"
+                  },
+                  "parameters": {
+                    "dataset": "@parameters('CoE Cockpit – SharePoint-Website (coeck_CockpitSiteUrl)')",
+                    "parameters/method": "POST",
+                    "parameters/uri": "_api/web/@{if(equals(length(trim(parameters('CoE Cockpit – Name der Aktionsliste (coeck_ActionListName)'))), 36), concat('lists(guid''', trim(parameters('CoE Cockpit – Name der Aktionsliste (coeck_ActionListName)')), ''')'), concat('lists/getbytitle(''', replace(trim(parameters('CoE Cockpit – Name der Aktionsliste (coeck_ActionListName)')), '''', ''''''), ''')'))}/items(@{triggerOutputs()?['body/ID']})",
+                    "parameters/headers": {
+                      "Accept": "application/json;odata=nometadata",
+                      "Content-Type": "application/json;odata=nometadata",
+                      "IF-MATCH": "*",
+                      "X-HTTP-Method": "MERGE"
+                    },
+                    "parameters/body": "@{string(addProperty(addProperty(addProperty(json('{}'), 'Status', 'Abgelehnt'), 'Result', 'Nicht ausgeführt: Der Flow konnte den Auftrag erst nach mehr als 30 Minuten übernehmen (Wiederholungen beim Setzen von „In Arbeit“). Das Cockpit hatte die Ressource schon wieder freigegeben – bei Bedarf im Cockpit neu anfordern.'), 'CompletedAt', utcNow()))}"
+                  },
+                  "authentication": "@parameters('$authentication')",
+                  "retryPolicy": {
+                    "type": "exponential",
+                    "count": 4,
+                    "interval": "PT15S"
+                  }
+                }
+              },
+              "Zu_spaet_beenden": {
+                "type": "Terminate",
+                "inputs": {
+                  "runStatus": "Cancelled"
+                },
+                "runAfter": {
+                  "Status_zu_spaet": [
+                    "Succeeded",
+                    "Failed",
+                    "Skipped",
+                    "TimedOut"
+                  ]
+                }
+              }
+            }
+          }
+        },
         "Ausfuehrung": {
           "type": "Scope",
           "runAfter": {
-            "Status_In_Arbeit": [
+            "Rechtzeitig_uebernommen": [
               "Succeeded"
             ]
           },

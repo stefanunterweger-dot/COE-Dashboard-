@@ -370,11 +370,17 @@ export const ENV_CONFIRMED = 'Microsoft bestätigt:';
 /** Hinweis im Ergebnis, wenn das Cockpit die Änderung selbst ins CoE-Inventar geschrieben hat. */
 export const COE_WRITTEN = 'Im CoE-Inventar sofort nachgezogen.';
 
-/** Offener Auftrag zu dieser Ressource? („Angefordert“ bis 30 Minuten bzw. „In Arbeit“ bis 15 Minuten – danach gilt er als hängengeblieben) */
+/** Aktionen, die der Flow „CoE Cockpit | Aktion ausführen“ ausführt (Auftrag „Angefordert“ → Flow setzt „In Arbeit“) */
+const FLOW_CODES: ActionCode[] = ['soldelete'];
+/**
+ * Offener Auftrag zu dieser Ressource? „Angefordert“ bis 30 Minuten (so alte führt der Flow nicht mehr aus); „In Arbeit“ bis 15 Minuten bzw.
+ * bei Aufträgen an den Flow bis 90 Minuten ab Anlage (er übernimmt sie bis zur 30. Minute, Ausführung samt Wiederholungen dauert) – danach gilt
+ * der Eintrag als hängengeblieben und sperrt nicht mehr.
+ */
 export function hasOpenRequest(items: IActionItem[] | undefined, resourceId: string, now: number = Date.now()): boolean {
   return !!resourceId && (items || []).some(i => sameId(i.resourceId, resourceId)
     && ((i.status === 'Angefordert' && !(now - Date.parse(i.created) > 30 * 60000))
-      || (i.status === 'In Arbeit' && !(now - Date.parse(i.created) > 15 * 60000))));
+      || (i.status === 'In Arbeit' && !(now - Date.parse(i.created) > (FLOW_CODES.indexOf(i.action) >= 0 ? 90 : 15) * 60000))));
 }
 
 function sameId(a: string, b: string): boolean {

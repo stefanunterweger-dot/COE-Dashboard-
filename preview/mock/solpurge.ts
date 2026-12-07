@@ -120,10 +120,11 @@ export function solPurgeEnvTables(d: IDatabase): void {
   // älterer Lauf eines anderen Flows (belegt, dass der Verlauf weit genug zurückreicht)
   add(table('organization', 'organizations', 'Organisation', 'organizationid', 'name', [A('name', 'String', 'Name'),
     A('flowruntimetoliveinseconds', 'Integer', 'Aufbewahrung Flow-Läufe (Sekunden)')], [{ organizationid: '0e1a0000-0000-4000-8000-00000000000a', name: 'Vorschau',
-    flowruntimetoliveinseconds: 2419200, statecode: 0 }]));
+    flowruntimetoliveinseconds: 2419200, statecode: 0, modifiedon: ago(90) }]));
   add(table('flowrun', 'flowruns', 'Flow Run', 'flowrunid', 'name', [A('name', 'String', 'Name'), A('starttime', 'DateTime', 'Startzeit'),
     A('status', 'String', 'Status'), A('workflow', 'Lookup', 'Workflow', 'workflow')], [{ flowrunid: '0e1b0000-0000-4000-8000-000000000001',
-    name: '08584000000000000000', starttime: ago(20), status: 'Succeeded', _workflow_value: '0e1b0000-0000-4000-8000-0000000000ff', statecode: 0 }]));
+    name: '08584000000000000000', starttime: ago(20), status: 'Succeeded', _workflow_value: '0e1b0000-0000-4000-8000-0000000000ff', statecode: 0,
+    createdon: ago(20), modifiedon: ago(20) }]));
 }
 
 const SYSTEMUSER_ATTRS = (): IAttr[] => [
@@ -1018,7 +1019,8 @@ export function seedSolPurgeFixtures(s: ISolPurgeSeed): void {
       if (t) {
         t.rows = t.rows.filter(r => r.flowrunid !== CMP(170));
         if (on) {
-          t.rows.push({ flowrunid: CMP(170), name: '08584000000000000001', starttime: ago(5), status: 'Succeeded', _workflow_value: f11.admin_flowid, statecode: 0 });
+          t.rows.push({ flowrunid: CMP(170), name: '08584000000000000001', starttime: ago(5), status: 'Succeeded', _workflow_value: f11.admin_flowid, statecode: 0,
+            createdon: ago(5), modifiedon: ago(5) });
         }
       }
     },
@@ -1026,16 +1028,27 @@ export function seedSolPurgeFixtures(s: ISolPurgeSeed): void {
     flowRunTtlZero: on => { const o = (dA.tables.organization || { rows: [] as Row[] }).rows[0]; if (o) { o.flowruntimetoliveinseconds = on ? 0 : 2419200; } },
     /** … nur eine Stunde Aufbewahrung (reicht nicht bis zum jüngsten „Flow Last Run On“ zurück) */
     flowRunTtlShort: on => { const o = (dA.tables.organization || { rows: [] as Row[] }).rows[0]; if (o) { o.flowruntimetoliveinseconds = on ? 3600 : 2419200; } },
-    /** … Laufverlauf erst seit Kurzem erfasst (kein Lauf älter als 2 Tage, obwohl die Aufbewahrung 28 Tage beträgt) */
+    /** … Laufverlauf erst seit Kurzem erfasst (kein Lauf vor mehr als 2 Tagen geschrieben, obwohl die Aufbewahrung 28 Tage beträgt) */
     flowRunShallow: on => {
       const t = dA.tables.flowrun;
       if (on && t) {
         saved.flowRunShallow = t.rows;
-        t.rows = t.rows.filter(r => Date.parse(String(r.starttime)) > NOW - 2 * DAY);
+        t.rows = t.rows.filter(r => Date.parse(String(r.modifiedon)) > NOW - 2 * DAY);
       } else if (!on && t && saved.flowRunShallow) {
         t.rows = restore('flowRunShallow') as Row[];
       }
     },
+    /** … ein langer Lauf (vor 20 Tagen gestartet, vor 1 Tag beendet und erst dann geschrieben) – belegt die Tiefe nicht */
+    flowRunLongRun: on => {
+      const t = dA.tables.flowrun;
+      const r = t ? t.rows.filter(x => x.flowrunid === '0e1b0000-0000-4000-8000-000000000001')[0] : undefined;
+      if (r) {
+        r.modifiedon = on ? ago(1) : ago(20);
+        r.createdon = on ? ago(1) : ago(20);
+      }
+    },
+    /** … Einstellungen des Environments gestern geändert (Aufbewahrung könnte zwischendurch kürzer gewesen sein) */
+    orgChanged: on => { const o = (dA.tables.organization || { rows: [] as Row[] }).rows[0]; if (o) { o.modifiedon = on ? ago(1) : ago(90); } },
     /** … Tabelle „Flow Run“ nicht lesbar */
     flowRunUnreadable: on => {
       if (on && dA.tables.flowrun) {

@@ -17,7 +17,7 @@ für direkt ausgeführte Aktionen ins Protokoll schreibt („In Arbeit“ → �
      (IF-MATCH mit dem ETag; vorübergehende Fehler werden wiederholt). Scheitert das endgültig, wird nichts ausgeführt: Steht der Auftrag
      dann noch auf „Angefordert“ oder trägt er den Vermerk dieses Laufs (das Schreiben gelang, die Antwort ging verloren und die
      Wiederholung bekam 412), wird er als „Fehler – nicht ausgeführt“ vermerkt; zurückgezogene bzw. anderweitig übernommene Aufträge
-     bleiben unverändert.
+     bleiben unverändert. Gelingt die Übernahme erst nach Ablauf der 30 Minuten (Wiederholungen), wird nichts ausgeführt („Abgelehnt“).
   2. Prüfen, ob die anfragende Person (Erstellt von) Mitglied der SharePoint-Gruppe ist – sonst „Abgelehnt“
   3. Aktion ausführen (Dataverse-Verbindung des Dienstkontos)
   4. CoE-Inventar nachziehen (Solution gelöscht) – Fehler dabei sind nur ein Hinweis
@@ -279,7 +279,7 @@ def definition():
     scope = {
         'type': 'Scope',
         # nur nach erfolgreichem „In Arbeit“ – scheitert das (fehlende Rechte auf der Liste, Eintrag inzwischen geändert), wird nichts ausgeführt
-        'runAfter': {'Status_In_Arbeit': ['Succeeded']},
+        'runAfter': {'Rechtzeitig_uebernommen': ['Succeeded']},
         'actions': {
             'Gruppenmitglieder_lesen': sp_http('GET', f"_api/web/sitegroups/getbyname('@{{{P_GROUP}}}')/users?$select=LoginName,Email&$top=5000"),
             'Mitglied_pruefen': {
@@ -331,6 +331,26 @@ def definition():
         }}
     }
 
+    # 1b. „In Arbeit“ erst nach Ablauf der Frist bestätigt (Wiederholungen beim Schreiben): nicht mehr ausführen – das Cockpit hat die Ressource
+    #     nach 30 Minuten „Angefordert“ schon wieder freigegeben (sonst liefe womöglich ein zweiter Auftrag parallel)
+    late_body = ("@{string(addProperty(addProperty(addProperty(json('{}'), 'Status', 'Abgelehnt'), 'Result', "
+                 f"'Nicht ausgeführt: Der Flow konnte den Auftrag erst nach mehr als {MAX_AGE_MINUTES} Minuten übernehmen (Wiederholungen beim Setzen von „In Arbeit“). "
+                 "Das Cockpit hatte die Ressource schon wieder freigegeben – bei Bedarf im Cockpit neu anfordern.'), 'CompletedAt', utcNow()))}")
+    take_check = {
+        'type': 'If',
+        'runAfter': {'Status_In_Arbeit': ['Succeeded']},
+        'expression': {'greaterOrEquals': ["@ticks(body('Auftrag_lesen')?['Created'])", f"@ticks(addMinutes(utcNow(), -{MAX_AGE_MINUTES}))"]},
+        'actions': {},
+        'else': {'actions': {
+            'Status_zu_spaet': sp_http('POST', item_uri, late_body, merge=True, retry=True),
+            'Zu_spaet_beenden': {
+                'type': 'Terminate',
+                'inputs': {'runStatus': 'Cancelled'},
+                'runAfter': {'Status_zu_spaet': ['Succeeded', 'Failed', 'Skipped', 'TimedOut']}
+            }
+        }}
+    }
+
     # „In Arbeit“ nicht bestätigt (Fehler, Zeitüberschreitung, 412): nichts ausgeführt. Steht der Auftrag noch auf „Angefordert“ (z. B.
     # anhaltender Fehler von SharePoint) oder trägt er den Vermerk DIESES Laufs (Schreiben gelang, Antwort verloren, Wiederholung bekam 412),
     # wird er mit Vermerk auf „Fehler“ gesetzt – sonst (zurückgezogen, von einem anderen Lauf übernommen) bleibt er, wie er ist.
@@ -372,6 +392,7 @@ def definition():
         # Lauf-ID zeigt dann in „Nicht_uebernommen“, dass es dieser Lauf war (→ „Fehler – nicht ausgeführt“ statt hängendem „In Arbeit“)
         'Status_In_Arbeit': sp_http('POST', item_uri, taken_body, {'Auftrag_offen': ['Succeeded']}, merge=True, if_match=etag, retry=True),
         'Nicht_uebernommen': not_taken,
+        'Rechtzeitig_uebernommen': take_check,
         'Ausfuehrung': scope,
         # nur nach einer Ausführung (nicht, wenn „In Arbeit“ nicht geschrieben werden konnte – dann lief nichts)
         'Status_zurueckschreiben': sp_http('POST', item_uri, end_body, {'Ausfuehrung': ['Succeeded', 'Failed', 'TimedOut']}, merge=True)

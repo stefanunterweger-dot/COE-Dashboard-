@@ -1095,7 +1095,8 @@ async function usageChecks(ctx: IPurgeContext, svc: DataverseService, c: ISolCan
  *    (nicht belegt) oder lief der Flow im Zeitraum → sperren.
  * 3. Laufverlauf im Environment (Dataverse-Tabelle „Flow Run“, nur Solution-Flows, Aufbewahrung laut Organisation, Standard 28 Tage): ein Lauf
  *    im Zeitraum → sperren. Er muss mindestens bis zum jüngsten „Flow Last Run On“ des Environments zurückreichen (sonst wäre die Zeit dazwischen
- *    unbelegt) – laut Aufbewahrung und tatsächlich (ein Lauf vor diesem Tag ist vorhanden); Aufbewahrung 0/unbekannt, nicht lesbar oder zu kurz → sperren.
+ *    unbelegt) – laut Aufbewahrung, unverändert seit diesem Tag (Änderungsdatum der Organisationseinstellungen) und tatsächlich (ein vor diesem Tag
+ *    geschriebener Lauf ist vorhanden); Aufbewahrung 0/unbekannt, nicht lesbar, zu kurz oder seither geändert → sperren.
  * Sonst Hinweis: Das Löschen schaltet den Flow zuerst aus (nicht verwaltet) bzw. die Deinstallation entfernt ihn (verwaltet).
  */
 async function runChecks(ctx: IPurgeContext, svc: DataverseService, c: ISolCandidate, on: IComp[], recent: (iso: string) => boolean,
@@ -1170,10 +1171,13 @@ async function runChecks(ctx: IPurgeContext, svc: DataverseService, c: ISolCandi
   }
   // 3. Laufverlauf im Environment
   let ttl = NaN;
+  let orgChanged = '';
   try {
-    const org = await svc.raw<IPage>('organizations?$select=flowruntimetoliveinseconds', 1);
-    const v = ((org.value || [])[0] || {}).flowruntimetoliveinseconds;
+    const org = await svc.raw<IPage>('organizations?$select=flowruntimetoliveinseconds,modifiedon', 1);
+    const row = (org.value || [])[0] || {};
+    const v = row.flowruntimetoliveinseconds;
     ttl = typeof v === 'number' ? v : NaN;
+    orgChanged = str(row.modifiedon);
   } catch (e) {
     passed.forEach(p => block(`${p.x.typeName} „${p.x.name}“ ist eingeschaltet – Aufbewahrung des Laufverlaufs im Environment nicht lesbar: ${errText(e)}`));
     return;
@@ -1192,9 +1196,19 @@ async function runChecks(ctx: IPurgeContext, svc: DataverseService, c: ISolCandi
       + `„Flow Last Run On“ ist dort nur bis ${day(envNewest)} erfasst – die Zeit dazwischen ist nicht prüfbar.`));
     return;
   }
-  // … und tatsächlich (die Aufbewahrung gilt je Lauf ab seiner Erfassung – erst kürzlich erhöht oder eingeschaltet, fehlen ältere Läufe)
+  // … und unverändert: Die Aufbewahrung gilt je Lauf ab seiner Erfassung. War sie seit dem Stichtag zwischendurch 0 oder kürzer (z. B. um
+  // Speicher zu sparen), fehlen Läufe aus dieser Zeit – das zeigt nur das Änderungsdatum der Organisationseinstellungen (jede Änderung, auch
+  // andere Einstellungen; im Zweifel sperren).
+  if (!orgChanged || isNaN(Date.parse(orgChanged)) || Date.parse(orgChanged) > need) {
+    passed.forEach(p => block(`${p.x.typeName} „${p.x.name}“ ist eingeschaltet – die Einstellungen des Environments wurden ${orgChanged && !isNaN(Date.parse(orgChanged))
+      ? `am ${day(orgChanged)} geändert` : 'zu unbekannter Zeit geändert'} (die Aufbewahrung des Laufverlaufs könnte seit dem ${day(new Date(need).toISOString())} `
+      + 'zwischendurch kürzer gewesen sein) – Läufe seither sind nicht sicher prüfbar.'));
+    return;
+  }
+  // … und tatsächlich: Ein Lauf, der vor dem Stichtag zuletzt geschrieben wurde (modifiedon – die Aufbewahrung zählt ab dem Schreiben, lange
+  // Läufe werden erst am Ende geschrieben), ist noch vorhanden
   try {
-    const old = await svc.raw<IPage>(`flowruns?$select=starttime&$filter=${enc(`starttime le ${new Date(need).toISOString()}`)}&$top=1`, 1);
+    const old = await svc.raw<IPage>(`flowruns?$select=flowrunid&$filter=${enc(`modifiedon le ${new Date(need).toISOString()}`)}&$top=1`, 1);
     if (!(old.value || []).length) {
       passed.forEach(p => block(`${p.x.typeName} „${p.x.name}“ ist eingeschaltet – der Laufverlauf im Environment enthält keinen Lauf vor dem ${day(new Date(need).toISOString())} `
         + `(Aufbewahrung erst kürzlich erhöht oder eingeschaltet?), „Flow Last Run On“ ist dort nur bis ${day(envNewest)} erfasst – die Zeit dazwischen ist nicht prüfbar.`));
