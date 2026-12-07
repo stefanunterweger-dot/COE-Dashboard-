@@ -171,7 +171,7 @@ export const ACTION_HINT: { [c in ActionCode]: string } = {
     + 'verwendet werden (Flows, Apps, Tabellen mit ihren Daten …), danach die Solution selbst. Komponenten anderer Solutions bleiben erhalten. '
     + 'Verbindungen der Solution werden anschließend nur gelöscht, wenn sie nirgends sonst verwendet werden (Flows, Apps, Solutions). '
     + 'Unmittelbar vorher prüft das Cockpit alles noch einmal live. Das lässt sich nicht rückgängig machen. Wurde eine Solution nicht gelöscht oder '
-    + 'blieben Komponenten erhalten (noch verwendet bzw. in anderen Solutions), bekommst du danach eine E-Mail mit allen Gründen (Flow ab Version 1.4.0.0).',
+    + 'blieben Komponenten erhalten (z. B. auch in anderen Solutions), bekommst du danach eine E-Mail mit allen Gründen (Flow ab Version 1.4.0.0).',
   conndelete: 'Die Verbindung wird im Environment gelöscht. Unmittelbar vorher prüft das Cockpit live, dass sie in keinem Flow, keiner App und '
     + 'keiner Solution (Verbindungsreferenz) mehr verwendet wird. Die Besitzerin bzw. der Besitzer müsste sie bei Bedarf neu anlegen. '
     + 'Das lässt sich nicht rückgängig machen.',

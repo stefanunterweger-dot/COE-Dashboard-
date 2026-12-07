@@ -635,7 +635,7 @@ werden – bitte neu laden.“
    neu und protokolliert alles in „CoE Cockpit Aktionen“ (Code `solpurge`, Verbindungen `conndelete`).
 7. **E-Mail an dich** (ab 1.25.0, Flow ab 1.4.0.0): Wurde eine Solution der Auswahl **nicht gelöscht** (gesperrt – z. B. weil eine Komponente
    noch verwendet wird –, Rolle fehlt, nicht prüfbar, abgelehnt, Fehler, Datenverlust nicht bestätigt, Lauf vorher angehalten) oder blieben bei einer
-   gelöschten **Komponenten erhalten** (noch verwendet bzw. auch in anderen Solutions, Verweise auf System- bzw. verwaltete Komponenten), legt das
+   gelöschten **Komponenten erhalten** (auch in anderen Solutions, Verweise auf System- bzw. verwaltete Komponenten, Teile von Tabellen, die bleiben), legt das
    Cockpit nach dem Lauf **einen** Auftrag „E-Mail-Benachrichtigung“ (`mailnotice`) an. Der Flow schickt ihn an die Person, die gelöscht hat –
    Betreff z. B. „CoE Cockpit: 2 Solutions nicht gelöscht, bei 1 blieben Komponenten erhalten“, Text: Zeitpunkt, Begründung und je Solution mit
    Environment und allen Gründen die Abschnitte „NICHT GELÖSCHT“ (dieser Lauf hat nichts daran gelöscht oder geändert), „NICHT VOLLSTÄNDIG GELÖSCHT“ (das Löschen bzw. die

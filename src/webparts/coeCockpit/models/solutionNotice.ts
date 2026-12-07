@@ -2,8 +2,8 @@ import { IPurgeKeep } from './solutionPurge';
 
 /**
  * E-Mail an die Person, die „Solution gesamt löschen (inkl. Inhalt)“ gestartet hat: welche Solutions nicht gelöscht wurden (gesperrt,
- * abgelehnt, Fehler, übersprungen, nicht gestartet) und bei welchen gelöschten Komponenten erhalten blieben (noch verwendet bzw. in anderen
- * Solutions). Das Webpart legt dafür einen Auftrag „mailnotice“ an; der Flow „CoE Cockpit | Aktion ausführen“ (ab 1.4.0.0) schickt den Text
+ * abgelehnt, Fehler, übersprungen, nicht gestartet) und bei welchen gelöschten Komponenten erhalten blieben (auch in anderen Solutions,
+ * System- bzw. verwaltete Komponenten, Teile bleibender Tabellen). Das Webpart legt dafür einen Auftrag „mailnotice“ an; der Flow „CoE Cockpit | Aktion ausführen“ (ab 1.4.0.0) schickt den Text
  * an die Person, die den Eintrag angelegt hat (nie an eine andere Adresse).
  */
 export interface INoticeRow {
@@ -92,7 +92,8 @@ export function purgeNotice(rows: INoticeRow[], total: number, started: Date, re
       + begun.map(r => `${head(r)}: ${clip(r.notDeleted || '', each)}`).join('\n'));
   }
   if (kept.length) {
-    parts.push(`GELÖSCHT, ABER KOMPONENTEN BLIEBEN ERHALTEN (${kept.length}) – sie werden noch verwendet bzw. gehören auch zu anderen Solutions:\n`
+    parts.push(`GELÖSCHT, ABER KOMPONENTEN BLIEBEN ERHALTEN (${kept.length}) – sie gehören auch zu anderen Solutions, sind System- bzw. verwaltete `
+      + 'Komponenten oder Teil einer Tabelle, die bleibt (Grund je Komponente in Klammern):\n'
       + kept.map(r => `${head(r)}: ${clip(keepText(r.keeps || []), each)}`).join('\n'));
   }
   parts.push('Jede ausgeführte Löschung steht einzeln im Aktionsprotokoll des CoE Cockpits (Liste „CoE Cockpit Aktionen“), diese Zusammenfassung '
