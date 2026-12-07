@@ -83,7 +83,7 @@ export function purgeNotice(rows: INoticeRow[], total: number, started: Date, re
     `du hast am ${when} im CoE Cockpit „Solution gesamt löschen (inkl. Inhalt)“ für ${total} ${one(total)} gestartet. Begründung: ${clip(reason.trim(), 500)}`
   ];
   if (untouched.length) {
-    parts.push(`NICHT GELÖSCHT (${untouched.length}) – die Solution samt Inhalt ist unverändert im Environment:\n`
+    parts.push(`NICHT GELÖSCHT (${untouched.length}) – dieser Lauf hat daran nichts gelöscht oder geändert:\n`
       + untouched.map(r => `${head(r)}: ${clip(r.notDeleted || '', each)}`).join('\n'));
   }
   if (begun.length) {

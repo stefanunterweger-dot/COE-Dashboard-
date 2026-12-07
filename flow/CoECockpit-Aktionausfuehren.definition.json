@@ -354,10 +354,7 @@
                 "runAfter": {}
               },
               "Nicht_ausfuehren": {
-                "type": "Terminate",
-                "inputs": {
-                  "runStatus": "Cancelled"
-                },
+                "type": "If",
                 "runAfter": {
                   "Zu_alt_ablehnen": [
                     "Succeeded",
@@ -365,6 +362,74 @@
                     "Skipped",
                     "TimedOut"
                   ]
+                },
+                "expression": {
+                  "or": [
+                    {
+                      "and": [
+                        {
+                          "or": [
+                            {
+                              "equals": [
+                                "@actions('Status_zu_alt')?['status']",
+                                "Failed"
+                              ]
+                            },
+                            {
+                              "equals": [
+                                "@actions('Status_zu_alt')?['status']",
+                                "TimedOut"
+                              ]
+                            }
+                          ]
+                        },
+                        {
+                          "not": {
+                            "equals": [
+                              "@actions('Status_zu_alt')?['outputs']?['statusCode']",
+                              412
+                            ]
+                          }
+                        }
+                      ]
+                    },
+                    {
+                      "equals": [
+                        "@actions('Mail_zu_alt')?['status']",
+                        "Failed"
+                      ]
+                    },
+                    {
+                      "equals": [
+                        "@actions('Mail_zu_alt')?['status']",
+                        "TimedOut"
+                      ]
+                    }
+                  ]
+                },
+                "actions": {
+                  "Nicht_ausfuehren_fehlgeschlagen": {
+                    "type": "Terminate",
+                    "runAfter": {},
+                    "inputs": {
+                      "runStatus": "Failed",
+                      "runError": {
+                        "code": "ErgebnisNichtZurueckgeschrieben",
+                        "message": "Zu alter Auftrag: „Abgelehnt“ ließ sich nicht zurückschreiben bzw. der Fehler der E-Mail-Benachrichtigung ließ sich nicht vermerken – Details in „Zu_alt_ablehnen“."
+                      }
+                    }
+                  }
+                },
+                "else": {
+                  "actions": {
+                    "Nicht_ausfuehren_abbrechen": {
+                      "type": "Terminate",
+                      "runAfter": {},
+                      "inputs": {
+                        "runStatus": "Cancelled"
+                      }
+                    }
+                  }
                 }
               }
             }
@@ -646,7 +711,9 @@
                 "type": "If",
                 "runAfter": {
                   "Status_zu_spaet": [
-                    "Succeeded"
+                    "Succeeded",
+                    "Failed",
+                    "TimedOut"
                   ]
                 },
                 "expression": {
@@ -718,10 +785,7 @@
                 }
               },
               "Zu_spaet_beenden": {
-                "type": "Terminate",
-                "inputs": {
-                  "runStatus": "Cancelled"
-                },
+                "type": "If",
                 "runAfter": {
                   "Mail_zu_spaet": [
                     "Succeeded",
@@ -729,6 +793,58 @@
                     "Skipped",
                     "TimedOut"
                   ]
+                },
+                "expression": {
+                  "or": [
+                    {
+                      "equals": [
+                        "@actions('Status_zu_spaet')?['status']",
+                        "Failed"
+                      ]
+                    },
+                    {
+                      "equals": [
+                        "@actions('Status_zu_spaet')?['status']",
+                        "TimedOut"
+                      ]
+                    },
+                    {
+                      "equals": [
+                        "@actions('Mail_zu_spaet')?['status']",
+                        "Failed"
+                      ]
+                    },
+                    {
+                      "equals": [
+                        "@actions('Mail_zu_spaet')?['status']",
+                        "TimedOut"
+                      ]
+                    }
+                  ]
+                },
+                "actions": {
+                  "Zu_spaet_beenden_fehlgeschlagen": {
+                    "type": "Terminate",
+                    "runAfter": {},
+                    "inputs": {
+                      "runStatus": "Failed",
+                      "runError": {
+                        "code": "ErgebnisNichtZurueckgeschrieben",
+                        "message": "Zu spät übernommen: „Abgelehnt“ ließ sich nicht zurückschreiben (der Eintrag steht ggf. noch auf „In Arbeit“) bzw. der Fehler der E-Mail-Benachrichtigung ließ sich nicht vermerken – nichts ausgeführt."
+                      }
+                    }
+                  }
+                },
+                "else": {
+                  "actions": {
+                    "Zu_spaet_beenden_abbrechen": {
+                      "type": "Terminate",
+                      "runAfter": {},
+                      "inputs": {
+                        "runStatus": "Cancelled"
+                      }
+                    }
+                  }
                 }
               }
             }

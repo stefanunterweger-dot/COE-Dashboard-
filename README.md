@@ -388,7 +388,9 @@ neu in 1.4.0.0). **Neu in 1.4.0.0 – E-Mail an die Person, die den Auftrag ange
 Postfach des Dienstkontos:
 - **„Solution löschen“ nicht erledigt** (Abgelehnt oder Fehler – auch „zu alt“, „zu spät übernommen“ und „nicht übernommen“): Betreff „CoE Cockpit:
   Solution „…“ nicht gelöscht“ mit Status, Grund, Environment, Zeitpunkt und Begründung. Bei „Erledigt“ keine E-Mail. Scheitert die E-Mail, steht das
-  im Ergebnis des Auftrags; ließ sich das Ergebnis nicht zurückschreiben, endet der Lauf als „Fehlgeschlagen“ (Benachrichtigung von Power Automate).
+  im Ergebnis des Auftrags (ein eigener Eintrag „E-Mail-Benachrichtigung“ entsteht dafür nicht). Ließ sich das Ergebnis bzw. dieser Vermerk nicht
+  zurückschreiben, endet der Lauf als „Fehlgeschlagen“ (Benachrichtigung von Power Automate an die Besitzer des Flows) – auch bei „zu alt“ und „zu spät
+  übernommen“, die sonst als „Abgebrochen“ enden.
 - **Benachrichtigungen des Webparts** (Auftrag `mailnotice`, im Aktionsprotokoll „E-Mail-Benachrichtigung“): nach „Solution gesamt löschen (inkl.
   Inhalt)“ die Liste der nicht gelöschten Solutions und der gelöschten mit erhaltenen Komponenten, jeweils mit Grund (siehe
   [Solutions ohne gültigen Besitzer](#solutions-ohne-gültigen-besitzer-bereinigen)). Für sie gilt die 30-Minuten-Frist nicht (sie sperren keine Ressource).
@@ -636,7 +638,7 @@ werden – bitte neu laden.“
    gelöschten **Komponenten erhalten** (noch verwendet bzw. auch in anderen Solutions, Verweise auf System- bzw. verwaltete Komponenten), legt das
    Cockpit nach dem Lauf **einen** Auftrag „E-Mail-Benachrichtigung“ (`mailnotice`) an. Der Flow schickt ihn an die Person, die gelöscht hat –
    Betreff z. B. „CoE Cockpit: 2 Solutions nicht gelöscht, bei 1 blieben Komponenten erhalten“, Text: Zeitpunkt, Begründung und je Solution mit
-   Environment und allen Gründen die Abschnitte „NICHT GELÖSCHT“ (unverändert im Environment), „NICHT VOLLSTÄNDIG GELÖSCHT“ (das Löschen bzw. die
+   Environment und allen Gründen die Abschnitte „NICHT GELÖSCHT“ (dieser Lauf hat nichts daran gelöscht oder geändert), „NICHT VOLLSTÄNDIG GELÖSCHT“ (das Löschen bzw. die
    Deinstallation hatte begonnen und scheiterte – ein Teil kann schon gelöscht sein, bitte im Environment prüfen) und „GELÖSCHT, ABER KOMPONENTEN
    BLIEBEN ERHALTEN“ (je Solution höchstens 1.500 Zeichen bzw. 25 Komponenten, bei vielen Solutions entsprechend weniger, insgesamt 20.000 Zeichen).
    War eine Solution beim Löschen schon von anderer Seite gelöscht, meldet die E-Mail sie nicht. Wurde alles gelöscht und blieb nichts erhalten,

@@ -26,7 +26,8 @@ für direkt ausgeführte Aktionen ins Protokoll schreibt („In Arbeit“ → �
   5. Status „Erledigt“, „Fehler“ oder „Abgelehnt“ mit Ergebnistext und Zeitpunkt zurückschreiben
   6. „Solution löschen“ nicht erledigt (auch zu alt, zu spät übernommen, nicht übernommen): E-Mail an die anfragende Person mit
      Status, Grund, Environment und Begründung (ab 1.4.0.0); scheitert die E-Mail, steht das im Ergebnis. Bei „Erledigt“ keine E-Mail.
-     Ließ sich das Ergebnis nicht zurückschreiben, endet der Lauf als „Fehlgeschlagen“.
+     Ließ sich das Ergebnis bzw. der Fehlervermerk nicht zurückschreiben, endet der Lauf als „Fehlgeschlagen“ (auch bei „zu alt“ und
+     „zu spät übernommen“, die sonst als „Abgebrochen“ enden).
   Benachrichtigungen („mailnotice“) sperren keine Ressource – für sie gilt die 30-Minuten-Frist nicht.
 """
 import io
@@ -187,6 +188,26 @@ def sol_fail_mail(name, status_expr, text_expr, run_after, cond=None):
         'actions': acts,
         'else': {'actions': {}}
     }
+
+
+def end_run(name, run_after, failed_if, message):
+    """
+    Lauf beenden, ohne auszuführen: „Fehlgeschlagen“, wenn failed_if zutrifft (Ergebnis bzw. Fehlervermerk ließ sich nicht schreiben –
+    Benachrichtigung von Power Automate an die Besitzer), sonst „Abgebrochen“.
+    """
+    return {
+        'type': 'If',
+        'runAfter': run_after,
+        'expression': failed_if,
+        'actions': {f'{name}_fehlgeschlagen': {'type': 'Terminate', 'runAfter': {}, 'inputs': {
+            'runStatus': 'Failed', 'runError': {'code': 'ErgebnisNichtZurueckgeschrieben', 'message': message}}}},
+        'else': {'actions': {f'{name}_abbrechen': {'type': 'Terminate', 'runAfter': {}, 'inputs': {'runStatus': 'Cancelled'}}}}
+    }
+
+
+def failed(action):
+    """Bedingung: Aktion ist fehlgeschlagen bzw. abgelaufen."""
+    return [{'equals': [f"@actions('{action}')?['status']", 'Failed']}, {'equals': [f"@actions('{action}')?['status']", 'TimedOut']}]
 
 
 def guarded(steps, ok_text, coe_steps=None):
@@ -426,11 +447,13 @@ def definition():
                 'else': {'actions': {}},
                 'runAfter': {}
             },
-            'Nicht_ausfuehren': {
-                'type': 'Terminate',
-                'inputs': {'runStatus': 'Cancelled'},
-                'runAfter': {'Zu_alt_ablehnen': ['Succeeded', 'Failed', 'Skipped', 'TimedOut']}
-            }
+            # 412 beim Ablehnen: inzwischen zurückgezogen bzw. übernommen – kein Fehler
+            'Nicht_ausfuehren': end_run('Nicht_ausfuehren', {'Zu_alt_ablehnen': ['Succeeded', 'Failed', 'Skipped', 'TimedOut']},
+                                        {'or': [{'and': [{'or': failed('Status_zu_alt')},
+                                                         {'not': {'equals': ["@actions('Status_zu_alt')?['outputs']?['statusCode']", 412]}}]}]
+                                               + failed('Mail_zu_alt')},
+                                        'Zu alter Auftrag: „Abgelehnt“ ließ sich nicht zurückschreiben bzw. der Fehler der E-Mail-Benachrichtigung ließ '
+                                        'sich nicht vermerken – Details in „Zu_alt_ablehnen“.')
         }}
     }
 
@@ -447,12 +470,12 @@ def definition():
         'actions': {},
         'else': {'actions': {
             'Status_zu_spaet': sp_http('POST', item_uri, late_body, merge=True, retry=True),
-            'Mail_zu_spaet': sol_fail_mail('Mail_zu_spaet', "'Abgelehnt'", lit(late_text), {'Status_zu_spaet': ['Succeeded']}),
-            'Zu_spaet_beenden': {
-                'type': 'Terminate',
-                'inputs': {'runStatus': 'Cancelled'},
-                'runAfter': {'Mail_zu_spaet': ['Succeeded', 'Failed', 'Skipped', 'TimedOut']}
-            }
+            # E-Mail auch, wenn „Abgelehnt“ nicht geschrieben werden konnte – ausgeführt wird ohnehin nichts
+            'Mail_zu_spaet': sol_fail_mail('Mail_zu_spaet', "'Abgelehnt'", lit(late_text), {'Status_zu_spaet': ['Succeeded', 'Failed', 'TimedOut']}),
+            'Zu_spaet_beenden': end_run('Zu_spaet_beenden', {'Mail_zu_spaet': ['Succeeded', 'Failed', 'Skipped', 'TimedOut']},
+                                        {'or': failed('Status_zu_spaet') + failed('Mail_zu_spaet')},
+                                        'Zu spät übernommen: „Abgelehnt“ ließ sich nicht zurückschreiben (der Eintrag steht ggf. noch auf „In Arbeit“) '
+                                        'bzw. der Fehler der E-Mail-Benachrichtigung ließ sich nicht vermerken – nichts ausgeführt.')
         }}
     }
 
