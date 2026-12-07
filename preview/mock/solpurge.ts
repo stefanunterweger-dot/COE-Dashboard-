@@ -116,6 +116,12 @@ export function solPurgeEnvTables(d: IDatabase): void {
   add(table('role', 'roles', 'Sicherheitsrolle', 'roleid', 'name', [A('name', 'String', 'Name'), A('ismanaged', 'Boolean', 'Verwaltet')]));
   ensureAttrs(d.tables.role, [A('parentrootroleid', 'Lookup', 'Stammrolle', 'role')]);
   ensureConnRefTable(d);
+  // Laufverlauf der Cloud-Flows (Dataverse-Tabelle „Flow Run“, Aufbewahrung laut Organisation – Standard 28 Tage); in der Vorschau leer
+  add(table('organization', 'organizations', 'Organisation', 'organizationid', 'name', [A('name', 'String', 'Name'),
+    A('flowruntimetoliveinseconds', 'Integer', 'Aufbewahrung Flow-Läufe (Sekunden)')], [{ organizationid: '0e1a0000-0000-4000-8000-00000000000a', name: 'Vorschau',
+    flowruntimetoliveinseconds: 2419200, statecode: 0 }]));
+  add(table('flowrun', 'flowruns', 'Flow Run', 'flowrunid', 'name', [A('name', 'String', 'Name'), A('starttime', 'DateTime', 'Startzeit'),
+    A('status', 'String', 'Status'), A('workflow', 'Lookup', 'Workflow', 'workflow')]));
 }
 
 const SYSTEMUSER_ATTRS = (): IAttr[] => [
@@ -974,11 +980,48 @@ export function seedSolPurgeFixtures(s: ISolPurgeSeed): void {
         s.flows.forEach((f, i) => { if (i < old.length) { f.admin_flowlastrunon = old[i]; } });
       }
     },
+    /** Im Environment „Einkauf Sandbox“ endet die Befüllung vor 30 Tagen (Werte dort 30 Tage älter; die übrigen Environments sind aktuell) */
+    runsEnvStale: on => {
+      const inA = (f: Row): boolean => String(f._admin_flowenvironment_value) === String(envA.admin_environmentid);
+      if (on) {
+        remember('runsEnvStale', s.flows.map(f => f.admin_flowlastrunon));
+        s.flows.forEach(f => { if (inA(f) && f.admin_flowlastrunon) { f.admin_flowlastrunon = new Date(Date.parse(String(f.admin_flowlastrunon)) - 30 * DAY).toISOString().replace(/\.\d{3}Z$/, 'Z'); } });
+      } else if (saved.runsEnvStale) {
+        const old = restore('runsEnvStale') as unknown[];
+        s.flows.forEach((f, i) => { if (i < old.length) { f.admin_flowlastrunon = old[i]; } });
+      }
+    },
+    /** „Flow Last Run On“ von „Fuhrpark – Fahrtenbuch“ leer (nicht erfasst) */
+    fuhrparkEmpty: on => { f6.admin_flowlastrunon = on ? null : ago(300); },
     /** „Fuhrpark – Fahrtenbuch“ lief vor 3 Tagen */
     fuhrparkRan: on => { f6.admin_flowlastrunon = ago(on ? 3 : 300); },
-    /** „Altdaten – Export“ eingeschaltet (CoE und Environment), laut „Flow Last Run On“ nie gelaufen */
+    /** „Altdaten – Export“ lief laut Laufverlauf im Environment („Flow Run“) vor 5 Tagen – „Flow Last Run On“ weiß davon noch nichts */
+    flowRunRecent: on => {
+      const t = dA.tables.flowrun;
+      if (t) {
+        t.rows = t.rows.filter(r => r.flowrunid !== CMP(170));
+        if (on) {
+          t.rows.push({ flowrunid: CMP(170), name: '08584000000000000001', starttime: ago(5), status: 'Succeeded', _workflow_value: f11.admin_flowid, statecode: 0 });
+        }
+      }
+    },
+    /** Laufverlauf im Environment „Einkauf Sandbox“ abgeschaltet (Aufbewahrung 0) */
+    flowRunTtlZero: on => { const o = (dA.tables.organization || { rows: [] as Row[] }).rows[0]; if (o) { o.flowruntimetoliveinseconds = on ? 0 : 2419200; } },
+    /** … nur eine Stunde Aufbewahrung (reicht nicht bis zum jüngsten „Flow Last Run On“ zurück) */
+    flowRunTtlShort: on => { const o = (dA.tables.organization || { rows: [] as Row[] }).rows[0]; if (o) { o.flowruntimetoliveinseconds = on ? 3600 : 2419200; } },
+    /** … Tabelle „Flow Run“ nicht lesbar */
+    flowRunUnreadable: on => {
+      if (on && dA.tables.flowrun) {
+        saved.flowRunUnreadable = dA.tables.flowrun;
+        delete dA.tables.flowrun;
+      } else if (!on && saved.flowRunUnreadable) {
+        dA.tables.flowrun = restore('flowRunUnreadable') as ITableDef;
+      }
+    },
+    /** „Altdaten – Export“ eingeschaltet (CoE und Environment), laut „Flow Last Run On“ zuletzt vor 400 Tagen gelaufen */
     altdatenOn: on => {
       f11.admin_flowstate = on ? 'Started' : 'Stopped';
+      f11.admin_flowlastrunon = on ? ago(400) : null;
       const w = dA.tables.workflow.rows.filter(r => String(r.workflowid).toLowerCase() === String(f11.admin_flowid).toLowerCase())[0];
       if (w) {
         w.statecode = on ? 1 : 0;
@@ -986,7 +1029,9 @@ export function seedSolPurgeFixtures(s: ISolPurgeSeed): void {
       }
     },
     /** … lief laut CoE vor 20 Tagen (nach dem Laden der Liste – nur die Live-Vorschau sieht es) */
-    altdatenRan: on => { f11.admin_flowlastrunon = on ? ago(20) : null; },
+    altdatenRan: on => { f11.admin_flowlastrunon = on ? ago(20) : ago(400); },
+    /** … „Flow Last Run On“ für den Flow leer (nicht erfasst) */
+    altdatenEmpty: on => { f11.admin_flowlastrunon = on ? null : ago(400); },
     /** … CoE-Zeile des Flows im Environment fehlt (anderes Environment eingetragen) */
     altdatenOtherEnv: on => { f11._admin_flowenvironment_value = on ? envB.admin_environmentid : envA.admin_environmentid; },
     /** „Eventplaner“ laut CoE ohne Apps und Flows */

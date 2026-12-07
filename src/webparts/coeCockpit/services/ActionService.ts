@@ -311,7 +311,13 @@ export class ActionService {
       body: JSON.stringify({ Status: 'Abgelehnt', Result: result, CompletedAt: new Date().toISOString() })
     });
     if (upd.status === 412) {
-      const now = await this.get(id).catch(() => undefined);
+      // inzwischen geändert – aktuellen Stand melden; ist er nicht lesbar, das sagen (nicht „nicht mehr in der Liste“)
+      let now: IActionItem | undefined;
+      try {
+        now = await this.get(id);
+      } catch (e) {
+        throw new ActionError(`Der Auftrag wurde inzwischen geändert (vermutlich vom Flow übernommen), sein Stand ist gerade nicht lesbar: ${e instanceof Error ? e.message : String(e)}`, 412);
+      }
       return { done: false, status: now ? now.status : undefined };
     }
     if (!upd.ok) {

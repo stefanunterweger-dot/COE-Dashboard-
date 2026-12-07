@@ -4,7 +4,8 @@ import { adminRequest, DirectActionError, POWERAPPS_RESOURCE } from '../services
 import { IRunDeps, runLoggedAction } from '../services/actionRunner';
 import { IRecord } from './ITableConfig';
 import { connectionDeleteRequest, IConnVerdict, verifyConnections } from './connections';
-import { ACTIVE_SOLUTION_ID, DEFAULT_SOLUTION_ID, FLOW_LAST_RUN, IFlowRunsInfo, ISolCandidate, protectedSolution, runsIssue, usageCutoff } from './solutionCleanup';
+import { ACTIVE_SOLUTION_ID, DEFAULT_SOLUTION_ID, envNewestRun, FLOW_LAST_RUN, IFlowRunsInfo, ISolCandidate, protectedSolution, runsIssue,
+  usageCutoff } from './solutionCleanup';
 
 /**
  * „Solution gesamt löschen (inkl. Inhalt)“ – Live-Vorschau und Ausführung im Webpart mit dem delegierten Token der angemeldeten Person
@@ -174,6 +175,7 @@ interface IPage { value?: IRecord[]; '@odata.nextLink'?: string; '@odata.count'?
 const str = (v: unknown): string => (v === null || v === undefined ? '' : String(v));
 const errText = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 const enc = encodeURIComponent;
+const DAY_MS = 86400000;
 const lit = (s: string): string => s.replace(/'/g, "''");
 const GUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /** logische Namen (Tabellen, Spalten) – nur diese Zeichen gehen in eine Abfrage */
@@ -1036,7 +1038,7 @@ async function usageChecks(ctx: IPurgeContext, svc: DataverseService, c: ISolCan
       block(`${x.typeName} „${x.name}“ wurde am ${day(x.modified || '')} geändert.`);
     }
   });
-  await runChecks(ctx, c, flows.filter(x => x.on && !recent(x.modified || '')), recent, block, warn);
+  await runChecks(ctx, svc, c, flows.filter(x => x.on && !recent(x.modified || '')), recent, block, warn);
   const apps = list.filter(x => x.kind === 'canvas');
   if (apps.length) {
     const since = ctx.launchesSince || '';
@@ -1087,31 +1089,57 @@ async function usageChecks(ctx: IPurgeContext, svc: DataverseService, c: ISolCan
 }
 
 /**
- * Eingeschaltete Flows: Nur Cloud-Flows (Kategorie 5) lassen sich über „Flow Last Run On“ im CoE belegen – und nur, wenn die Spalte aktuell und
- * seit Beginn des Zeitraums lückenlos befüllt ist und im Environment Läufe im Zeitraum erfasst sind (runsIssue, wie die Bereinigungsliste).
- * Je Flow die CoE-Zeile desselben Environments (workflowid = admin_flowid): fehlt sie, lief der Flow im Zeitraum oder ist sie nicht lesbar → sperren.
- * Sonst Hinweis: Das Löschen schaltet den Flow zuerst aus (nicht verwaltet) bzw. die Deinstallation entfernt ihn.
+ * Eingeschaltete Flows: Nur Cloud-Flows (Kategorie 5) lassen sich belegen – über „Flow Last Run On“ im CoE und den Laufverlauf im Environment:
+ * 1. Erfassung im Tenant (vom Laden) und im Environment (jüngster Wert jetzt neu gelesen, höchstens RUN_STALE_DAYS alt) – runsIssue wie die Liste.
+ * 2. Je Flow die CoE-Zeile desselben Environments (workflowid = admin_flowid): fehlt sie, ist sie als gelöscht geführt, ist der Wert leer
+ *    (nicht belegt) oder lief der Flow im Zeitraum → sperren.
+ * 3. Laufverlauf im Environment (Dataverse-Tabelle „Flow Run“, nur Solution-Flows, Aufbewahrung laut Organisation, Standard 28 Tage): ein Lauf
+ *    im Zeitraum → sperren. Er muss mindestens bis zum jüngsten „Flow Last Run On“ des Environments zurückreichen (sonst wäre die Zeit dazwischen
+ *    unbelegt); Aufbewahrung 0, nicht lesbar oder zu kurz → sperren.
+ * Sonst Hinweis: Das Löschen schaltet den Flow zuerst aus (nicht verwaltet) bzw. die Deinstallation entfernt ihn (verwaltet).
  */
-async function runChecks(ctx: IPurgeContext, c: ISolCandidate, on: IComp[], recent: (iso: string) => boolean, block: (t: string) => void,
-  warn: (t: string) => void): Promise<void> {
+async function runChecks(ctx: IPurgeContext, svc: DataverseService, c: ISolCandidate, on: IComp[], recent: (iso: string) => boolean,
+  block: (t: string) => void, warn: (t: string) => void): Promise<void> {
   if (!on.length) {
     return;
   }
   const cut = usageCutoff(ctx.months).getTime();
   const envCoeId = (c.envCoeId || '').toLowerCase();
-  const cloud: IComp[] = [];
-  on.forEach(x => {
-    if (x.category !== 5 || !GUID_RE.test(x.objectId)) {
-      block(`${x.typeName} „${x.name}“ ist eingeschaltet – Läufe sind nicht prüfbar.`);
-      return;
+  const nonCloud = on.filter(x => x.category !== 5 || !GUID_RE.test(x.objectId));
+  nonCloud.forEach(x => block(`${x.typeName} „${x.name}“ ist eingeschaltet – Läufe sind nicht prüfbar.`));
+  const cloud = on.filter(x => nonCloud.indexOf(x) < 0);
+  if (!cloud.length) {
+    return;
+  }
+  const notCheckable = (text: string): void => cloud.forEach(x => block(`${x.typeName} „${x.name}“ ist eingeschaltet – ${text}`));
+  if (!GUID_RE.test(envCoeId)) {
+    notCheckable('Environment im CoE unbekannt, Läufe sind nicht prüfbar.');
+    return;
+  }
+  // 1. jüngster Wert im Environment jetzt (die Werte vom Laden können Tage alt sein)
+  let runs: IFlowRunsInfo | undefined = ctx.runs;
+  let envNewest = '';
+  if (runs && runs.column && runs.checked) {
+    const envNew: { [k: string]: string } = {};
+    const envFail: { [k: string]: string } = {};
+    Object.keys(runs.envNewest).forEach(k => { envNew[k] = runs!.envNewest[k]; });
+    Object.keys(runs.envFailed).forEach(k => { envFail[k] = runs!.envFailed[k]; });
+    try {
+      envNewest = await envNewestRun(ctx.coe, envCoeId);
+      envNew[envCoeId] = envNewest;
+      delete envFail[envCoeId];
+    } catch (e) {
+      envFail[envCoeId] = errText(e);
     }
-    const issue = GUID_RE.test(envCoeId) ? runsIssue(x.name, ctx.runs, envCoeId, cut, ctx.months, day) : { text: `Flow „${x.name}“ ist eingeschaltet – Environment im CoE unbekannt.` };
-    if (issue) {
-      block(`${issue.text.replace(/^Flow /, `${x.typeName} `)} Läufe sind nicht prüfbar.`);
-      return;
-    }
-    cloud.push(x);
-  });
+    runs = { column: runs.column, checked: runs.checked, tracked: runs.tracked, since: runs.since, envNewest: envNew, envFailed: envFail };
+  }
+  const issue = runsIssue(cloud[0].name, runs, envCoeId, cut, ctx.months, day);
+  if (issue) {
+    notCheckable(`${issue.text.replace(/^Flow „[^“]*“ ist eingeschaltet – /, '')} Läufe sind nicht prüfbar.`);
+    return;
+  }
+  // 2. je Flow „Flow Last Run On“ im CoE
+  const passed: Array<{ x: IComp; ran: string }> = [];
   for (const part of chunks(cloud, 25)) {
     try {
       const filter = `(${part.map(x => `admin_flowid eq ${x.objectId}`).join(' or ')}) and _admin_flowenvironment_value eq ${envCoeId}`;
@@ -1125,17 +1153,58 @@ async function runChecks(ctx: IPurgeContext, c: ISolCandidate, on: IComp[], rece
           block(`${x.typeName} „${x.name}“ ist eingeschaltet und im CoE für dieses Environment nicht erfasst – Läufe sind nicht prüfbar.`);
         } else if (r.admin_flowdeleted === true) {
           block(`${x.typeName} „${x.name}“ ist eingeschaltet, im CoE aber als gelöscht geführt – Läufe sind nicht prüfbar.`);
+        } else if (!ran || isNaN(Date.parse(ran))) {
+          block(`${x.typeName} „${x.name}“ ist eingeschaltet, „Flow Last Run On“ ist für ihn im CoE leer (nicht erfasst oder nie gelaufen) – Läufe sind nicht prüfbar.`);
         } else if (recent(ran)) {
-          block(`${x.typeName} „${x.name}“ ist eingeschaltet und lief am ${day(ran)}.`);
+          block(`${x.typeName} „${x.name}“ ist eingeschaltet und lief am ${day(ran)} (laut „Flow Last Run On“).`);
         } else {
-          warn(`${x.typeName} „${x.name}“ ist eingeschaltet, lief laut „Flow Last Run On“ ${ran ? `zuletzt am ${day(ran)}` : 'im erfassten Zeitraum nie'} – `
-            + 'wird beim Löschen zuerst ausgeschaltet.');
+          passed.push({ x, ran });
         }
       });
     } catch (e) {
-      block(`Flow-Läufe laut CoE („Flow Last Run On“) nicht lesbar: ${errText(e)}`);
+      part.forEach(x => block(`${x.typeName} „${x.name}“ ist eingeschaltet – „Flow Last Run On“ im CoE nicht lesbar: ${errText(e)}`));
     }
   }
+  if (!passed.length) {
+    return;
+  }
+  // 3. Laufverlauf im Environment
+  let ttl = NaN;
+  try {
+    const org = await svc.raw<IPage>('organizations?$select=flowruntimetoliveinseconds', 1);
+    const v = ((org.value || [])[0] || {}).flowruntimetoliveinseconds;
+    ttl = typeof v === 'number' ? v : NaN;
+  } catch (e) {
+    passed.forEach(p => block(`${p.x.typeName} „${p.x.name}“ ist eingeschaltet – Aufbewahrung des Laufverlaufs im Environment nicht lesbar: ${errText(e)}`));
+    return;
+  }
+  const since = Date.now() - ttl * 1000;
+  if (isNaN(ttl) || ttl <= 0) {
+    passed.forEach(p => block(`${p.x.typeName} „${p.x.name}“ ist eingeschaltet – der Laufverlauf im Environment wird nicht gespeichert (Aufbewahrung „Flow Run“ `
+      + `${isNaN(ttl) ? 'unbekannt' : '0'}), Läufe seit dem ${day(envNewest)} sind nicht prüfbar.`));
+    return;
+  }
+  if (since > Date.parse(envNewest) - DAY_MS) {
+    passed.forEach(p => block(`${p.x.typeName} „${p.x.name}“ ist eingeschaltet – der Laufverlauf im Environment reicht nur ${Math.floor(ttl / 86400)} Tage zurück, `
+      + `„Flow Last Run On“ ist dort nur bis ${day(envNewest)} erfasst – die Zeit dazwischen ist nicht prüfbar.`));
+    return;
+  }
+  const from = new Date(cut).toISOString();
+  await pool(passed, 3, async p => {
+    try {
+      const res = await svc.raw<IPage>(`flowruns?$select=starttime&$filter=${enc(`_workflow_value eq ${p.x.objectId} and starttime ge ${from}`)}&$top=1`, 1);
+      const r = (res.value || [])[0];
+      if (r) {
+        block(`${p.x.typeName} „${p.x.name}“ ist eingeschaltet und lief am ${day(str(r.starttime))} (Laufverlauf im Environment).`);
+      } else {
+        warn(`${p.x.typeName} „${p.x.name}“ ist eingeschaltet, lief laut „Flow Last Run On“ zuletzt am ${day(p.ran)} und laut Laufverlauf im Environment `
+          + `(${Math.floor(ttl / 86400)} Tage) seither nicht – ${c.managed ? 'die Deinstallation entfernt ihn (das Cockpit schaltet ihn vorher nicht aus).'
+            : 'wird beim Löschen zuerst ausgeschaltet.'}`);
+      }
+    } catch (e) {
+      block(`${p.x.typeName} „${p.x.name}“ ist eingeschaltet – Laufverlauf im Environment („Flow Run“) nicht lesbar: ${errText(e)}`);
+    }
+  });
 }
 
 /**
@@ -1918,9 +1987,14 @@ async function deleteUnmanaged(ctx: IPurgeContext, svc: DataverseService, c: ISo
     const d = plan.deletes[i];
     const label = `${KIND_LABEL[d.kind][0]} „${d.name}“`;
     run.onProgress(`Wird gelöscht (${i + 1} von ${total}): ${label}`);
+    // ausgeschaltet, aber nicht gelöscht: das sagen statt „erneuter Start kann fortsetzen“ – das Ausschalten ändert den Flow (Änderungsdatum
+    // heute), eine neue Live-Vorschau sperrt ihn deshalb
+    let switchedOff = '';
     try {
       if (d.kind === 'flow' && d.on) {
         await svc.update('workflows', d.objectId, { statecode: 0, statuscode: 1 });
+        switchedOff = `${label} ist jetzt ausgeschaltet, aber nicht gelöscht – eine neue Live-Vorschau sperrt ihn wegen dieser Änderung; `
+          + 'bitte im Environment manuell löschen oder wieder einschalten.';
       }
       if (d.kind === 'canvas') {
         await deleteCanvas(ctx, svc, c, d);
@@ -1938,8 +2012,9 @@ async function deleteUnmanaged(ctx: IPurgeContext, svc: DataverseService, c: ISo
     } catch (e) {
       out.remaining = plan.deletes.slice(i).map(x => `${KIND_LABEL[x.kind][0]} „${x.name}“`);
       const lead = `Teilweise gelöscht – angehalten bei ${label}`;
-      out.text = `${lead}: ${sentence(errText(e))} ${resume(e)} Noch vorhanden: ${out.remaining.join(', ')} und die Solution selbst.`;
-      const base = `${clip(lead, 200)}: ${sentence(logError(errText(e)))} ${resume(e)}`;
+      const next = switchedOff || resume(e);
+      out.text = `${lead}: ${sentence(errText(e))} ${next} Noch vorhanden: ${out.remaining.join(', ')} und die Solution selbst.`;
+      const base = `${clip(lead, 200)}: ${sentence(logError(errText(e)))} ${clip(next, 400)}`;
       out.logText = [base, fitList('Noch vorhanden: ', out.remaining.map(x => clip(x, 120)), LOG_HEAD_MAX - base.length - 1, ' und die Solution selbst.')]
         .filter(Boolean).join(' ');
       return;

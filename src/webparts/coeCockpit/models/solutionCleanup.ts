@@ -61,18 +61,28 @@ export interface ISolFlow { id: string; name: string; modified: string; state: s
 /**
  * Flow-Läufe laut CoE („Flow Last Run On“, admin_flowlastrunon – die Spalte befüllt ein eigener Ablauf, nicht das CoE Starter Kit selbst):
  * ob und ab wann sie lückenlos erfasst sind. Ein eingeschalteter Flow ohne Lauf im Zeitraum gilt nur dann als ungenutzt, wenn die Spalte
- * existiert, aktuell befüllt wird, seit Beginn des Zeitraums lückenlos erfasst ist und im Environment des Flows im Zeitraum Läufe erfasst sind.
+ * existiert, im Tenant aktuell und seit Beginn des Zeitraums lückenlos befüllt ist, im Environment des Flows aktuell befüllt wird (jüngster
+ * Wert höchstens RUN_STALE_DAYS alt) und für den Flow selbst ein Wert vor dem Zeitraum steht (leer = nicht belegt, nie „nicht gelaufen“).
  */
 export interface IFlowRunsInfo {
   /** gibt es die Spalte im CoE? */
   column: boolean;
-  /** werden Flow-Läufe (aktuell) erfasst? undefined = nicht prüfbar bzw. nicht geprüft (keine Kandidaten mit eingeschaltetem Flow) */
+  /** beim Laden geprüft? false = kein Kandidat mit laut CoE eingeschaltetem Flow (Erfassung dann unbekannt) */
+  checked: boolean;
+  /** werden Flow-Läufe (aktuell) erfasst? undefined = nicht prüfbar bzw. nicht geprüft */
   tracked: boolean | undefined;
   /** ab hier lückenlos erfasst (ältester erfasster Lauf bzw. Ende der jüngsten Lücke, ISO); '' = unbekannt */
   since: string;
-  /** jüngster erfasster Lauf je Environment (CoE-ID, klein) – nur Environments mit eingeschalteten Flows; fehlt = keiner bzw. nicht lesbar */
+  /** jüngster erfasster Lauf je geprüftem Environment (CoE-ID, klein); '' = im Environment kein Wert */
   envNewest: { [envCoeId: string]: string };
+  /** Environments, deren jüngster Wert nicht lesbar war (CoE-ID, klein → Fehlertext) */
+  envFailed: { [envCoeId: string]: string };
 }
+
+/** Leere Erfassung (Spalte vorhanden bzw. nicht) – nichts geprüft */
+export const noRunsInfo = (column: boolean): IFlowRunsInfo => ({ column, checked: false, tracked: undefined, since: '', envNewest: {}, envFailed: {} });
+
+const hasKey = (o: { [k: string]: string }, k: string): boolean => Object.prototype.hasOwnProperty.call(o, k);
 
 
 export interface ISolCandidate {
@@ -126,14 +136,16 @@ export interface IUsageResult {
 }
 
 /** Gründe für „Nutzung unklar“ – in der Reihenfolge, in der evaluateUsage sie prüft */
-export type UnclearKind = 'content' | 'flowOn' | 'runs' | 'runsCoverage' | 'runsEnv' | 'launches' | 'coverage' | 'managed' | 'nodate';
-export const UNCLEAR_ORDER: UnclearKind[] = ['content', 'flowOn', 'runs', 'runsCoverage', 'runsEnv', 'launches', 'coverage', 'managed', 'nodate'];
+export type UnclearKind = 'content' | 'flowOn' | 'runsUnchecked' | 'runs' | 'runsCoverage' | 'runsEnv' | 'runsEmpty' | 'launches' | 'coverage' | 'managed' | 'nodate';
+export const UNCLEAR_ORDER: UnclearKind[] = ['content', 'flowOn', 'runsUnchecked', 'runs', 'runsCoverage', 'runsEnv', 'runsEmpty', 'launches', 'coverage', 'managed', 'nodate'];
 export const UNCLEAR_LABEL: { [k in UnclearKind]: string } = {
   content: 'Inhalt laut CoE nicht (vollständig) lesbar',
   flowOn: 'Flow eingeschaltet, Spalte „Flow Last Run On“ fehlt im CoE',
   runs: 'Flow eingeschaltet, „Flow Last Run On“ nicht (aktuell) befüllt',
   runsCoverage: 'Flow eingeschaltet, Flow-Läufe zu kurz lückenlos erfasst',
-  runsEnv: 'Flow eingeschaltet, im Environment keine Flow-Läufe erfasst',
+  runsUnchecked: 'Flow eingeschaltet, Flow-Läufe beim Laden nicht geprüft',
+  runsEnv: 'Flow eingeschaltet, „Flow Last Run On“ im Environment nicht aktuell befüllt',
+  runsEmpty: 'Flow eingeschaltet, „Flow Last Run On“ für den Flow leer',
   launches: 'App-Starts im CoE nicht (aktuell) erfasst',
   coverage: 'App-Starts zu kurz lückenlos erfasst',
   managed: 'verwaltet, ohne Apps/Flows laut CoE',
@@ -526,7 +538,7 @@ export async function loadSolutionCandidates(service: DataverseService, maxRecor
   }
   const [launches, runs] = await Promise.all([
     launchTracking(service),
-    runsNeeded ? runTracking(service, runsColumn, flowAttrsError, items) : Promise.resolve({ info: { column: runsColumn, tracked: undefined, since: '', envNewest: {} } as IFlowRunsInfo, warnings: [] as string[] })
+    runsNeeded ? runTracking(service, runsColumn, flowAttrsError, items) : Promise.resolve({ info: noRunsInfo(runsColumn), warnings: [] as string[] })
   ]);
   launches.warnings.concat(runs.warnings).forEach(w => warnings.push(w));
   return {
@@ -591,7 +603,8 @@ async function launchTracking(service: DataverseService): Promise<{ tracked: boo
  */
 async function runTracking(service: DataverseService, column: boolean, attrsError: string, items: ISolCandidate[]): Promise<{ info: IFlowRunsInfo; warnings: string[] }> {
   const warnings: string[] = [];
-  const info: IFlowRunsInfo = { column, tracked: undefined, since: '', envNewest: {} };
+  const info: IFlowRunsInfo = noRunsInfo(column);
+  info.checked = true;
   if (!column) {
     warnings.push(attrsError
       ? `Spalten der CoE-Tabelle „Flow“ nicht lesbar – eingeschaltete Flows gelten als „Nutzung unklar“: ${attrsError}`
@@ -620,8 +633,9 @@ async function runTracking(service: DataverseService, column: boolean, attrsErro
   }
   const envIds: string[] = [];
   items.forEach(c => {
-    if (!c.contentProblem && c.flows.some(f => flowStarted(f.state)) && GUID_RE.test(c.envCoeId) && envIds.indexOf(c.envCoeId) < 0) {
-      envIds.push(c.envCoeId);
+    const env = (c.envCoeId || '').toLowerCase();
+    if (!c.contentProblem && c.flows.some(f => flowStarted(f.state)) && GUID_RE.test(env) && envIds.indexOf(env) < 0) {
+      envIds.push(env);
     }
   });
   let envErrors = 0;
@@ -630,16 +644,11 @@ async function runTracking(service: DataverseService, column: boolean, attrsErro
     coverage(service, 'admin_flows', 'admin_flowid', FLOW_LAST_RUN, info.since),
     pool(envIds, COVERAGE_POOL, async env => {
       try {
-        const filter = `_admin_flowenvironment_value eq ${env} and ${FLOW_LAST_RUN} ne null`;
-        const page = await service.raw<IPage>(`admin_flows?$select=${FLOW_LAST_RUN}&$filter=${encodeURIComponent(filter)}`
-          + `&$orderby=${encodeURIComponent(`${FLOW_LAST_RUN} desc`)}&$top=1`, 1);
-        const v = str(((page.value || [])[0] || {})[FLOW_LAST_RUN]);
-        if (v && !isNaN(Date.parse(v))) {
-          info.envNewest[env] = v;
-        }
+        info.envNewest[env] = await envNewestRun(service, env);
       } catch (e) {
         envErrors++;
         envError = envError || errText(e);
+        info.envFailed[env] = errText(e);
       }
     })
   ]);
@@ -655,6 +664,15 @@ async function runTracking(service: DataverseService, column: boolean, attrsErro
     warnings.push(`Jüngster Flow-Lauf für ${envErrors} Environment(s) nicht lesbar – eingeschaltete Flows dort gelten als „Nutzung unklar“: ${envError}`);
   }
   return { info, warnings };
+}
+
+/** Jüngster „Flow Last Run On“ eines Environments laut CoE ('' = keiner); wirft, wenn nicht lesbar. Auch für die Live-Vorschau. */
+export async function envNewestRun(service: DataverseService, envCoeId: string): Promise<string> {
+  const filter = `_admin_flowenvironment_value eq ${envCoeId} and ${FLOW_LAST_RUN} ne null`;
+  const page = await service.raw<IPage>(`admin_flows?$select=${FLOW_LAST_RUN}&$filter=${encodeURIComponent(filter)}`
+    + `&$orderby=${encodeURIComponent(`${FLOW_LAST_RUN} desc`)}&$top=1`, 1);
+  const v = str(((page.value || [])[0] || {})[FLOW_LAST_RUN]);
+  return v && !isNaN(Date.parse(v)) ? v : '';
 }
 
 /**
@@ -763,7 +781,12 @@ export function evaluateUsage(c: ISolCandidate, months: number, launchesTracked:
   const canvas = c.apps.some(a => !a.modelDriven);
   const sinceOk = !!launchesSince && !isNaN(Date.parse(launchesSince)) && Date.parse(launchesSince) <= cut;
   const on = c.flows.filter(f => flowStarted(f.state));
-  const flowIssue = on.length ? runsIssue(on[0].name, runs, c.envCoeId, cut, months, fmt) : undefined;
+  // eingeschaltete Flows: Erfassung im Tenant und im Environment belegt? Dann noch je Flow ein Wert (leer = nicht belegt, nie „nicht gelaufen“)
+  const empty = on.filter(f => !f.lastRun || isNaN(Date.parse(f.lastRun)));
+  const flowIssue = on.length ? runsIssue(on[0].name, runs, c.envCoeId, cut, months, fmt, now.getTime()) || (empty.length ? {
+    kind: 'runsEmpty' as UnclearKind,
+    text: `Flow „${empty[0].name}“ ist eingeschaltet, „Flow Last Run On“ ist für ihn leer – nicht erfasst oder nie gelaufen, nicht belegbar.`
+  } : undefined) : undefined;
   let unclear = '';
   let kind: UnclearKind | undefined;
   if (c.contentProblem) {
@@ -790,22 +813,29 @@ export function evaluateUsage(c: ISolCandidate, months: number, launchesTracked:
   }
   if (on.length) {
     const names = on.slice(0, 3).map(f => `„${f.name}“`).join(', ') + (on.length > 3 ? ` und ${on.length - 3} weitere` : '');
-    const ran = on.filter(f => f.lastRun && !isNaN(Date.parse(f.lastRun))).map(f => f.lastRun).sort().slice(-1)[0];
+    const ran = on.map(f => f.lastRun).sort().slice(-1)[0];
     hints.push(`Eingeschaltet: ${on.length === 1 ? 'Flow' : 'Flows'} ${names} – laut „Flow Last Run On“ seit ${fmt(new Date(cut).toISOString())} nicht gelaufen`
-      + `${ran ? ` (zuletzt ${fmt(ran)})` : ''}. Die Live-Vorschau prüft das erneut; beim Löschen werden sie zuerst ausgeschaltet.`);
+      + ` (zuletzt ${fmt(ran)}). Die Live-Vorschau liest „Flow Last Run On“ und den Laufverlauf im Environment erneut; `
+      + `${c.managed ? 'die Deinstallation entfernt sie.' : 'beim Löschen werden sie zuerst ausgeschaltet.'}`);
   }
   return { usage: 'unused', text: `Seit > ${months} Monaten ungenutzt (zuletzt ${day}: ${what})`, lastUsed: last, lastWhat: what, hint: hintOf() };
 }
 
 /**
- * Warum ein eingeschalteter Flow ohne Lauf im Zeitraum trotzdem „Nutzung unklar“ ist – undefined = Ruhe belegt („Flow Last Run On“ vorhanden,
- * aktuell und seit Beginn des Zeitraums lückenlos befüllt, im Environment Läufe im Zeitraum erfasst). Auch für die Live-Vorschau (solutionPurge).
+ * Warum ein eingeschalteter Flow ohne Lauf im Zeitraum trotzdem „Nutzung unklar“ ist – undefined = Erfassung belegt („Flow Last Run On“
+ * vorhanden, im Tenant aktuell und seit Beginn des Zeitraums lückenlos befüllt, im Environment des Flows aktuell befüllt). Den Wert des Flows
+ * selbst prüfen evaluateUsage bzw. die Live-Vorschau (solutionPurge) danach. Grenze: Ein früherer, inzwischen behobener Ausfall der Befüllung
+ * nur in einem Environment ist nicht erkennbar (die Lückenprüfung läuft tenantweit) – die Live-Vorschau liest deshalb zusätzlich den
+ * Laufverlauf im Environment.
  */
 export function runsIssue(flowName: string, runs: IFlowRunsInfo | undefined, envCoeId: string, cut: number, months: number,
-  fmt: (iso: string) => string = dayText): { kind: UnclearKind; text: string } | undefined {
+  fmt: (iso: string) => string = dayText, now: number = Date.now()): { kind: UnclearKind; text: string } | undefined {
   const f = `Flow „${flowName}“ ist eingeschaltet`;
   if (!runs || !runs.column) {
     return { kind: 'flowOn', text: `${f} – Läufe erfasst das CoE nicht (Spalte „Flow Last Run On“ fehlt).` };
+  }
+  if (!runs.checked) {
+    return { kind: 'runsUnchecked', text: `${f} – Flow-Läufe wurden beim Laden nicht geprüft (laut CoE war kein Flow eingeschaltet; CoE-Daten bis ~7 Tage alt).` };
   }
   if (runs.tracked !== true) {
     return { kind: 'runs', text: `${f} – „Flow Last Run On“ wird im CoE nicht (aktuell) befüllt bzw. ist nicht prüfbar.` };
@@ -816,11 +846,19 @@ export function runsIssue(flowName: string, runs: IFlowRunsInfo | undefined, env
       text: `${f} – Flow-Läufe erst seit ${runs.since && !isNaN(Date.parse(runs.since)) ? fmt(runs.since) : 'unbekannt'} lückenlos erfasst – kürzer als ${months} Monate.`
     };
   }
-  const newest = runs.envNewest[(envCoeId || '').toLowerCase()];
-  if (!newest || isNaN(Date.parse(newest)) || Date.parse(newest) < cut) {
+  const env = (envCoeId || '').toLowerCase();
+  if (runs.envFailed[env]) {
+    return { kind: 'runsEnv', text: `${f} – jüngster „Flow Last Run On“ im Environment nicht lesbar: ${runs.envFailed[env]}` };
+  }
+  if (!hasKey(runs.envNewest, env)) {
+    return { kind: 'runsUnchecked', text: `${f} – Flow-Läufe dieses Environments wurden beim Laden nicht geprüft (bitte neu laden).` };
+  }
+  const newest = runs.envNewest[env];
+  if (!newest || isNaN(Date.parse(newest)) || now - Date.parse(newest) > RUN_STALE_DAYS * DAY_MS) {
     return {
       kind: 'runsEnv',
-      text: `${f} – im Environment sind seit ${fmt(new Date(cut).toISOString())} keine Flow-Läufe erfasst (wird „Flow Last Run On“ dort befüllt?).`
+      text: `${f} – im Environment ist ${newest && !isNaN(Date.parse(newest)) ? `der jüngste „Flow Last Run On“ vom ${fmt(newest)} (älter als ${RUN_STALE_DAYS} Tage)`
+        : 'kein „Flow Last Run On“ erfasst'} – wird die Spalte dort (noch) befüllt?`
     };
   }
   return undefined;

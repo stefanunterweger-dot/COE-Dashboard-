@@ -390,7 +390,8 @@ seit dem Lesen unverändert ist (ETag), und gelöscht wird nur, wenn das geklapp
 **Ablauf:** Neuer Eintrag mit Status „Angefordert“ in „CoE Cockpit Aktionen“ (Auslösebedingung – direkt ausgeführte Aktionen stehen schon auf
 „In Arbeit“ und werden ignoriert) → Eintrag neu lesen: nicht mehr „Angefordert“ (z. B. zurückgezogen) → Abbruch ohne Änderung; älter als
 30 Minuten (Flow war aus bzw. ausgesetzt) → „Abgelehnt“ mit Vermerk „Nicht ausgeführt …“ und Abbruch → Status „In Arbeit“ (nur wenn seit dem
-Lesen unverändert – sonst Abbruch) → prüfen, ob „Erstellt von“ Mitglied der SharePoint-Gruppe ist (sonst „Abgelehnt“) →
+Lesen unverändert, ohne automatische Wiederholung – sonst wird nichts ausgeführt; steht der Auftrag dann noch auf „Angefordert“, vermerkt der Flow
+„Fehler – Nicht ausgeführt …“, zurückgezogene bzw. anderweitig übernommene bleiben unverändert) → prüfen, ob „Erstellt von“ Mitglied der SharePoint-Gruppe ist (sonst „Abgelehnt“) →
 Solution im Environment lesen (nur nicht verwaltet, keine System-Solution) → löschen (`DeleteRecordWithOrganization`) → CoE-Inventar
 „Solution Deleted“ + Datum → Status „Erledigt“, „Fehler“ oder „Abgelehnt“ zurückschreiben. Andere Aktionen lehnt der Flow mit dem Hinweis ab,
 das Webpart zu aktualisieren.
@@ -506,18 +507,22 @@ nicht bzw. zu kurz erfasst, verwaltet ohne Apps/Flows, kein Änderungsdatum) –
 
 **Flow-Läufe – Spalte „Flow Last Run On“ (seit 1.24.1):** Das CoE-Dataverse kennt die Läufe eines Flows nicht von sich aus. Befüllt euer Team in
 der CoE-Tabelle **Flow** (`admin_flow`) die Spalte **„Flow Last Run On“** (`admin_flowlastrunon`, Datum und Uhrzeit), nutzt das Cockpit sie als
-Nachweis: Ein Lauf innerhalb der Frist zählt als Nutzung („Flow „X“ gelaufen“, auch in „Zuletzt genutzt“), und ein **eingeschalteter** Flow, der
-seit der Frist nachweislich nicht gelaufen ist, macht die Solution nicht mehr automatisch „Nutzung unklar“. Damit ein fehlender Wert sicher „nicht
-gelaufen“ bedeutet, prüft das Cockpit die Befüllung (eine Handvoll Abfragen beim Laden, nur wenn eingeschaltete Flows vorkommen):
-- Spalte fehlt im CoE → wie bisher „Nutzung unklar“ (Grund „Spalte „Flow Last Run On“ fehlt im CoE“).
-- Jüngster Wert insgesamt älter als **14 Tage** → Hinweis „„Flow Last Run On“ veraltet …“, eingeschaltete Flows bleiben „Nutzung unklar“.
-- **Lückenlos befüllt?** Gleiche Abschnittsprüfung wie bei den App-Starts (7 bzw. 30 Tage); bei einer Lücke gilt die Befüllung erst ab danach.
-  Reicht das nicht über die Frist zurück → „Flow-Läufe zu kurz lückenlos erfasst“. Hinweis: Die Spalte hält nur den **letzten** Lauf je Flow –
-  ein häufig laufender Flow überschreibt ältere Werte; die Prüfung erkennt deshalb vor allem, ob die Befüllung (z. B. euer Flow) ausgefallen ist.
-- **Je Environment:** Gibt es im Environment seit der Frist keinen einzigen Wert, ist „Flow Last Run On“ dort vermutlich nicht befüllt →
-  „im Environment keine Flow-Läufe erfasst“, „Nutzung unklar“.
-- Ein eingeschalteter, laut Spalte nicht gelaufener Flow steht als Hinweis in der Zeile („Eingeschaltet: Flow „X“ – laut „Flow Last Run On“ seit …
-  nicht gelaufen“). Beim Löschen wird er zuerst ausgeschaltet.
+Nachweis: Ein Lauf innerhalb der Frist zählt als Nutzung („Flow „X“ gelaufen“, auch in „Zuletzt genutzt“), und ein **eingeschalteter** Flow, dessen
+letzter erfasster Lauf vor der Frist liegt, macht die Solution nicht mehr automatisch „Nutzung unklar“. Weil die Spalte nur den letzten Lauf hält und
+ein Ausfall der Befüllung sonst wie „nicht gelaufen“ aussähe, gilt das nur, wenn alles Folgende erfüllt ist (eine Handvoll Abfragen beim Laden, nur
+wenn eingeschaltete Flows vorkommen; sonst „Nutzung unklar“ mit dem Grund in der Aufschlüsselung):
+- Spalte vorhanden (sonst „Spalte „Flow Last Run On“ fehlt im CoE“).
+- **Tenant aktuell:** jüngster Wert höchstens **14 Tage** alt (sonst Hinweis „„Flow Last Run On“ veraltet …“).
+- **Lückenlos befüllt:** gleiche Abschnittsprüfung wie bei den App-Starts (7 bzw. 30 Tage), tenantweit; bei einer Lücke gilt die Befüllung erst ab
+  danach. Reicht das nicht über die Frist zurück → „Flow-Läufe zu kurz lückenlos erfasst“.
+- **Environment aktuell:** der jüngste Wert im Environment des Flows ist höchstens **14 Tage** alt (sonst „„Flow Last Run On“ im Environment nicht
+  aktuell befüllt“ – typisch, wenn eure Befüllung ein Environment nicht mehr erreicht, z. B. fehlende Rechte des Dienstkontos).
+- **Wert beim Flow selbst:** Ein **leerer** Wert ist kein Beleg (nicht erfasst oder nie gelaufen) → „„Flow Last Run On“ für den Flow leer“.
+- In der Zeile steht dann der Hinweis „Eingeschaltet: Flow „X“ – laut „Flow Last Run On“ seit … nicht gelaufen (zuletzt …)“.
+
+**Grenze:** Ein früherer, inzwischen behobener Ausfall der Befüllung **nur in einem Environment** ist aus der Spalte nicht erkennbar (die Lückenprüfung
+läuft tenantweit). Deshalb liest die **Live-Vorschau** vor dem Löschen zusätzlich den **Laufverlauf im Environment** (siehe „Gesperrt“ unten) – die
+Befüllung bitte trotzdem überwachen.
 
 **Inhalt laut CoE (seit 1.24.1):** Apps und Flows je Solution kommen über die N:N-Beziehungen des CoE. Dataverse liefert diese bei Abfragen mehrerer
 Datensätze oft nur teilweise oder leer und daneben einen Folgelink (`<Beziehung>@odata.nextLink`). Das Cockpit folgt diesem Link (nur zum selben
@@ -546,9 +551,16 @@ werden – bitte neu laden.“
    - **Bleibt:** Komponenten, die auch in einer anderen Solution liegen (auch der „Common Data Services Default Solution“), nur angepasste/verwaltete,
      reine Verweise (z. B. Tabelle Konto) – und **alles, was zu einer bleibenden Tabelle gehört** (Spalten, Formulare, Ansichten, Schlüssel, auch an
      Systemtabellen), sowie der Wert einer bleibenden Umgebungsvariable.
-   - **Gesperrt** u. a.: Flow eingeschaltet und laut **„Flow Last Run On“** (live im CoE nachgelesen) innerhalb der Frist gelaufen bzw. nicht
-     prüfbar (Spalte fehlt/veraltet/Lücke, Flow im CoE für dieses Environment nicht erfasst oder als gelöscht markiert, Abfrage fehlgeschlagen) –
-     ist er nachweislich nicht gelaufen, steht er als Warnung in der Vorschau und wird beim Löschen zuerst ausgeschaltet; Daten kürzlich geändert, wird von außen verwendet, Beziehung legt eine Nachschlagespalte an einer bleibenden
+   - **Gesperrt** u. a.: **Flow eingeschaltet** und
+     (a) laut **„Flow Last Run On“** (für den Flow und den jüngsten Wert im Environment **live im CoE nachgelesen**) innerhalb der Frist gelaufen
+     bzw. nicht belegbar (Spalte fehlt/veraltet/Lücke, im Environment nicht aktuell befüllt, Wert leer, Flow im CoE für dieses Environment nicht
+     erfasst oder als gelöscht markiert, Abfrage fehlgeschlagen), oder
+     (b) laut **Laufverlauf im Environment** (Dataverse-Tabelle **„Flow Run“**, `flowruns`, nur Solution-Flows; Aufbewahrung laut Organisation
+     `flowruntimetoliveinseconds`, Standard 28 Tage) im Zeitraum gelaufen – ebenso gesperrt, wenn der Laufverlauf nicht lesbar oder abgeschaltet
+     ist (Aufbewahrung 0) oder nicht bis zum jüngsten „Flow Last Run On“ des Environments zurückreicht (die Zeit dazwischen wäre unbelegt).
+     Ist er nachweislich nicht gelaufen, steht er als Warnung in der Vorschau und wird beim Löschen zuerst ausgeschaltet (nicht verwaltet; bei
+     verwalteten entfernt ihn die Deinstallation). Scheitert danach das Löschen, sagt das Ergebnis „… ist jetzt ausgeschaltet, aber nicht
+     gelöscht“ (eine neue Live-Vorschau sperrt ihn wegen dieser Änderung – im Environment manuell löschen oder wieder einschalten); Daten kürzlich geändert, wird von außen verwendet, Beziehung legt eine Nachschlagespalte an einer bleibenden
      Tabelle an, **Sicherheitsrolle Benutzern/Teams zugewiesen** (auch Kopien in Geschäftsbereichen), Model-driven App arbeitet auf einer bleibenden
      Tabelle, Patch/Upgrade, über 300 Komponenten, Komponenten ohne prüfbare Nutzung (Plug-ins, Copilot-Agenten, eigene Connectors, Power Pages,
      KI-Modelle …) – **auch bei verwalteten Solutions**, **ausführbare Webressourcen** (HTML, JavaScript, XML, XAP, XSL, RESX – ihre Nutzung über

@@ -74,6 +74,8 @@ export const PendingRequestHint: React.FC<IPendingRequestHintProps> = props => {
           setMessage('Der Auftrag ist nicht mehr in der Liste „CoE Cockpit Aktionen“.');
         } else if (r.status === 'Abgelehnt') {
           setMessage('Der Auftrag ist bereits „Abgelehnt“ (z. B. schon zurückgezogen) – nichts geändert.');
+        } else if (r.status === 'Angefordert') {
+          setMessage('Der Auftrag wurde inzwischen geändert, steht aber noch auf „Angefordert“ – nichts geändert, bitte erneut zurückziehen.');
         } else {
           setMessage(`Der Flow hat den Auftrag inzwischen übernommen (Status „${r.status}“) – zurückziehen geht nicht mehr.`);
         }

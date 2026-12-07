@@ -13,7 +13,9 @@ für direkt ausgeführte Aktionen ins Protokoll schreibt („In Arbeit“ → �
   0. Auftrag neu lesen (ab 1.3.0.0): Die Auslösebedingung sieht nur den Stand beim Abfragen. Ist der Auftrag inzwischen nicht mehr
      „Angefordert“ (z. B. im Cockpit zurückgezogen), endet der Lauf ohne Änderung; ist er älter als 30 Minuten (Flow war aus und holt
      nach), wird er als „Abgelehnt“ vermerkt und nicht ausgeführt – das Cockpit gibt die Ressource nach 30 Minuten wieder frei.
-  1. Status „In Arbeit“ – nur, wenn der Eintrag seit dem Lesen unverändert ist (IF-MATCH mit dem ETag); scheitert das, wird nichts ausgeführt
+  1. Status „In Arbeit“ – nur, wenn der Eintrag seit dem Lesen unverändert ist (IF-MATCH mit dem ETag, ohne automatische Wiederholung);
+     scheitert das, wird nichts ausgeführt. Steht der Auftrag dann noch auf „Angefordert“ (vorübergehender Fehler), wird er als „Fehler –
+     nicht ausgeführt“ vermerkt; zurückgezogene bzw. anderweitig übernommene Aufträge bleiben unverändert.
   2. Prüfen, ob die anfragende Person (Erstellt von) Mitglied der SharePoint-Gruppe ist – sonst „Abgelehnt“
   3. Aktion ausführen (Dataverse-Verbindung des Dienstkontos)
   4. CoE-Inventar nachziehen (Solution gelöscht) – Fehler dabei sind nur ein Hinweis
@@ -67,21 +69,23 @@ def op(key, operation, params, run_after=None, retry=False):
             'authentication': "@parameters('$authentication')"
         }
     }
-    if retry:
+    if retry == 'none':
+        a['inputs']['retryPolicy'] = {'type': 'none'}
+    elif retry:
         a['inputs']['retryPolicy'] = {'type': 'exponential', 'count': 4, 'interval': 'PT15S'}
     if run_after is not None:
         a['runAfter'] = run_after
     return a
 
 
-def sp_http(method, uri, body=None, run_after=None, merge=False, if_match='*', accept='application/json;odata=nometadata'):
+def sp_http(method, uri, body=None, run_after=None, merge=False, if_match='*', accept='application/json;odata=nometadata', retry=False):
     headers = {'Accept': accept, 'Content-Type': 'application/json;odata=nometadata'}
     if merge:
         headers.update({'IF-MATCH': if_match, 'X-HTTP-Method': 'MERGE'})
     params = {'dataset': P_SITE, 'parameters/method': method, 'parameters/uri': uri, 'parameters/headers': headers}
     if body is not None:
         params['parameters/body'] = body
-    return op('sp', 'HttpRequest', params, run_after)
+    return op('sp', 'HttpRequest', params, run_after, retry)
 
 
 def set_var(name, value, run_after=None):
@@ -327,6 +331,29 @@ def definition():
         }}
     }
 
+    # „In Arbeit“ nicht gesetzt (Fehler, Zeitüberschreitung, 412): nichts ausgeführt. Steht der Auftrag noch unverändert auf „Angefordert“
+    # (z. B. vorübergehender Fehler von SharePoint), wird er mit Vermerk auf „Fehler“ gesetzt – sonst (zurückgezogen, von einem anderen Lauf
+    # übernommen) bleibt er, wie er ist.
+    not_run_body = ("@{string(addProperty(addProperty(addProperty(json('{}'), 'Status', 'Fehler'), 'Result', "
+                    "'Nicht ausgeführt: Der Flow konnte den Auftrag nicht übernehmen (Status „In Arbeit“ ließ sich nicht setzen) – bitte im Cockpit neu anfordern.'), "
+                    "'CompletedAt', utcNow()))}")
+    not_taken = {
+        'type': 'Scope',
+        'runAfter': {'Status_In_Arbeit': ['Failed', 'TimedOut']},
+        'actions': {
+            'Auftrag_erneut_lesen': sp_http('GET', f"{item_uri}?$select=Status", None, {}, accept='application/json;odata=minimalmetadata'),
+            'Noch_angefordert': {
+                'type': 'If',
+                'runAfter': {'Auftrag_erneut_lesen': ['Succeeded']},
+                'expression': {'or': [{'equals': ["@empty(body('Auftrag_erneut_lesen')?['Status'])", True]},
+                                      {'equals': ["@body('Auftrag_erneut_lesen')?['Status']", 'Angefordert']}]},
+                'actions': {'Status_nicht_uebernommen': sp_http('POST', item_uri, not_run_body, merge=True,
+                                                                if_match="@{body('Auftrag_erneut_lesen')?['odata.etag']}", retry='none')},
+                'else': {'actions': {}}
+            }
+        }
+    }
+
     actions = {
         'Ergebnis_init': {'type': 'InitializeVariable', 'inputs': {'variables': [{'name': 'Ergebnis', 'type': 'string', 'value': ''}]}, 'runAfter': {}},
         'Fehler_init': {'type': 'InitializeVariable', 'inputs': {'variables': [{'name': 'Fehler', 'type': 'string', 'value': ''}]}, 'runAfter': {'Ergebnis_init': ['Succeeded']}},
@@ -334,8 +361,11 @@ def definition():
         'Hinweis_init': {'type': 'InitializeVariable', 'inputs': {'variables': [{'name': 'Hinweis', 'type': 'string', 'value': ''}]}, 'runAfter': {'Abgelehnt_init': ['Succeeded']}},
         'Auftrag_lesen': sp_http('GET', f"{item_uri}?$select=Status,Created", None, {'Hinweis_init': ['Succeeded']}, accept='application/json;odata=minimalmetadata'),
         'Auftrag_offen': open_check,
-        # nur bei unverändertem Eintrag (ETag) – sonst (412: inzwischen zurückgezogen bzw. übernommen) läuft nichts weiter
-        'Status_In_Arbeit': sp_http('POST', item_uri, '{"Status": "In Arbeit"}', {'Auftrag_offen': ['Succeeded']}, merge=True, if_match=etag),
+        # nur bei unverändertem Eintrag (ETag) – sonst (412: inzwischen zurückgezogen bzw. übernommen) läuft nichts weiter. Ohne automatische
+        # Wiederholung: eine Wiederholung nach erfolgreichem, aber nicht bestätigtem Schreiben bekäme 412 (eigenes ETag veraltet) und ließe den
+        # Eintrag ohne Ausführung auf „In Arbeit“ stehen
+        'Status_In_Arbeit': sp_http('POST', item_uri, '{"Status": "In Arbeit"}', {'Auftrag_offen': ['Succeeded']}, merge=True, if_match=etag, retry='none'),
+        'Nicht_uebernommen': not_taken,
         'Ausfuehrung': scope,
         # nur nach einer Ausführung (nicht, wenn „In Arbeit“ nicht geschrieben werden konnte – dann lief nichts)
         'Status_zurueckschreiben': sp_http('POST', item_uri, end_body, {'Ausfuehrung': ['Succeeded', 'Failed', 'TimedOut']}, merge=True)

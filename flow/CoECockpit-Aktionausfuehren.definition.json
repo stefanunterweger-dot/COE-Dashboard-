@@ -296,12 +296,102 @@
               },
               "parameters/body": "{\"Status\": \"In Arbeit\"}"
             },
-            "authentication": "@parameters('$authentication')"
+            "authentication": "@parameters('$authentication')",
+            "retryPolicy": {
+              "type": "none"
+            }
           },
           "runAfter": {
             "Auftrag_offen": [
               "Succeeded"
             ]
+          }
+        },
+        "Nicht_uebernommen": {
+          "type": "Scope",
+          "runAfter": {
+            "Status_In_Arbeit": [
+              "Failed",
+              "TimedOut"
+            ]
+          },
+          "actions": {
+            "Auftrag_erneut_lesen": {
+              "type": "OpenApiConnection",
+              "inputs": {
+                "host": {
+                  "connectionName": "shared_sharepointonline",
+                  "operationId": "HttpRequest",
+                  "apiId": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline"
+                },
+                "parameters": {
+                  "dataset": "@parameters('CoE Cockpit – SharePoint-Website (coeck_CockpitSiteUrl)')",
+                  "parameters/method": "GET",
+                  "parameters/uri": "_api/web/@{if(equals(length(trim(parameters('CoE Cockpit – Name der Aktionsliste (coeck_ActionListName)'))), 36), concat('lists(guid''', trim(parameters('CoE Cockpit – Name der Aktionsliste (coeck_ActionListName)')), ''')'), concat('lists/getbytitle(''', replace(trim(parameters('CoE Cockpit – Name der Aktionsliste (coeck_ActionListName)')), '''', ''''''), ''')'))}/items(@{triggerOutputs()?['body/ID']})?$select=Status",
+                  "parameters/headers": {
+                    "Accept": "application/json;odata=minimalmetadata",
+                    "Content-Type": "application/json;odata=nometadata"
+                  }
+                },
+                "authentication": "@parameters('$authentication')"
+              },
+              "runAfter": {}
+            },
+            "Noch_angefordert": {
+              "type": "If",
+              "runAfter": {
+                "Auftrag_erneut_lesen": [
+                  "Succeeded"
+                ]
+              },
+              "expression": {
+                "or": [
+                  {
+                    "equals": [
+                      "@empty(body('Auftrag_erneut_lesen')?['Status'])",
+                      true
+                    ]
+                  },
+                  {
+                    "equals": [
+                      "@body('Auftrag_erneut_lesen')?['Status']",
+                      "Angefordert"
+                    ]
+                  }
+                ]
+              },
+              "actions": {
+                "Status_nicht_uebernommen": {
+                  "type": "OpenApiConnection",
+                  "inputs": {
+                    "host": {
+                      "connectionName": "shared_sharepointonline",
+                      "operationId": "HttpRequest",
+                      "apiId": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline"
+                    },
+                    "parameters": {
+                      "dataset": "@parameters('CoE Cockpit – SharePoint-Website (coeck_CockpitSiteUrl)')",
+                      "parameters/method": "POST",
+                      "parameters/uri": "_api/web/@{if(equals(length(trim(parameters('CoE Cockpit – Name der Aktionsliste (coeck_ActionListName)'))), 36), concat('lists(guid''', trim(parameters('CoE Cockpit – Name der Aktionsliste (coeck_ActionListName)')), ''')'), concat('lists/getbytitle(''', replace(trim(parameters('CoE Cockpit – Name der Aktionsliste (coeck_ActionListName)')), '''', ''''''), ''')'))}/items(@{triggerOutputs()?['body/ID']})",
+                      "parameters/headers": {
+                        "Accept": "application/json;odata=nometadata",
+                        "Content-Type": "application/json;odata=nometadata",
+                        "IF-MATCH": "@{body('Auftrag_erneut_lesen')?['odata.etag']}",
+                        "X-HTTP-Method": "MERGE"
+                      },
+                      "parameters/body": "@{string(addProperty(addProperty(addProperty(json('{}'), 'Status', 'Fehler'), 'Result', 'Nicht ausgeführt: Der Flow konnte den Auftrag nicht übernehmen (Status „In Arbeit“ ließ sich nicht setzen) – bitte im Cockpit neu anfordern.'), 'CompletedAt', utcNow()))}"
+                    },
+                    "authentication": "@parameters('$authentication')",
+                    "retryPolicy": {
+                      "type": "none"
+                    }
+                  }
+                }
+              },
+              "else": {
+                "actions": {}
+              }
+            }
           }
         },
         "Ausfuehrung": {
