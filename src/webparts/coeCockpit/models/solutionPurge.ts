@@ -1092,8 +1092,8 @@ async function usageChecks(ctx: IPurgeContext, svc: DataverseService, c: ISolCan
  * Eingeschaltete Flows: Nur Cloud-Flows (Kategorie 5) lassen sich belegen – über „Flow Last Run On“ im CoE, den Ausführungsverlauf in Power Automate
  * und den Laufverlauf im Environment (alle drei müssen passen):
  * 1. Erfassung im Tenant (vom Laden) und im Environment (jüngster Wert jetzt neu gelesen, höchstens RUN_STALE_DAYS alt) – runsIssue wie die Liste.
- * 2. Je Flow die CoE-Zeile desselben Environments (admin_workflowentityid = workflowid; die Flow-ID in Power Automate, admin_flowid, kann davon
- *    abweichen – ältere CoE-Versionen ohne die Spalte: admin_flowid): fehlt sie, ist sie mehrdeutig oder als gelöscht geführt, ist der Wert leer
+ * 2. Je Flow die CoE-Zeile desselben Environments (admin_workflowentityid = workflowid oder admin_flowid = workflowid; die Flow-ID in Power
+ *    Automate, admin_flowid, kann von der workflowid abweichen – ältere CoE-Versionen ohne die Spalte: nur admin_flowid): fehlt sie, ist sie mehrdeutig oder als gelöscht geführt, ist der Wert leer
  *    (nicht belegt) oder lief der Flow im Zeitraum → sperren.
  * 2b. Ausführungsverlauf in Power Automate (Admin-Schnittstelle, laut Microsoft transaktional, 28–30 Tage, enthält auch laufende bzw. wartende
  *    Läufe, die „Flow Run“ erst nach dem Ende schreibt): ein Lauf im Zeitraum, ein nicht beendeter Lauf oder nicht lesbar → sperren. Eine leere
@@ -1308,7 +1308,7 @@ const FLOW_ADMIN_ENVS = 'https://api.flow.microsoft.com/providers/Microsoft.Proc
 /** Name eines Environments in Power Automate (GUID bzw. „Default-<Tenant>“) */
 const ENV_NAME_RE = /^[A-Za-z0-9-]+$/;
 /** Folgeseiten nur auf dem Power-Automate-Host bzw. regionalen Unterdomains (sonst ginge das Token an einen fremden Server) */
-const FLOW_HOST_RE = /^https:\/\/([a-z0-9-]+\.)*api\.flow\.microsoft\.com\//i;
+const FLOW_HOST_RE = /^https:\/\/([a-z0-9-]+\.)*api\.flow\.microsoft\.com(:443)?\//i;
 /** beendete Läufe – alles andere (Running, Waiting, Suspended …) gilt als laufend */
 const RUN_DONE = ['succeeded', 'failed', 'cancelled', 'canceled', 'timedout', 'skipped', 'aborted', 'faulted', 'ignored'];
 /** „Flow Event“-Codes, die eine unvollständige Erfassung in „Flow Run“ melden (laut Microsoft) */
@@ -1343,8 +1343,12 @@ async function flowApiRun(ctx: IPurgeContext, envId: string, flowName: string, f
       const p = (r && r.properties) || {};
       const start = Date.parse(p.startTime || '');
       const status = String(p.status || '');
-      if (RUN_DONE.indexOf(status.toLowerCase()) < 0 || !p.endTime) {
-        return `läuft gerade${isNaN(start) ? '' : ` (gestartet am ${day(p.startTime || '')})`} – Status „${status || 'unbekannt'}“`;
+      const since = isNaN(start) ? '' : ` (gestartet am ${day(p.startTime || '')})`;
+      if (RUN_DONE.indexOf(status.toLowerCase()) < 0) {
+        return `läuft gerade${since} – Status „${status || 'unbekannt'}“`;
+      }
+      if (!p.endTime) {
+        return `hat einen Lauf ohne Endzeit${since} – Status „${status}“`;
       }
       if (isNaN(start) || start >= from) {
         return isNaN(start) ? 'hat einen Lauf ohne lesbare Startzeit' : `lief am ${day(p.startTime || '')}`;

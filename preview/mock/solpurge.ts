@@ -1083,6 +1083,16 @@ export function seedSolPurgeFixtures(s: ISolPurgeSeed): void {
         delete ww.__flowApiRuns[String(f11.admin_flowid).toLowerCase()];
       }
     },
+    /** … alter Lauf mit Endstatus, aber ohne Endzeit (unvollständige Antwort) */
+    flowApiNoEnd: on => {
+      const ww = window as unknown as { __flowApiRuns?: { [k: string]: unknown[] } };
+      ww.__flowApiRuns = ww.__flowApiRuns || {};
+      if (on) {
+        ww.__flowApiRuns[String(f11.admin_flowid).toLowerCase()] = [{ name: '08584000000000000004', properties: { startTime: ago(400), status: 'Succeeded' } }];
+      } else {
+        delete ww.__flowApiRuns[String(f11.admin_flowid).toLowerCase()];
+      }
+    },
     /** … Ausführungsverlauf in Power Automate nicht lesbar (403) */
     flowApiDenied: on => { (window as unknown as { __flowApiRunsDeny?: boolean }).__flowApiRunsDeny = on; },
     /** … Flow-ID in Power Automate (admin_flowid) weicht von der Dataverse-ID ab: Workflow und Solution-Komponente tragen eine andere ID,

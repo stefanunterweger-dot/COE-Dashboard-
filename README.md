@@ -363,7 +363,7 @@ erkennen weder das Cockpit noch der Flow.
 | Gelöschten Flow wiederherstellen | `POST api.flow.microsoft.com/…/flows/{flow}/restore?api-version=2016-11-01` (bis 21 Tage nach dem Löschen; der Flow ist danach aus) | „Flow Deleted“ = Nein, „Flow State“ = Stopped |
 | Tenant-Einstellung ändern | Lesen `POST …/BusinessAppPlatform/listtenantsettings?api-version=2020-10-01`, ändern `POST …/scopes/admin/updateTenantSettings?api-version=2020-10-01` (nur die geänderte Einstellung, Vorher/Nachher im Protokoll); Mandantenisolation `GET …/PowerPlatform.Governance/v1/tenants/{id}/tenantIsolationPolicy` | – |
 | Verbindung löschen | Prüfung: `GET api.powerapps.com/…/scopes/admin/environments/{env}/connections`, `…/apps`, `api.flow.microsoft.com/…/scopes/admin/environments/{env}/v2/flows` (+ jeder Flow einzeln), Dataverse `connectionreferences`; dann `DELETE api.powerapps.com/…/scopes/admin/environments/{env}/apis/{connector}/connections/{name}?api-version=2016-11-01` (404 = bereits gelöscht) | – |
-| Solution gesamt löschen | Im Ziel-Environment (Dataverse Web API, delegiert): verwaltet `RetrieveDependenciesForUninstall` → `POST UninstallSolutionAsync` → `asyncoperations` abfragen; nicht verwaltet `RetrieveDependenciesForDelete` je Komponente → `DELETE` der exklusiven Komponenten in fester Reihenfolge → zuletzt `DELETE solutions({id})`; danach ggf. „Verbindung löschen“ | „Solution Deleted“ + Datum |
+| Solution gesamt löschen | Im Ziel-Environment (Dataverse Web API, delegiert): verwaltet `RetrieveDependenciesForUninstall` → `POST UninstallSolutionAsync` → `asyncoperations` abfragen; nicht verwaltet `RetrieveDependenciesForDelete` je Komponente → `DELETE` der exklusiven Komponenten in fester Reihenfolge → zuletzt `DELETE solutions({id})`; danach ggf. „Verbindung löschen“. Die Live-Vorschau liest für eingeschaltete Flows zusätzlich den Ausführungsverlauf in Power Automate (`GET api.flow.microsoft.com/…/scopes/admin/environments/{env}/flows/{flow}/runs`, delegiert, Microsoft Flow Service) | „Solution Deleted“ + Datum |
 | DLP-Richtlinie ändern / anlegen / löschen | `PATCH` / `POST` / `DELETE api.bap.microsoft.com/providers/PowerPlatform.Governance/v2/policies[/{id}]` (immer die vollständige Richtlinie) | – (nächster CoE-Sync) |
 
 Die Power-Apps- und Power-Automate-Aufrufe sind dieselben Admin-Schnittstellen, die die Connectors „Power Apps for Admins“ / „Power Automate
@@ -559,7 +559,7 @@ werden – bitte neu laden.“
      (a) laut **„Flow Last Run On“** (für den Flow und den jüngsten Wert im Environment **live im CoE nachgelesen**) innerhalb der Frist gelaufen
      bzw. nicht belegbar (Spalte fehlt/veraltet/Lücke, im Environment nicht aktuell befüllt, Wert leer, Flow im CoE für dieses Environment nicht
      erfasst, mehrfach erfasst oder als gelöscht markiert, Abfrage fehlgeschlagen; zugeordnet über `admin_workflowentityid` = Dataverse-ID des
-     Flows, ältere CoE-Versionen ohne diese Spalte über `admin_flowid`), oder
+     Flows oder `admin_flowid` = Dataverse-ID, ältere CoE-Versionen ohne diese Spalte nur über `admin_flowid`), oder
      (b) laut **Ausführungsverlauf in Power Automate** (Admin-Schnittstelle `…/scopes/admin/environments/{env}/flows/{flow}/runs`, Flow-ID aus
      `admin_flowid`; laut Microsoft transaktional, 28–30 Tage, enthält auch **laufende bzw. wartende Läufe**, z. B. auf eine Genehmigung) im
      Zeitraum gelaufen, gerade laufend oder nicht lesbar – eine leere Antwort allein gilt nicht als Beleg (nicht nachgewiesen, dass die
