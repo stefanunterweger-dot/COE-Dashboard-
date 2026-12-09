@@ -18,6 +18,8 @@ export type ActionCode = 'quarantine' | 'unquarantine' | 'delete' | 'setowner' |
   | 'envadminon' | 'envadminoff' | 'envselfadmin' | 'envsecgroup' | 'envrename' | 'envsharing' | 'envchecker'
   | 'appunshare' | 'appbypasson' | 'appbypassoff' | 'flowrestore' | 'tenantsetting'
   | 'soldelete' | 'solpurge' | 'conndelete' | 'dlpupdate' | 'dlpcreate' | 'dlpdelete'
+  /** Copilot-Credits: manuelle Zuweisung eines Environments ändern (Power Platform API, nur aus der Ansicht „Copilot-Credits“) */
+  | 'creditalloc'
   /** E-Mail an die Person, die den Eintrag anlegt (der Flow ab 1.4.0.0 sendet sie) – keine Aktion an einer Ressource */
   | 'mailnotice';
 export type ResourceType = 'app' | 'flow' | 'environment' | 'solution' | 'connection' | 'dlppolicy' | 'tenant';
@@ -57,7 +59,8 @@ export const ACTION_LABEL: { [c in ActionCode]: string } = {
   dlpupdate: 'DLP-Richtlinie ändern',
   dlpcreate: 'DLP-Richtlinie anlegen',
   dlpdelete: 'DLP-Richtlinie löschen',
-  mailnotice: 'E-Mail-Benachrichtigung'
+  mailnotice: 'E-Mail-Benachrichtigung',
+  creditalloc: 'Copilot-Credits zuweisen'
 };
 
 export const ACTION_ICON: { [c in ActionCode]: string } = {
@@ -68,7 +71,7 @@ export const ACTION_ICON: { [c in ActionCode]: string } = {
   envadminon: 'Lock', envadminoff: 'Unlock', envselfadmin: 'AddFriend', envsecgroup: 'Group', envrename: 'Rename',
   envsharing: 'Share', envchecker: 'CheckList', appunshare: 'UserRemove', appbypasson: 'SkypeCheck', appbypassoff: 'Cancel',
   flowrestore: 'Undo', tenantsetting: 'Settings',
-  dlpupdate: 'Shield', dlpcreate: 'Copy', dlpdelete: 'Delete', mailnotice: 'Mail'
+  dlpupdate: 'Shield', dlpcreate: 'Copy', dlpdelete: 'Delete', mailnotice: 'Mail', creditalloc: 'AllCurrency'
 };
 
 /** Themenbereiche der Aktionen in der Detailansicht (Reihenfolge = Anzeige). */
@@ -92,7 +95,7 @@ export const ACTION_GROUP: { [c in ActionCode]: string } = {
   envrename: GROUP_GOVERNANCE, envsharing: GROUP_GOVERNANCE, envchecker: GROUP_GOVERNANCE, appbypasson: GROUP_GOVERNANCE, appbypassoff: GROUP_GOVERNANCE,
   dlpupdate: GROUP_GOVERNANCE, dlpcreate: GROUP_GOVERNANCE, tenantsetting: GROUP_GOVERNANCE,
   delete: GROUP_DELETE, envdelete: GROUP_DELETE, soldelete: GROUP_DELETE, solpurge: GROUP_DELETE, conndelete: GROUP_DELETE,
-  dlpdelete: GROUP_DELETE, flowrestore: GROUP_DELETE, mailnotice: GROUP_COMMUNICATION
+  dlpdelete: GROUP_DELETE, flowrestore: GROUP_DELETE, mailnotice: GROUP_COMMUNICATION, creditalloc: GROUP_GOVERNANCE
 };
 
 /** Aktionen, die sich für mehrere Einträge gesammelt ausführen lassen (je Ressourcentyp, Reihenfolge = Menü). */
@@ -180,7 +183,11 @@ export const ACTION_HINT: { [c in ActionCode]: string } = {
   dlpdelete: 'Die DLP-Richtlinie wird im Tenant gelöscht. Ihre Regeln gelten danach nicht mehr. Das lässt sich nicht rückgängig machen.',
   mailnotice: 'Nach „Solution gesamt löschen (inkl. Inhalt)“ bekommst du automatisch eine E-Mail, wenn eine Solution nicht gelöscht wurde oder Komponenten '
     + 'erhalten blieben – mit allen Gründen. Der Flow „CoE Cockpit | Aktion ausführen“ (ab Version 1.4.0.0) verschickt sie über Office 365 Outlook, '
-    + 'immer nur an die Person, die das Löschen gestartet hat.'
+    + 'immer nur an die Person, die das Löschen gestartet hat.',
+  creditalloc: 'Die manuelle Zuweisung von Copilot-Credits an dieses Environment wird geändert (wie im Power Platform Admin Center unter Lizenzierung → '
+    + 'Copilot Studio). Mehr zuweisen geht nur bis zur Menge „Noch zuweisbar“ im Tenant; weniger zuweisen gibt Credits für andere Environments frei. '
+    + 'Ist die Zuweisung aufgebraucht, laufen Agents nur weiter, wenn „Aus der verfügbaren Tenant-Kapazität ziehen“ eingeschaltet ist oder ein '
+    + 'Abrechnungsplan (Pay-as-you-go) verknüpft ist. Jederzeit wieder änderbar.'
 };
 
 export type ActionStatus = 'Angefordert' | 'In Arbeit' | 'Erledigt' | 'Fehler' | 'Abgelehnt';

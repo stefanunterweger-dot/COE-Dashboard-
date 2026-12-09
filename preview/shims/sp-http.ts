@@ -5,7 +5,7 @@ import { isPimUrl, mockPim } from '../mock/pim';
 import { adminConsentError, mockAdminCall } from '../mock/adminapi';
 import { mockGraphGet, mockGraphPost } from '../mock/graph';
 import { mockSharePoint } from '../mock/sharepoint';
-import { mockPpApiGet, ppApiConsentError } from '../mock/ppapi';
+import { mockPpApiGet, mockPpApiPatch, ppApiConsentError } from '../mock/ppapi';
 import { mockConnDataverse } from '../mock/connections';
 import { mockConnHost } from '../mock/adminapi'; // Verbindungen (1.24.0): regionale Admin-Hosts, Dataverse-Status (BAP)
 import { mockSolPurge } from '../mock/solpurge';
@@ -50,6 +50,13 @@ export class AadHttpClient {
       return connHost;
     }
     // --- Ende Verbindungen ---
+    if (/^https:\/\/api\.powerplatform\.com\//i.test(url)) {
+      const consent = adminConsentError(this.resource) || ppApiConsentError();
+      if (consent) {
+        return Promise.reject(consent);
+      }
+      return method === 'PATCH' ? mockPpApiPatch(url, options && options.body) : method === 'GET' ? mockPpApiGet(url) : mockAdminCall(method, url, options && options.body);
+    }
     if (/^https:\/\/api\.(powerapps\.com|flow\.microsoft\.com)\//i.test(url)) {
       const consent = adminConsentError(this.resource);
       return consent ? Promise.reject(consent) : mockAdminCall(method, url, options && options.body);

@@ -2,7 +2,16 @@
 import { COE_HOST, DATABASES } from './data';
 import { IMockResponse } from './odata';
 
-interface IWin { __coePpApiDeny?: '' | 'forbidden' | 'consent'; __coePpApiCalls?: string[]; /** Test: Abrechnungspläne verweigert (z. B. Rolle nicht aktiv) */ __coeDenyBilling?: boolean }
+interface IWin {
+  /** Test „Copilot-Credits zuweisen“: Antwort auf das PATCH erzwingen (Freigabe fehlt, Regel der Umgebungsgruppe, Statuscode) */
+  __coeCreditPatchFail?: 'consent' | 'locked' | 'forbidden' | number;
+  /** Test: nach dem nächsten Einzel-Lesen der Zuweisung ändert „jemand anders“ sie auf diesen Wert (Environment-Name → Wert) */
+  __coeCreditExternal?: { [envName: string]: number };
+  /** Test: Microsoft übernimmt das PATCH erst nach so vielen weiteren Lesevorgängen */
+  __coeCreditLag?: number;
+  /** Alle PATCH-Bodies (Test) */
+  __coeCreditPatches?: { url: string; body: unknown }[];
+  __coePpApiDeny?: '' | 'forbidden' | 'consent'; __coePpApiCalls?: string[]; /** Test: Abrechnungspläne verweigert (z. B. Rolle nicht aktiv) */ __coeDenyBilling?: boolean }
 const win = window as unknown as IWin;
 
 function respond(status: number, body: unknown, headers: { [k: string]: string } = {}): IMockResponse {
@@ -21,6 +30,8 @@ interface IEnv { id: string; name: string; type: string; managed: boolean }
 let cache: {
   envs: IEnv[];
   alloc: { [id: string]: { allocated: number; pool: boolean } };
+  /** Weitere Währungen je Environment (z. B. AI Builder) – müssen beim PATCH erhalten bleiben */
+  other: { [id: string]: { currencyType: string; allocated: number; enforcementRules: { ruleType: string; enabled: boolean }[] }[] };
   consumed: { [id: string]: number };
   payGo: { [id: string]: number };
   plans: { id: string; name: string; status: string; location: string; sub: string; rg: string; created: string; products: string[]; envs: string[] }[];
@@ -70,7 +81,12 @@ function data(): NonNullable<typeof cache> {
     { id: 'b7d1c2e0-1111-4a6e-9a01-000000000003', name: 'SubscriptionCreation', status: 'DisabledBySubscription', location: 'europe', sub: '', rg: '', created: '2023-06-12T08:00:00Z', products: ['PowerAutomate', 'PowerApps'], envs: [] },
     { id: 'b7d1c2e0-1111-4a6e-9a01-000000000004', name: 'HackathonBilling', status: 'Enabled', location: 'europe', sub: '4f1c2b7e-9d3a-4c11-8e2f-5a6b7c8d9e04', rg: 'rg-hackathon', created: '2025-03-27T10:00:00Z', products: ['Dataverse', 'PowerApps', 'PowerAutomate', 'PowerVirtualAgent'], envs: [] }
   ].map(p => ({ ...p, envs: p.envs.map(n => (byName(n) || { id: '' }).id).filter(x => !!x) }));
-  cache = { envs, alloc, consumed, payGo, plans };
+  const other: NonNullable<typeof cache>['other'] = {};
+  const vp = byName('Vertrieb Produktion');
+  if (vp) {
+    other[vp.id] = [{ currencyType: 'AI', allocated: 500, enforcementRules: [] }];
+  }
+  cache = { envs, alloc, consumed, payGo, plans, other };
   return cache;
 }
 
@@ -151,10 +167,26 @@ function route(url: URL): IMockResponse {
     return respond(200, { value: value.slice(0, 3), continuationToken: value.length > 3 ? 'page2' : undefined });
   }
   if (path === '/licensing/allocationsByEnvironment') {
-    return respond(200, Object.keys(d.alloc).map(k => ({
-      environmentId: k,
-      currencyAllocations: [{ currencyType: MCS, allocated: d.alloc[k].allocated, enforcementRules: [{ ruleType: 'TenantPool', enabled: d.alloc[k].pool }] }]
-    })));
+    return respond(200, Object.keys(d.alloc).map(allocationOf));
+  }
+  if ((m = path.match(/^\/licensing\/allocationsByEnvironment\/([^/]+)$/))) {
+    const id = decodeURIComponent(m[1]).toLowerCase();
+    const env = d.envs.filter(e => e.id === id)[0];
+    const lag = win.__coeCreditLag || 0;
+    if (lag > 0) {
+      win.__coeCreditLag = lag - 1;
+    } else if (pendingPatch[id]) {
+      applyPatch(id, pendingPatch[id]);
+      delete pendingPatch[id];
+    }
+    const result = d.alloc[id] || d.other[id] ? respond(200, allocationOf(id)) : respond(404, { error: { code: 'NotFound', message: 'No allocations found for the environment.' } });
+    // „jemand anders“ ändert die Zuweisung direkt nach diesem Lesen (Test: Schutz gegen Überschreiben)
+    const ext = win.__coeCreditExternal;
+    if (env && ext && ext[env.name] !== undefined) {
+      d.alloc[id] = { allocated: ext[env.name], pool: d.alloc[id] ? d.alloc[id].pool : false };
+      delete ext[env.name];
+    }
+    return result;
   }
   if (path === '/licensing/billingPolicies') {
     return respond(200, {
@@ -188,6 +220,93 @@ function route(url: URL): IMockResponse {
     return respond(200, hasMcs ? [storage, envEntitlement(e)] : [storage]);
   }
   return respond(404, { error: { code: 'NotFound', message: `Keine simulierte Route für ${path}` } });
+}
+
+function allocationOf(id: string): unknown {
+  const d = data();
+  const a = d.alloc[id];
+  return {
+    environmentId: id,
+    currencyAllocations: (a ? [{ currencyType: MCS, allocated: a.allocated, autoAllocated: 0, enforcementRules: [{ ruleType: 'TenantPool', enabled: a.pool }] }] : [])
+      .concat((d.other[id] || []).map(c => ({ ...c, autoAllocated: 0 })))
+  };
+}
+
+interface IPatchCurrency { currencyType?: string; allocated?: number; enforcementRules?: { ruleType?: string; enabled?: boolean }[] }
+const pendingPatch: { [id: string]: IPatchCurrency[] } = {};
+
+function applyPatch(id: string, list: IPatchCurrency[]): void {
+  const d = data();
+  const mcs = list.filter(c => String(c.currencyType).toLowerCase() === MCS.toLowerCase())[0];
+  if (mcs && Number(mcs.allocated) > 0) {
+    const rule = (mcs.enforcementRules || []).filter(r => String(r.ruleType).toLowerCase() === 'tenantpool')[0];
+    d.alloc[id] = { allocated: Number(mcs.allocated), pool: rule ? rule.enabled !== false : false };
+  } else {
+    delete d.alloc[id];
+  }
+  d.other[id] = list.filter(c => c !== mcs).map(c => ({ currencyType: String(c.currencyType), allocated: Number(c.allocated) || 0,
+    enforcementRules: (c.enforcementRules || []).map(r => ({ ruleType: String(r.ruleType), enabled: r.enabled !== false })) }));
+}
+
+/** PATCH /licensing/allocationsByEnvironment – ersetzt die Zuweisungen eines Environments (wie Microsoft: ganze Konfiguration). */
+export function mockPpApiPatch(url: string, bodyText?: string): Promise<IMockResponse> {
+  return new Promise(resolve => {
+    setTimeout(() => {
+      let body: { environmentId?: string; currencyAllocations?: IPatchCurrency[] } = {};
+      try {
+        body = JSON.parse(bodyText || '{}');
+      } catch {
+        // bleibt leer
+      }
+      (win.__coeCreditPatches = win.__coeCreditPatches || []).push({ url, body });
+      (win.__coePpApiCalls = win.__coePpApiCalls || []).push(`PATCH ${url}`);
+      const path = new URL(url).pathname.replace(/\/+$/, '');
+      const fail = win.__coeCreditPatchFail;
+      if (path !== '/licensing/allocationsByEnvironment') {
+        resolve(respond(404, { error: { code: 'NotFound', message: `Keine simulierte Route für PATCH ${path}` } }));
+        return;
+      }
+      if (fail === 'consent') {
+        resolve(respond(403, { error: { code: 'Forbidden', message: "The token is missing required scopes: 'Licensing.Allocations.ReadWrite'." } }));
+        return;
+      }
+      if (fail === 'forbidden') {
+        resolve(respond(403, { error: { code: 'Forbidden', message: 'The caller does not have the Power Platform Administrator role.' } }));
+        return;
+      }
+      if (fail === 'locked') {
+        resolve(respond(400, { error: { code: 'TenantPoolLockedByPolicy', message: 'TenantPoolLockedByPolicy: the TenantPool rule is governed by an environment group rule.' } }));
+        return;
+      }
+      if (typeof fail === 'number') {
+        resolve(respond(fail, { error: { code: 'Simulated', message: `Simulierter Fehler ${fail}` } }));
+        return;
+      }
+      const d = data();
+      const id = String(body.environmentId || '').toLowerCase();
+      const list = body.currencyAllocations || [];
+      const mcs = list.filter(c => String(c.currencyType).toLowerCase() === MCS.toLowerCase())[0];
+      if (!d.envs.some(e => e.id === id) || !Array.isArray(body.currencyAllocations)) {
+        resolve(respond(400, { error: { code: 'BadRequest', message: 'environmentId and currencyAllocations are required.' } }));
+        return;
+      }
+      if (mcs && (typeof mcs.allocated !== 'number' || Math.floor(mcs.allocated) !== mcs.allocated || mcs.allocated < 0)) {
+        resolve(respond(400, { error: { code: 'BadRequest', message: 'allocated must be a non-negative integer.' } }));
+        return;
+      }
+      const others = Object.keys(d.alloc).filter(k => k !== id).reduce((sum, k) => sum + d.alloc[k].allocated, 0);
+      if (mcs && others + Number(mcs.allocated) > 100000) {
+        resolve(respond(400, { error: { code: 'InsufficientCapacity', message: 'Insufficient capacity: the requested allocation exceeds the available capacity.' } }));
+        return;
+      }
+      if (win.__coeCreditLag) {
+        pendingPatch[id] = list;
+      } else {
+        applyPatch(id, list);
+      }
+      resolve(respond(200, allocationOf(id)));
+    }, 200);
+  });
 }
 
 export function mockPpApiGet(url: string): Promise<IMockResponse> {

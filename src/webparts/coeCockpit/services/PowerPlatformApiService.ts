@@ -82,7 +82,7 @@ export class PowerPlatformApiService {
     return this.clientPromise;
   }
 
-  private async raw(url: string, body?: unknown): Promise<HttpClientResponse> {
+  private async raw(url: string, body?: unknown, method: string = 'POST'): Promise<HttpClientResponse> {
     let client: AadHttpClient;
     try {
       client = await this.client();
@@ -90,6 +90,13 @@ export class PowerPlatformApiService {
       throw classifyTokenError(e);
     }
     try {
+      if (body !== undefined && method !== 'POST') {
+        return await client.fetch(url, AadHttpClient.configurations.v1, {
+          method,
+          headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+          body: JSON.stringify(body)
+        });
+      }
       if (body !== undefined) {
         return await client.post(url, AadHttpClient.configurations.v1, {
           headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
@@ -103,9 +110,9 @@ export class PowerPlatformApiService {
   }
 
   /** GET (bzw. POST mit body) mit Wiederholung bei 429/503. */
-  private async fetchJson<T>(url: string, body?: unknown): Promise<T> {
+  private async fetchJson<T>(url: string, body?: unknown, method?: string): Promise<T> {
     for (let attempt = 0; ; attempt++) {
-      const res = await this.raw(url, body);
+      const res = await this.raw(url, body, method);
       if (res.ok) {
         if (res.status === 204) {
           return undefined as unknown as T;
@@ -153,12 +160,20 @@ export class PowerPlatformApiService {
     return this.call<T>(path, versions, body === undefined ? {} : body);
   }
 
+  /**
+   * Schreibender Aufruf (PATCH) im Namen des angemeldeten Benutzers, z. B. Zuweisungen von Copilot-Credits ändern.
+   * Kein Wiederholen bei Drosselung über die normale Regel hinaus – der Aufrufer liest danach nach.
+   */
+  public patch<T>(path: string, body: unknown, versions: string[] = PPAPI_VERSIONS.licensing): Promise<T> {
+    return this.call<T>(path, versions, body === undefined ? {} : body, 'PATCH');
+  }
+
   /** Aufruf mit Fallback auf die nächste api-version. */
-  private async call<T>(path: string, versions: string[], body?: unknown): Promise<T> {
+  private async call<T>(path: string, versions: string[], body?: unknown, method?: string): Promise<T> {
     let last: PpApiError | undefined;
     for (let i = 0; i < versions.length; i++) {
       try {
-        return await this.fetchJson<T>(this.url(path, versions[i]), body);
+        return await this.fetchJson<T>(this.url(path, versions[i]), body, method);
       } catch (e) {
         const err = e as PpApiError;
         const versionProblem = err.kind === 'failed' && err.status === 400 && /api.?version/i.test(err.detail || '');

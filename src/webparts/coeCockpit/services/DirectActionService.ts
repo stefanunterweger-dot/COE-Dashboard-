@@ -3,6 +3,7 @@ import { ActionCode, COE_WRITTEN, DEVELOPER_NO_DISABLE, ENV_CONFIRMED, IActionRe
 import { DataverseService, IAttributeMeta } from './DataverseService';
 import { chooseManagedAttribute, detectStateAttribute, environmentAttributes } from '../models/devEnvironments';
 import { PowerPlatformApiService, PpApiError } from './PowerPlatformApiService';
+import { allocationPatchBody, CREDITS_ALLOC_MAX, IEnvAllocation, readAssignable, readEnvAllocation } from '../models/copilotCredits';
 
 /**
  * Cockpit-Aktionen direkt im Webpart – im Namen der angemeldeten Person, ohne Flow und ohne Dienstkonto.
@@ -148,6 +149,34 @@ function fromPpApi(e: unknown): DirectActionError {
     return new DirectActionError(kind, msg, e.detail);
   }
   return new DirectActionError('failed', errorText(e));
+}
+
+/** Fehlende Freigabe zum Ändern der Copilot-Credits-Zuweisung */
+export const CREDITS_WRITE_CONSENT = 'Das Webpart darf Copilot-Credits noch nicht zuweisen. Ein Administrator muss die Berechtigung „Licensing.Allocations.ReadWrite“ '
+  + 'der „Power Platform API“ für SharePoint freigeben (API-Zugriff im SharePoint Admin Center bzw. scripts/Grant-CoeCockpitPermissions.ps1 -Actions).';
+
+function creditsNumber(v: number): string {
+  return new Intl.NumberFormat('de-AT', { maximumFractionDigits: 0 }).format(v);
+}
+
+/** Fehler beim Zuweisen von Copilot-Credits verständlich machen */
+function creditsError(e: unknown): DirectActionError {
+  const err = fromPpApi(e);
+  const detail = err.detail || '';
+  if (err.kind === 'consent') {
+    return new DirectActionError('consent', CREDITS_WRITE_CONSENT, err.detail);
+  }
+  if (/TenantPoolLockedByPolicy/i.test(detail)) {
+    return new DirectActionError('rejected', '„Aus der verfügbaren Tenant-Kapazität ziehen“ ist für dieses Environment durch eine Regel seiner Umgebungsgruppe festgelegt '
+      + 'und lässt sich hier nicht ändern (Power Platform Admin Center → Umgebungsgruppen).', detail);
+  }
+  if (err.kind === 'notFound') {
+    return new DirectActionError('failed', `Die Power Platform API hat die Zuweisung nicht gefunden bzw. nicht angenommen${detail ? `: ${detail}` : '.'}`, detail);
+  }
+  if (/insufficient|exceed|not enough|available capacity|capacity.*(exceed|insufficient)/i.test(detail)) {
+    return new DirectActionError('rejected', `Microsoft lehnt die Menge ab – nicht genug freie Copilot-Credits im Tenant. Meldung: ${detail}`, detail);
+  }
+  return err;
 }
 
 /** Längste Wartezeit nach einer Drosselung (Retry-After darüber wird auf diesen Wert begrenzt) */
@@ -1113,6 +1142,68 @@ export class DirectActionService {
         });
         await this.call(POWERAPPS_RESOURCE, 'POST', `${BAP_BASE}/scopes/admin/updateTenantSettings?api-version=2020-10-01`, body);
         return { text: `Tenant-Einstellung geändert: ${req.targetName || `${path} = ${value}`}. Gilt sofort für den ganzen Tenant.`, note: '' };
+      }
+
+      case 'creditalloc': {
+        if (req.resourceType !== 'environment') {
+          break;
+        }
+        const p = req.param || {};
+        const target = Number(p.allocated);
+        if (String(p.allocated || '').trim() === '' || !isFinite(target) || target < 0 || Math.floor(target) !== target || target > CREDITS_ALLOC_MAX) {
+          throw new DirectActionError('rejected', `Bitte eine ganze Zahl von 0 bis ${creditsNumber(CREDITS_ALLOC_MAX)} angeben.`);
+        }
+        const pool = p.tenantPool === 'true' ? true : p.tenantPool === 'false' ? false : undefined;
+        let cur: IEnvAllocation;
+        try {
+          cur = await readEnvAllocation(this.ppApi, req.environmentId);
+        } catch (e) {
+          throw creditsError(e);
+        }
+        // Wurde die Zuweisung seit dem Öffnen des Dialogs geändert (Admin Center, zweite Person)? Dann nicht überschreiben.
+        if (p.expected !== undefined && String(p.expected).trim() !== '' && Number(p.expected) !== cur.allocated) {
+          throw new DirectActionError('rejected', `Die Zuweisung wurde inzwischen geändert (jetzt ${creditsNumber(cur.allocated)} statt ${creditsNumber(Number(p.expected))}). `
+            + 'Bitte die Ansicht aktualisieren und noch einmal prüfen – nichts geändert.');
+        }
+        const poolChange = pool !== undefined && pool !== (cur.tenantPool === true);
+        if (target === cur.allocated && !poolChange) {
+          return { text: `Keine Änderung nötig: „${req.resourceName}“ hat bereits ${creditsNumber(target)} Copilot-Credits zugewiesen.`, note: '' };
+        }
+        const more = target - cur.allocated;
+        if (more > 0) {
+          const free = await readAssignable(this.ppApi);
+          if (free !== undefined && more > free) {
+            throw new DirectActionError('rejected', `Nicht genug freie Copilot-Credits: noch zuweisbar ${creditsNumber(Math.max(0, free))}, `
+              + `für diese Änderung nötig ${creditsNumber(more)}. Zuerst bei einem anderen Environment weniger zuweisen – nichts geändert.`);
+          }
+        }
+        try {
+          await this.ppApi.patch('/licensing/allocationsByEnvironment', allocationPatchBody(cur, target, poolChange ? pool : undefined));
+        } catch (e) {
+          throw creditsError(e);
+        }
+        // Nachlesen: Microsoft übernimmt die Änderung meist sofort, manchmal mit kurzer Verzögerung
+        let after: IEnvAllocation | undefined;
+        for (let i = 0; i < 3; i++) {
+          after = await readEnvAllocation(this.ppApi, req.environmentId).catch(() => undefined);
+          if (after && after.allocated === target && (!poolChange || after.tenantPool === pool)) {
+            break;
+          }
+          await wait(1500 * (i + 1));
+        }
+        const confirmed = !!after && after.allocated === target && (!poolChange || after.tenantPool === pool);
+        const parts = [`Copilot-Credits für „${req.resourceName}“: ${creditsNumber(cur.allocated)} → ${creditsNumber(target)} manuell zugewiesen`];
+        if (cur.autoAllocated) {
+          parts.push(`zusätzlich ${creditsNumber(cur.autoAllocated)} automatisch zugewiesen (unverändert)`);
+        }
+        if (poolChange) {
+          parts.push(`„Aus der verfügbaren Tenant-Kapazität ziehen“: ${pool ? 'ein' : 'aus'}`);
+        }
+        return {
+          text: `${parts.join('; ')}.`,
+          note: confirmed ? '' : ` Microsoft hat die Änderung angenommen, meldet beim Nachlesen aber noch ${after ? creditsNumber(after.allocated) : 'keinen Wert'} – `
+            + 'die Übernahme kann einige Minuten dauern. Bitte später in der Ansicht „Copilot-Credits“ prüfen.'
+        };
       }
 
       case 'conndelete': {

@@ -85,7 +85,7 @@ const AREA_TEXT: { [title: string]: string } = {
   'Betroffen ab Februar 2027': 'Apps in Managed Environments öffnen ab Februar 2027 nur noch für Personen mit Premium-Lizenz. Die Auswertung zeigt je App alle Berechtigten, ihre Lizenzen (live aus Microsoft) und wer die App in den letzten 30 Tagen tatsächlich verwendet hat.',
   'Verwaiste Ressourcen': 'Apps, Flows und Solutions, deren Besitzer das Unternehmen verlassen hat. Hier lassen sie sich gesammelt einer neuen Person zuweisen, deaktivieren oder löschen.',
   'Sicherheit & Freigaben': 'Risiken auf einen Blick: Apps, die für alle freigegeben sind (Oversharing), Gäste, unverschlüsselte Custom Connectors, Environments ohne Sicherheitsgruppe oder DLP-Richtlinie, deaktivierte Konten, denen noch Ressourcen gehören.',
-  'Copilot-Credits': 'Verbrauch der Copilot-Credits (früher „Messages“) für Agents – live aus der Power Platform API.',
+  'Copilot-Credits': 'Verbrauch der Copilot-Credits (früher „Messages“) für Agents – live aus der Power Platform API. Mit „Ändern“ weist du einem Environment direkt mehr oder weniger Credits zu (Admin-Gruppe und aktive Rolle „Power Platform Administrator“ nötig, steht im Aktionsprotokoll).',
   'Abrechnungspläne': 'Pay-as-you-go-Abrechnungspläne (Verrechnung über ein Azure-Abonnement) und welche Environments daran hängen.',
   'Lizenzen je Benutzer': 'Lizenzen aller Benutzer live aus Microsoft: filtern nach Lizenz, Personen ohne Lizenz, deaktivierte Konten mit Lizenz, Gäste – mit Export.',
   'Lizenz-Optimierung': 'Premium-Lizenzen ohne erkennbare Nutzung (keine App geöffnet, kein Flow aktiv) – Kandidaten zum Einsparen.',
@@ -104,7 +104,7 @@ const ACTION_WHERE: { [c in ActionCode]?: string } = {
   flowoff: 'Flows', flowon: 'Flows', flowrestore: 'Gelöschte Flows',
   soldelete: 'Solutions', solpurge: 'Solutions → „Ohne gültigen Besitzer“', conndelete: 'Verbindungen', tenantsetting: 'Tenant-Einstellungen',
   dlpupdate: 'DLP-Auswirkungsanalyse', dlpcreate: 'DLP-Auswirkungsanalyse', dlpdelete: 'DLP-Auswirkungsanalyse',
-  mailnotice: 'automatisch nach „Solution gesamt löschen“'
+  mailnotice: 'automatisch nach „Solution gesamt löschen“', creditalloc: 'Copilot-Credits'
 };
 
 /** Rückgängig machen? (nur für die wichtigsten, zur schnellen Einschätzung) */
@@ -112,7 +112,8 @@ const ACTION_UNDO: { [c in ActionCode]?: string } = {
   quarantine: 'umkehrbar', unquarantine: 'umkehrbar', flowoff: 'umkehrbar', flowon: 'umkehrbar', envdisable: 'umkehrbar', envenable: 'umkehrbar',
   envadminon: 'umkehrbar', envadminoff: 'umkehrbar', envmanaged: 'umkehrbar', envunmanaged: 'umkehrbar', appbypasson: 'umkehrbar', appbypassoff: 'umkehrbar',
   delete: 'endgültig (Flows 21 Tage wiederherstellbar)', envdelete: 'endgültig (Microsoft: bis 7 Tage im Admin Center wiederherstellbar)',
-  soldelete: 'endgültig', solpurge: 'endgültig', conndelete: 'endgültig', dlpdelete: 'endgültig', envtosandbox: 'umkehrbar', envtoprod: 'umkehrbar'
+  soldelete: 'endgültig', solpurge: 'endgültig', conndelete: 'endgültig', dlpdelete: 'endgültig', envtosandbox: 'umkehrbar', envtoprod: 'umkehrbar',
+  creditalloc: 'umkehrbar'
 };
 
 const isBulk = (c: ActionCode): boolean => Object.keys(BULK_CODES).some(t => ((BULK_CODES as { [t: string]: ActionCode[] })[t] || []).indexOf(c) >= 0);

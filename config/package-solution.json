@@ -65,6 +65,10 @@
         "scope": "EnvironmentManagement.Settings.ReadWrite"
       },
       {
+        "resource": "Power Platform API",
+        "scope": "Licensing.Allocations.ReadWrite"
+      },
+      {
         "resource": "PowerApps Service",
         "scope": "User"
       },

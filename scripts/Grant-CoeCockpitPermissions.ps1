@@ -24,7 +24,8 @@
                        „EnvironmentManagement.Environments.Read“ – Ansichten „Copilot-Credits“ und „Abrechnungspläne“
     -Actions           Aktionen direkt im Webpart (ohne Flow, im Namen der angemeldeten Person):
                          Power Platform API   „EnvironmentManagement.Write“, „EnvironmentManagement.Settings.ReadWrite“
-                                              (Environment auf Managed umstellen, deaktivieren, aktivieren)
+                                              (Environment auf Managed umstellen, deaktivieren, aktivieren),
+                                              „Licensing.Allocations.ReadWrite“ (Copilot-Credits je Environment zuweisen)
                          PowerApps Service    „User“ (Apps: Quarantäne, Besitzer, Freigaben, Löschen; DLP-Richtlinien)
                          Microsoft Flow Service „User“, „Flows.Read.All“, „Flows.Manage.All“
                                               (Flows: ein/aus, Mitbesitzer, Freigaben, Löschen)
@@ -153,7 +154,7 @@ if ($PowerPlatformApi -or $Actions) {
     Grant-Scopes $pp @('Licensing.Allocations.Read', 'Licensing.BillingPolicies.Read', 'EnvironmentManagement.Environments.Read')
   }
   if ($Actions) {
-    Grant-Scopes $pp @('EnvironmentManagement.Write', 'EnvironmentManagement.Settings.ReadWrite')
+    Grant-Scopes $pp @('EnvironmentManagement.Write', 'EnvironmentManagement.Settings.ReadWrite', 'Licensing.Allocations.ReadWrite')
   }
 }
 

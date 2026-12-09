@@ -160,8 +160,8 @@ Ergebnis: `sharepoint/solution/coe-cockpit.sppkg`
    Genehmigung funktioniert „In Outlook öffnen“ bzw. „Nacheinander in Outlook“ weiterhin). Für **Copilot-Credits und
    Abrechnungspläne** die drei Lese-Anforderungen der **Power Platform API** genehmigen (optional). Für die **Aktionen** (Quarantäne,
    Löschen, Besitzer, Freigaben, Flows ein/aus, Environments) **PowerApps Service – User**, **Microsoft Flow Service – User,
-   Flows.Read.All, Flows.Manage.All** und **Power Platform API – EnvironmentManagement.Write, EnvironmentManagement.Settings.ReadWrite**
-   genehmigen (optional; Skript `-Actions`). Für die **DLP-Auswirkungsanalyse** reicht **PowerApps Service – User** (Skript `-Dlp`,
+   Flows.Read.All, Flows.Manage.All** und **Power Platform API – EnvironmentManagement.Write, EnvironmentManagement.Settings.ReadWrite,
+   Licensing.Allocations.ReadWrite** (Copilot-Credits zuweisen, ab 1.26.0) genehmigen (optional; Skript `-Actions`). Für die **DLP-Auswirkungsanalyse** reicht **PowerApps Service – User** (Skript `-Dlp`,
    ist auch in `-Actions` enthalten). Achtung: API-Genehmigungen für
    SharePoint-Webparts gelten für alle SPFx-Lösungen im Tenant. **Erscheinen unter „API-Zugriff“ keine Anforderungen**, setzt das
    Skript [`scripts/Grant-CoeCockpitPermissions.ps1`](scripts/Grant-CoeCockpitPermissions.ps1) dieselben Berechtigungen
@@ -228,7 +228,7 @@ Cockpit ebenfalls gesperrt und zeigt den Grund. Bis zur Bestätigung lädt das C
 |---|---|
 | Lesezugriff auf das CoE-Dataverse | Cockpit sichtbar (nur ansehen) |
 | + Mitglied der SharePoint-Gruppe „CoE Cockpit Admins“ | Aktionsprotokoll sichtbar, Aktions-Schaltflächen vorgesehen |
-| + aktive Rolle „Power Platform Administrator“ bzw. „Globaler Administrator“ (PIM) | Aktionen ausführbar, Live-Bereiche (Lizenzen, Credits, DLP, Tenant-Einstellungen) |
+| + aktive Rolle „Power Platform Administrator“ bzw. „Globaler Administrator“ (PIM) | Aktionen ausführbar (auch Copilot-Credits zuweisen), Live-Bereiche (Lizenzen, Credits, DLP, Tenant-Einstellungen) |
 | + Schreibrecht im CoE-Dataverse (Power Platform Admin SR, Organisation) | Änderungen werden sofort im CoE-Inventar nachgezogen |
 
 **Zusätzlich für „Verbindungen“ und „Solution gesamt löschen“ (keine neuen API-Berechtigungen):**
@@ -775,8 +775,37 @@ angemeldeten Benutzers direkt aus der **Power Platform API** (`https://api.power
    danach die Seite neu laden (Tokens werden bis zu einer Stunde zwischengespeichert; notfalls ab- und wieder anmelden).
 
 Fehlt eines davon, zeigt das Cockpit statt der Daten einen klaren Hinweis (mit Link zur PIM-Aktivierung). Ein- und ausblenden lassen sich
-die Ansichten in den Webpart-Eigenschaften unter „Lizenzen & Kapazität (live)“. Zuweisungen ändern geht weiterhin im Admin Center
-(Lizenzierung → Copilot Studio → Kapazität verwalten).
+die Ansichten in den Webpart-Eigenschaften unter „Lizenzen & Kapazität (live)“.
+
+### Copilot-Credits zuweisen (ab 1.26.0)
+
+In „Copilot-Credits“ hat jede Zeile den Knopf **„Ändern“** (Spalte „Zuweisung“). Der Dialog liest die Zuweisung des Environments und die
+freie Menge im Tenant **live** bei Microsoft, dann gibst du die neue **manuelle Zuweisung** (ganze Zahl, Tausenderpunkte erlaubt) und
+„Aus der verfügbaren Tenant-Kapazität ziehen“ an. Ohne Admin Center.
+
+| Schritt | Aufruf |
+|---|---|
+| Zuweisung lesen | `GET /licensing/allocationsByEnvironment/{environmentId}` (404 → aus `GET /licensing/allocationsByEnvironment` suchen; fehlt es dort: 0) |
+| Freie Menge prüfen | `GET /licensing/tenantCapacity/currencyReports` (gekauft − zugewiesen) |
+| Ändern | `PATCH /licensing/allocationsByEnvironment` mit `{ environmentId, currencyAllocations: [...] }` |
+| Kontrolle | erneut lesen (bis zu dreimal mit kurzer Pause) |
+
+- **Nichts geht verloren:** Microsoft ersetzt mit dem PATCH die ganze Konfiguration des Environments. Das Cockpit schickt deshalb alle
+  Währungen (z. B. AI-Builder-Credits) und Regeln (Alert, PayGo, Deny …) unverändert mit und ändert nur bei Copilot-Credits (`MCSMessages`)
+  die Menge und – falls umgeschaltet – die Regel `TenantPool`. Automatisch zugewiesene Credits (`autoAllocated`) bleiben unberührt.
+- **Kein Überschreiben fremder Änderungen:** Wurde die Zuweisung seit dem Öffnen des Dialogs geändert (Admin Center, zweite Person),
+  lehnt das Cockpit ab und ändert nichts.
+- **Prüfungen vorab:** ganze Zahl von 0 bis 100.000.000; mehr zuweisen nur bis „Noch zuweisbar“ (sonst gesperrt bzw. abgelehnt);
+  Warnung, wenn die neue Menge unter dem bisherigen Verbrauch liegt (Agents laufen dann nur mit Tenant-Kapazität oder Pay-as-you-go weiter).
+- **Regel der Umgebungsgruppe:** Ist „Aus der Tenant-Kapazität ziehen“ durch eine Umgebungsgruppe festgelegt (`TenantPoolLockedByPolicy`),
+  erklärt das Cockpit das und ändert nichts.
+- **Wer darf:** wie alle Aktionen – Mitglied der Gruppe „CoE Cockpit Admins“, aktive Rolle **Power Platform Administrator**, Aktionsliste
+  eingerichtet. Sonst ist „Ändern“ gesperrt (mit Grund im Tooltip). Jede Änderung steht im **Aktionsprotokoll** (Aktion `creditalloc`,
+  „alt → neu“, Grund, Ergebnis).
+- **Neue Berechtigung:** Power Platform API **`Licensing.Allocations.ReadWrite`** (im Paket angefordert; im SharePoint Admin Center unter
+  „API-Zugriff“ genehmigen oder `.\scripts\Grant-CoeCockpitPermissions.ps1 -Actions`). Fehlt sie, meldet das Cockpit genau das.
+
+Weitere Überziehungsregeln (z. B. Warnschwellen) und das Verknüpfen von Abrechnungsplänen bleiben im Admin Center (Lizenzierung → Copilot Studio).
 
 ## Versandprotokoll (SharePoint-Liste)
 

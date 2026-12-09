@@ -3694,6 +3694,40 @@ button.solItem {
   border-top: 1px solid var(--coe-border-soft);
 }
 
+// Copilot-Credits: Zuweisung ändern (Knopf in der Tabelle, Dialog)
+.ccEdit {
+  white-space: nowrap;
+}
+
+.creditFacts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  gap: 8px;
+}
+
+.creditFact {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 10px;
+  border: 1px solid var(--coe-border-soft);
+  border-radius: 8px;
+  background: var(--coe-bg);
+  min-width: 0;
+}
+
+.creditFactLabel {
+  font-size: 11px;
+  color: var(--coe-text-2);
+}
+
+.creditFactValue {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--coe-text);
+  font-variant-numeric: tabular-nums;
+}
+
 // =====================================================================
 // E-Mail an Maker (Betroffen ab 15.12.)
 // =====================================================================

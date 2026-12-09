@@ -497,3 +497,109 @@ export async function loadCopilotCredits(api: PowerPlatformApiService, opts: ILo
   ids.forEach(id => { finished[id] = true; });
   return buildData(buildRows(), false);
 }
+
+// ---------- Zuweisung je Environment ändern (Power Platform API, allocationsByEnvironment) ----------
+
+/** Obergrenze für eine Eingabe (Schutz vor Tippfehlern wie einer Null zu viel) */
+export const CREDITS_ALLOC_MAX = 100000000;
+
+export interface IAllocRule { ruleType: string; enabled: boolean }
+export interface IAllocCurrency { currencyType: string; allocated: number; enforcementRules: IAllocRule[] }
+
+/** Aktuelle Zuweisung eines Environments laut Microsoft (live gelesen). */
+export interface IEnvAllocation {
+  environmentId: string;
+  /** Manuell zugewiesene Copilot-Credits (änderbar) */
+  allocated: number;
+  /** Automatisch zugewiesen (z. B. aus Lizenzen) – nicht änderbar, zählt aber zur Anzeige „Zugewiesen“ */
+  autoAllocated: number;
+  /** Regel „Aus der verfügbaren Tenant-Kapazität ziehen“ (TenantPool); undefined = nicht gesetzt */
+  tenantPool?: boolean;
+  /** Alle Währungen des Environments, wie Microsoft sie liefert – werden beim Speichern unverändert mitgeschickt */
+  currencies: IAllocCurrency[];
+}
+
+function intOf(v: unknown): number {
+  const x = Number(v);
+  return isFinite(x) && x > 0 ? Math.round(x) : 0;
+}
+
+function toEnvAllocation(envId: string, a: IAllocation | undefined): IEnvAllocation {
+  const currencies: IAllocCurrency[] = ((a && a.currencyAllocations) || []).filter(c => !!c && !!c.currencyType).map(c => ({
+    currencyType: String(c.currencyType),
+    allocated: intOf(c.allocated),
+    enforcementRules: (c.enforcementRules || []).filter(r => !!r && !!r.ruleType).map(r => ({ ruleType: String(r.ruleType), enabled: r.enabled !== false }))
+  }));
+  const raw = ((a && a.currencyAllocations) || []).filter(c => lower(c.currencyType) === lower(MCS))[0];
+  const mcs = currencies.filter(c => lower(c.currencyType) === lower(MCS))[0];
+  const pool = mcs ? mcs.enforcementRules.filter(r => lower(r.ruleType) === 'tenantpool')[0] : undefined;
+  return {
+    environmentId: envId,
+    allocated: mcs ? mcs.allocated : 0,
+    autoAllocated: raw ? intOf(raw.autoAllocated) : 0,
+    tenantPool: pool ? pool.enabled : undefined,
+    currencies
+  };
+}
+
+/**
+ * Zuweisung eines Environments live lesen. Erst die Einzelabfrage; liefert sie 404 (keine Zuweisung oder Route im Tenant
+ * nicht verfügbar), aus der Gesamtliste suchen. Fehlt das Environment dort, hat es keine Zuweisung (0).
+ */
+export async function readEnvAllocation(api: PowerPlatformApiService, environmentId: string): Promise<IEnvAllocation> {
+  const id = lower(environmentId);
+  const pick = (list: IAllocation[]): IAllocation | undefined => list.filter(a => lower(a.environmentId) === id)[0];
+  try {
+    const one = await api.get<IAllocation | IAllocation[] | { value?: IAllocation[] }>(`/licensing/allocationsByEnvironment/${encodeURIComponent(id)}`);
+    const list = arrayOf<IAllocation>(one);
+    const found = list.length ? pick(list) : (one && !Array.isArray(one) && (one as IAllocation).currencyAllocations ? one as IAllocation : undefined);
+    if (found || list.length) {
+      return toEnvAllocation(id, found);
+    }
+  } catch (e) {
+    if (!(e instanceof PpApiError) || e.kind !== 'notFound') {
+      throw e;
+    }
+  }
+  const all = await api.getAllInfo<IAllocation>('/licensing/allocationsByEnvironment');
+  return toEnvAllocation(id, pick(all.items));
+}
+
+/** Noch zuweisbare Copilot-Credits im Tenant (gekauft − zugewiesen) live; undefined = nicht lesbar. */
+export async function readAssignable(api: PowerPlatformApiService): Promise<number | undefined> {
+  try {
+    const rep = arrayOf<ICurrencyReport>(await api.get<ICurrencyReport[] | { value?: ICurrencyReport[] }>('/licensing/tenantCapacity/currencyReports'))
+      .filter(r => lower(r.currencyType) === lower(MCS))[0];
+    return rep && typeof rep.purchased === 'number' && typeof rep.allocated === 'number' ? sane(rep.purchased - rep.allocated) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Body für PATCH /licensing/allocationsByEnvironment: Microsoft ersetzt damit die gesamte Konfiguration des Environments.
+ * Deshalb alle Währungen und Regeln wie gelesen mitschicken und nur bei Copilot-Credits (MCSMessages) den Wert und
+ * – wenn angegeben – die Regel TenantPool ändern.
+ */
+export function allocationPatchBody(current: IEnvAllocation, allocated: number, tenantPool: boolean | undefined): { environmentId: string; currencyAllocations: IAllocCurrency[] } {
+  let found = false;
+  const currencies = current.currencies.map(c => {
+    if (lower(c.currencyType) !== lower(MCS)) {
+      return { currencyType: c.currencyType, allocated: c.allocated, enforcementRules: c.enforcementRules.map(r => ({ ruleType: r.ruleType, enabled: r.enabled })) };
+    }
+    found = true;
+    let rules = c.enforcementRules.map(r => ({ ruleType: r.ruleType, enabled: r.enabled }));
+    if (tenantPool !== undefined) {
+      if (rules.some(r => lower(r.ruleType) === 'tenantpool')) {
+        rules = rules.map(r => (lower(r.ruleType) === 'tenantpool' ? { ruleType: r.ruleType, enabled: tenantPool } : r));
+      } else {
+        rules.push({ ruleType: 'TenantPool', enabled: tenantPool });
+      }
+    }
+    return { currencyType: c.currencyType, allocated, enforcementRules: rules };
+  });
+  if (!found) {
+    currencies.push({ currencyType: MCS, allocated, enforcementRules: tenantPool !== undefined ? [{ ruleType: 'TenantPool', enabled: tenantPool }] : [] });
+  }
+  return { environmentId: current.environmentId, currencyAllocations: currencies };
+}

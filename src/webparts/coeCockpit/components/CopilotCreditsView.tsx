@@ -9,6 +9,7 @@ import {
   BILLING_KEY, CREDITS_CACHE_MS, CreditStatus, IBillingPlan, ICreditRow, ICreditsData, loadCopilotCredits, planStatusLabel, STATUS_HINT, STATUS_LABEL
 } from '../models/copilotCredits';
 import { formatDate, formatNumber, ppacEnvironmentUrl } from '../utils/format';
+import { CreditAllocationDialog, ICreditEditContext } from './CreditAllocationDialog';
 
 /**
  * Ansichten „Copilot-Credits“ und „Abrechnungspläne“ – live aus der Power Platform API (kein CoE, kein Dataverse).
@@ -22,6 +23,8 @@ export interface ICopilotCreditsProps {
   /** Ändert sich beim „Aktualisieren“ des Cockpits → Daten neu laden. */
   reloadKey: string;
   onSwitch: (mode: CreditsMode) => void;
+  /** Zuweisung je Environment ändern (fehlt = nur lesen) */
+  edit?: ICreditEditContext;
 }
 
 // Geteilter Zwischenspeicher: beim Wechsel zwischen den beiden Ansichten nicht neu laden.
@@ -45,6 +48,34 @@ function notifySoon(): void {
   if (!notifyTimer) {
     notifyTimer = window.setTimeout(() => { notifyTimer = 0; notify(); }, 250);
   }
+}
+
+/**
+ * Nach „Copilot-Credits zuweisen“: Zeile und Summen im Zwischenspeicher sofort anpassen (ohne alles neu zu laden).
+ * „Zugewiesen“ zeigt manuell + automatisch; „Noch zuweisbar“ sinkt bzw. steigt um die Differenz.
+ */
+export function applyAllocation(envId: string, allocated: number, autoAllocated: number, tenantPool: boolean | undefined): void {
+  [shared.data, shared.partial].forEach(d => {
+    if (!d) {
+      return;
+    }
+    const row = d.rows.filter(r => r.environmentId === envId)[0];
+    if (!row) {
+      return;
+    }
+    const before = row.allocated || 0;
+    const now = allocated + autoAllocated;
+    const diff = now - before;
+    d.rows = d.rows.map(r => (r.environmentId === envId
+      ? { ...r, allocated: now > 0 ? now : undefined, tenantPool, available: r.consumed !== undefined ? now - r.consumed : r.available }
+      : r));
+    d.summary = {
+      ...d.summary,
+      allocated: d.summary.allocated !== undefined ? d.summary.allocated + diff : d.summary.allocated,
+      assignable: d.summary.assignable !== undefined ? d.summary.assignable - diff : d.summary.assignable
+    };
+  });
+  notify();
 }
 
 /** Nur für Tests/Vorschau: Zwischenspeicher leeren. */
@@ -237,6 +268,7 @@ export const CopilotCreditsView: React.FC<ICopilotCreditsProps> = props => {
   const [filter, setFilter] = React.useState<CreditFilter>('all');
   const [search, setSearch] = React.useState('');
   const [openPlan, setOpenPlan] = React.useState<string>('');
+  const [editRow, setEditRow] = React.useState<ICreditRow | undefined>(undefined);
 
   React.useEffect(() => {
     const l = (): void => setTick(t => t + 1);
@@ -439,6 +471,24 @@ export const CopilotCreditsView: React.FC<ICopilotCreditsProps> = props => {
       render: r => <span title={r.managed === undefined ? undefined : r.managed ? 'Managed Environment' : 'Kein Managed Environment'}>{r.type || '–'}{r.managed ? ' · Managed' : ''}</span>
     }
   ];
+  const edit = props.edit;
+  if (edit) {
+    cols.push({
+      key: 'edit', label: 'Zuweisung', sort: r => r.name.toLowerCase(),
+      render: r => (
+        <button
+          type="button"
+          className={`${styles.textButton} ${styles.ccEdit}`}
+          data-credit-edit={r.environmentId}
+          disabled={!edit.canAct}
+          title={edit.canAct ? `Copilot-Credits für „${r.name}“ zuweisen bzw. ändern` : edit.actHint}
+          onClick={e => { e.stopPropagation(); setEditRow(r); }}
+        >
+          <Icon iconName="Edit" /> Ändern
+        </button>
+      )
+    });
+  }
 
   return (
     <div className={styles.ov}>
@@ -504,10 +554,15 @@ export const CopilotCreditsView: React.FC<ICopilotCreditsProps> = props => {
             />
             <div className={styles.ccFoot}>
               Werte laut Power Platform API{rows.some(r => r.updatedOn) ? ` (Verbrauch aktualisiert ${formatDate(new Date(rows.filter(r => r.updatedOn).map(r => r.updatedOn!).sort().reverse()[0]), true)})` : ''}.
-              Zuweisen und Überziehungsregeln änderst du im Power Platform Admin Center unter Lizenzierung → Copilot Studio.
+              {edit
+                ? ' „Ändern“ weist Copilot-Credits direkt zu (live bei Microsoft, mit Eintrag im Aktionsprotokoll). Weitere Überziehungsregeln: Power Platform Admin Center → Lizenzierung → Copilot Studio.'
+                : ' Zuweisen und Überziehungsregeln änderst du im Power Platform Admin Center unter Lizenzierung → Copilot Studio.'}
             </div>
           </section>
         </>
+      )}
+      {editRow && edit && (
+        <CreditAllocationDialog api={api} row={editRow} ctx={edit} onClose={() => setEditRow(undefined)} onSaved={applyAllocation} />
       )}
     </div>
   );

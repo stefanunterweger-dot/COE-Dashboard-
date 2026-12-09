@@ -1678,6 +1678,11 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
     : !isGroupMember ? `Löschen dürfen Mitglieder der SharePoint-Gruppe „${props.actionsGroup}“ mit aktiver Rolle „Power Platform Administrator“.`
       : !adminRoleActive ? 'Löschen ist ausgeblendet, weil die Rolle „Power Platform Administrator“ gerade nicht aktiv ist (PIM).'
         : 'Die Aktionsliste ist noch nicht eingerichtet (Webpart-Einstellungen → Aktionen).';
+  /** Warum Copilot-Credits nicht zugewiesen werden dürfen (leer = dürfen). */
+  const creditActHint = canAct ? '' : !props.showActions ? 'Aktionen sind in den Webpart-Einstellungen ausgeschaltet.'
+    : !isGroupMember ? `Zuweisungen ändern dürfen Mitglieder der SharePoint-Gruppe „${props.actionsGroup}“ mit aktiver Rolle „Power Platform Administrator“.`
+      : !adminRoleActive ? 'Ändern ist gesperrt, weil die Rolle „Power Platform Administrator“ gerade nicht aktiv ist (PIM).'
+        : 'Die Aktionsliste ist noch nicht eingerichtet (Webpart-Einstellungen → Aktionen).';
   /** Pipelines aller Hosts – für die Februar-Auswertung (Pipeline-Ziele müssen Managed bleiben) */
   const loadPipelines = React.useCallback(
     () => (service ? loadPipelineIndex(props.aadHttpClientFactory, service, props.pipelinesHostUrl || '', undefined, props.platformHostUrl || '')
@@ -1854,6 +1859,10 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
         mode={activeKey === BILLING_KEY ? 'billing' : 'credits'}
         reloadKey={String(reloadTick)}
         onSwitch={m => setActiveKey(m === 'billing' ? BILLING_KEY : CREDITS_KEY)}
+        edit={props.showActions ? {
+          canAct, actHint: creditActHint, actions: actionService, direct: directActions, requestedBy: props.currentUser.displayName,
+          tokenFactory: props.aadTokenProviderFactory, onActionsChanged: refreshActions
+        } : undefined}
       />
     )
     : inOverview && service
