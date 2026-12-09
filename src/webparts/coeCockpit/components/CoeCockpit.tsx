@@ -998,13 +998,23 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
   }, [service, mainKey, props.showDevEnvironments, props.devEnvManagedField]);
 
   // Gesamtzahl einer abgeschnittenen Tabelle nachladen (für den Hinweis „… von X Einträgen“)
+  const totalInFlight = React.useRef<{ [key: string]: string }>({});
   React.useEffect(() => {
     const st = activeTable ? data[activeTable.key] : undefined;
     if (!activeTable || activeTable.virtual || !st || st.status !== 'ready' || !st.truncated) {
       return;
     }
+    // Zählen die Kennzahlen diese Tabelle ohnehin (Effekte „Kennzahlen laden“ bzw. Umschalter, beide bei jeder
+    // Änderung von mainKey/msKey/showKpis, mit Hervorhebung), hier nicht zusätzlich zählen und nichts überschreiben
+    const countedByKpis = showKpis && !!service && activeTable.showInKpis !== false && !!activeTable.logicalName
+      && tables.some(x => x.key === activeTable.key);
+    if (countedByKpis) {
+      return;
+    }
     const k = kpis[activeTable.key];
-    if (k && k.loadKey === keyFor(activeTable)) {
+    // passender Eintrag fertig → nichts tun; lädt er noch, aber ohne zuständigen Kennzahlen-Effekt (z. B. Kennzahlen
+    // während des Zählens ausgeschaltet), neu zählen
+    if (k && k.loadKey === keyFor(activeTable) && (k.status !== 'loading' || totalInFlight.current[activeTable.key] === keyFor(activeTable))) {
       return;
     }
     const t = activeTable;
@@ -1013,10 +1023,14 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
       return;
     }
     const lk = keyFor(t);
+    totalInFlight.current[t.key] = lk;
+    const done = (): void => { if (totalInFlight.current[t.key] === lk) { delete totalInFlight.current[t.key]; } };
+    // Nur schreiben, solange der Eintrag noch zu dieser Anfrage gehört
+    const mine = (prev: { [key: string]: IKpiState }): boolean => !prev[t.key] || prev[t.key].loadKey === lk;
     setKpis(prev => ({ ...prev, [t.key]: { status: 'loading', loadKey: lk } }));
     svc.getCountWithBase(t).then(
-      total => setKpis(prev => ({ ...prev, [t.key]: { status: 'ready', loadKey: lk, total: total.value, totalAtLeast: total.atLeast } })),
-      () => setKpis(prev => ({ ...prev, [t.key]: { status: 'error', loadKey: lk } }))
+      total => { done(); setKpis(prev => (!mine(prev) ? prev : { ...prev, [t.key]: { status: 'ready', loadKey: lk, total: total.value, totalAtLeast: total.atLeast } })); },
+      () => { done(); setKpis(prev => (!mine(prev) ? prev : { ...prev, [t.key]: { status: 'error', loadKey: lk } })); }
     );
   }, [activeKey, data, mainKey]);
 
