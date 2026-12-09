@@ -657,9 +657,7 @@ def customizations_xml():
     refs = '\n'.join(f'''    <connectionreference connectionreferencelogicalname="{CONN[k][1]}">
       <connectionreferencedisplayname>{esc(CONN[k][2])}</connectionreferencedisplayname>
       <connectorid>{api(k)}</connectorid>
-      <description>{esc(CONN[k][3])}</description>
       <iscustomizable>1</iscustomizable>
-      <promptingbehavior>0</promptingbehavior>
       <statecode>0</statecode>
       <statuscode>1</statuscode>
     </connectionreference>''' for k in CONN)
@@ -717,8 +715,10 @@ def customizations_xml():
 
 def env_var_xml(schema, display, desc, default):
     d = f'\n  <defaultvalue>{esc(default)}</defaultvalue>' if default else ''
-    return f'''<?xml version="1.0" encoding="utf-8"?>
-<environmentvariabledefinition schemaname="{schema}">{d}
+    # Wie in echten Exporten OHNE <?xml?>-Deklaration: Dataverse haengt den Wurzelknoten dieser Datei
+    # in seine Gesamtdefinition ein; eine Deklaration fuehrt beim Import zu
+    # "The specified node cannot be inserted as the valid child of this node, because the specified node is the wrong type."
+    return f'''<environmentvariabledefinition schemaname="{schema}">{d}
   <description default="{esc(desc)}">
     <label description="{esc(desc)}" languagecode="1033" />
   </description>
