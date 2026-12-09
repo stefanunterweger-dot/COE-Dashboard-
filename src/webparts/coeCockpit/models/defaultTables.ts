@@ -132,6 +132,8 @@ export function getDefaultTables(): ITableConfig[] {
         { field: 'admin_flowstate', label: 'Status', type: 'status', statusMap: { 'Aktiv': 'success', 'Angehalten': 'neutral', 'Gesperrt': 'danger' } },
         { field: 'cr5d5_flowisorphaned', label: 'Verwaist', type: 'status', statusMap: { ...YES_NO_ORPHANED } },
         { field: 'admin_flowmodifiedon', label: 'Geändert', type: 'date' },
+        // „Flow Last Run On“ – befüllt ein eigener Ablauf (nicht das CoE Starter Kit); fehlt die Spalte, wird sie still übersprungen
+        { field: 'admin_flowlastrunon', label: 'Zuletzt gelaufen', type: 'date' },
         { field: '_admin_flowcreator_value', label: 'Ersteller', type: 'person', hidden: true },
         { field: 'cr5d5_flowtrigger', label: 'Trigger', type: 'text', hidden: true },
         { field: 'admin_flowsharedguestuser', label: 'An Gäste freigegeben', type: 'boolean', hidden: true },

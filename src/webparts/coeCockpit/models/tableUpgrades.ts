@@ -9,7 +9,7 @@ import { getDefaultTables } from './defaultTables';
  * eine Spalte genau einmal ergänzt. Entfernt jemand sie danach bewusst (und speichert die Seite), kommt sie nicht wieder.
  * Eigene Tabellen, Reihenfolgen und Anpassungen bleiben unberührt; ergänzt wird nur, was in der Tabelle noch fehlt.
  */
-export const TABLES_SCHEMA = 2;
+export const TABLES_SCHEMA = 3;
 
 interface IUpgrade {
   schema: number;
@@ -57,7 +57,9 @@ const UPGRADES: IUpgrade[] = [
       { field: 'admin_appisquarantined', value: 'Ja', from: undefined, to: 'danger' }
     ]
   },
-  { schema: 2, tableKey: 'flows', logicalName: 'admin_flow', patchTones: [{ field: 'cr5d5_flowisorphaned', value: 'Ja', from: 'warning', to: 'serious' }] }
+  { schema: 2, tableKey: 'flows', logicalName: 'admin_flow', patchTones: [{ field: 'cr5d5_flowisorphaned', value: 'Ja', from: 'warning', to: 'serious' }] },
+  // 1.25.1: „Zuletzt gelaufen“ (Flow Last Run On) in der Tabelle Flows
+  { schema: 3, tableKey: 'flows', logicalName: 'admin_flow', columns: { fields: ['admin_flowlastrunon'], after: 'admin_flowmodifiedon' } }
 ];
 
 /** Farbton-Nachrüstung auf eine Tabelle anwenden (nur Werte, die noch dem alten Standard entsprechen). */

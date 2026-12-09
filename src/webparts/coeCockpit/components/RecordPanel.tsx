@@ -82,9 +82,9 @@ const PANEL_FACTS: { [logicalName: string]: IFactDef[] } = {
   ],
   admin_flow: [
     { label: 'Status', kind: 'status', fields: ['admin_flowstate'] },
+    { label: 'Zuletzt gelaufen', kind: 'date', fields: ['admin_flowlastrunon'] },
     { label: 'Geändert', kind: 'date', fields: ['admin_flowmodifiedon'] },
-    { label: 'Trigger', kind: 'text', fields: ['cr5d5_flowtrigger'] },
-    { label: 'In Solution', kind: 'text', fields: ['admin_issolutionflow'] }
+    { label: 'Trigger', kind: 'text', fields: ['cr5d5_flowtrigger'] }
   ],
   admin_environment: [
     { label: 'Typ', kind: 'status', fields: ['admin_environmentsku'] },

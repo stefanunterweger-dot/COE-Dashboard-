@@ -323,7 +323,9 @@ export class DataverseService {
         const missing = missingProperty(e);
         if (missing && fields.indexOf(missing) >= 0 && missing !== meta.primaryId) {
           fields = fields.filter(f => f !== missing);
-          warnings.push(`Spalte „${missing}“ gibt es in dieser Tabelle nicht und wurde übersprungen.`);
+          if (QUIET_OPTIONAL_FIELDS.indexOf(missing.toLowerCase()) < 0) {
+            warnings.push(`Spalte „${missing}“ gibt es in dieser Tabelle nicht und wurde übersprungen.`);
+          }
           continue;
         }
         if (missing && filter && filter.indexOf(missing) >= 0 && table.strictFilter) {
@@ -794,7 +796,9 @@ export class DataverseService {
         const missing = missingProperty(e);
         if (missing && fields.indexOf(missing) >= 0 && missing !== meta.primaryId) {
           fields = fields.filter(f => f !== missing);
-          warnings.push(`Spalte „${missing}“ gibt es in dieser Tabelle nicht und wurde übersprungen.`);
+          if (QUIET_OPTIONAL_FIELDS.indexOf(missing.toLowerCase()) < 0) {
+            warnings.push(`Spalte „${missing}“ gibt es in dieser Tabelle nicht und wurde übersprungen.`);
+          }
           continue;
         }
         throw e;
@@ -1125,6 +1129,9 @@ export class DataverseService {
 function labelOf(label?: ILabel): string {
   return (label && label.UserLocalizedLabel && label.UserLocalizedLabel.Label) || '';
 }
+
+/** Standardspalten, die es nur in manchen CoE-Installationen gibt (eigene Erweiterungen) – fehlen sie, ohne Warnung überspringen */
+const QUIET_OPTIONAL_FIELDS = ['admin_flowlastrunon'];
 
 function collectFields(table: ITableConfig, meta: { primaryId: string; primaryName: string }): string[] {
   const set: { [f: string]: boolean } = {};
