@@ -18,6 +18,8 @@ export interface ISettingsValues {
   showDefaultEnvironment: boolean;
   defaultEnvironmentId: string;
   showDevEnvironments: boolean;
+  /** Apps: Microsoft-Standard-Apps (Besitzer SYSTEM, bekannte Namen) ausblenden */
+  hideMicrosoftApps: boolean;
   devEnvManagedField: string;
   showSecurity: boolean;
   showCopilotCredits: boolean;

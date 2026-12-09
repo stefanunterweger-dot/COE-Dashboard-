@@ -1,3 +1,4 @@
+import { NOT_SYSTEM_OWNER_TOKEN, resolveNotSystemOwner } from '../models/msApps';
 import { AadHttpClient, AadHttpClientFactory, HttpClientResponse, IHttpClientOptions } from '@microsoft/sp-http';
 import { IRecord, IRelatedConfig, ITableConfig } from '../models/ITableConfig';
 import { combineFilters, displayValue, rawValue, templateFields } from '../utils/format';
@@ -225,6 +226,21 @@ export class DataverseService {
   private _attributes: { [logicalName: string]: Promise<IAttributeMeta[]> } = {};
   private _environments: Promise<IEnvironmentInfo[]> | undefined;
   private _countMode: CountMode | undefined;
+  /** IDs der CoE-Maker „SYSTEM“ (für den Filter „Microsoft-Standard-Apps ausblenden“), einmal je Service gelesen */
+  private _systemMakers: Promise<string[]> | undefined;
+
+  /** Platzhalter im Filter auflösen (Microsoft-Standard-Apps: Besitzer nicht SYSTEM). */
+  private async _resolveFilter(filter: string | undefined): Promise<string | undefined> {
+    if (!filter || filter.indexOf(NOT_SYSTEM_OWNER_TOKEN) < 0) {
+      return filter;
+    }
+    if (!this._systemMakers) {
+      this._systemMakers = this._fetchAll('admin_makers', ['admin_makerid'], "admin_displayname eq 'SYSTEM'", undefined, 50)
+        .then(r => r.records.map(x => String(x.admin_makerid || '')).filter(id => /^[0-9a-f-]{36}$/i.test(id)))
+        .catch(() => { this._systemMakers = undefined; return [] as string[]; });
+    }
+    return resolveNotSystemOwner(filter, await this._systemMakers);
+  }
   private _tables: Promise<ITableInfo[]> | undefined;
 
   /**
@@ -381,8 +397,9 @@ export class DataverseService {
    * 2. Rückfall auf $count=true – Dataverse zählt damit nur bis 5.000.
    * Welche Variante die Umgebung unterstützt, wird beim ersten Aufruf ermittelt und gemerkt.
    */
-  public async getCount(logicalName: string, filter?: string): Promise<ICountResult> {
+  public async getCount(logicalName: string, rawFilter?: string): Promise<ICountResult> {
     const meta = await this.getEntityMeta(logicalName);
+    const filter = await this._resolveFilter(rawFilter);
     const prefix = filter ? `filter(${filter})/` : '';
     const variants: { mode: CountMode; apply: string }[] = [
       { mode: 'count', apply: `${prefix}aggregate($count as total)` },
@@ -435,9 +452,10 @@ export class DataverseService {
    * Mit Zeitraum (window): Teilzeiträume laufen parallel und werden bei der Aggregat-Grenze (50.000 Datensätze) bzw.
    * bei 5.000 Ergebnisgruppen weiter geteilt; onProgress meldet erledigte und bekannte Teilzeiträume.
    */
-  public async getGroupedPairs(logicalName: string, fieldA: string, fieldB: string, filter?: string, window?: IDateWindow,
+  public async getGroupedPairs(logicalName: string, fieldA: string, fieldB: string, rawFilter?: string, window?: IDateWindow,
     onProgress?: (done: number, total: number) => void, cancel?: { stop: boolean }): Promise<{ a: string; b: string; n: number }[]> {
     const meta = await this.getEntityMeta(logicalName);
+    const filter = await this._resolveFilter(rawFilter);
     const norm = (v: unknown): string => String(v === null || v === undefined ? '' : v).toLowerCase();
     // Ein gemeinsamer Sammler für alle Teilzeiträume (statt Kopien und Zusammenführen je Ebene)
     const acc: { [key: string]: { a: string; b: string; n: number } } = {};
@@ -490,9 +508,10 @@ export class DataverseService {
    * Größter Wert (z. B. jüngstes Datum) je Wert einer Spalte, z. B. letzte Aktivität je Environment.
    * Per OData-Aggregation; Rückfall: Datensätze laden und im Browser auswerten. Zeitraum: wie getGroupedPairs.
    */
-  public async getGroupedMax(logicalName: string, groupField: string, filter: string | undefined, maxField: string, window?: IDateWindow,
+  public async getGroupedMax(logicalName: string, groupField: string, rawFilter: string | undefined, maxField: string, window?: IDateWindow,
     onProgress?: (done: number, total: number) => void, cancel?: { stop: boolean }): Promise<{ [value: string]: string }> {
     const meta = await this.getEntityMeta(logicalName);
+    const filter = await this._resolveFilter(rawFilter);
     const keep = (out: { [value: string]: string }, k: unknown, v: unknown): void => {
       const key = String(k === null || k === undefined ? '' : k).toLowerCase();
       const val = v === null || v === undefined ? '' : String(v);
@@ -721,9 +740,10 @@ export class DataverseService {
    * werden die Datensätze geladen und im Browser gezählt.
    */
   public async getGroupedCounts(
-    logicalName: string, groupField: string, filter?: string, sumField?: string, aggregateOnly?: boolean
+    logicalName: string, groupField: string, rawFilter?: string, sumField?: string, aggregateOnly?: boolean
   ): Promise<{ [value: string]: number }> {
     const meta = await this.getEntityMeta(logicalName);
+    const filter = await this._resolveFilter(rawFilter);
     const aggregate = sumField ? `${sumField} with sum as n` : '$count as n';
     const apply = `${filter ? `filter(${filter})/` : ''}groupby((${groupField}),aggregate(${aggregate}))`;
     // Lookups nach ID gruppieren (der formatierte Wert wäre der Name), sonst nach Anzeigewert
@@ -1009,6 +1029,7 @@ export class DataverseService {
     maxRecords: number,
     onProgress?: (records: IRecord[]) => void
   ): Promise<{ records: IRecord[]; truncated: boolean }> {
+    filter = await this._resolveFilter(filter);
     let url: string | undefined = `${entitySet}?$select=${fields.join(',')}`;
     if (filter) {
       url += `&$filter=${encodeURIComponent(filter)}`;

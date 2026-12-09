@@ -125,6 +125,7 @@ const App: React.FC = () => {
     defaultEnvironmentId: '',
     defaultEnvironmentDataverseUrl: '',
     showDevEnvironments: true,
+    hideMicrosoftApps: true,
     devEnvManagedField: '',
     showSecurity: true,
     pipelinesHostUrl: `https://${PIPELINES_HOST}`,
@@ -283,6 +284,7 @@ const App: React.FC = () => {
           defaultEnvironmentId={p.defaultEnvironmentId}
           defaultEnvironmentDataverseUrl={p.defaultEnvironmentDataverseUrl}
           showDevEnvironments={p.showDevEnvironments}
+          hideMicrosoftApps={p.hideMicrosoftApps}
           showOverview={p.showOverview}
           devEnvManagedField={p.devEnvManagedField}
           showSecurity={p.showSecurity}
@@ -333,6 +335,7 @@ const App: React.FC = () => {
         />
         <Label styles={{ root: { marginTop: 16 } }}>Betroffen ab 15.12. (Developer-Environments)</Label>
         <Toggle label="Reiter „Betroffen ab 15.12.“ anzeigen" checked={p.showDevEnvironments} onChange={(_e, v) => set({ showDevEnvironments: !!v })} />
+        <Toggle label="Microsoft-Standard-Apps ausblenden" checked={p.hideMicrosoftApps} onChange={(_e, v) => set({ hideMicrosoftApps: !!v })} />
         <Dropdown
           label="Spalte mit dem Managed-Status"
           selectedKey={p.devEnvManagedField}

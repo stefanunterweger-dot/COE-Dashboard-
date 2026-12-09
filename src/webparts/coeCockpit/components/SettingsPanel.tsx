@@ -478,6 +478,9 @@ export const SettingsPanel: React.FC<ISettingsPanelProps> = props => {
             <Row label={`${s.tableCount} Tabellen konfiguriert`} description="Tabellen hinzufügen, Spalten wählen, Reihenfolge ändern, JSON importieren/exportieren">
               <PrimaryButton text="Tabellen verwalten" iconProps={{ iconName: 'Table' }} onClick={s.onOpenTableEditor} />
             </Row>
+            <Row label="Microsoft-Standard-Apps ausblenden" description="Apps mit Besitzer „SYSTEM“ (von Microsoft installiert, z. B. „Dynamics 365 App for Outlook“) und bekannte Microsoft-Apps erscheinen nicht in „Apps“ und zählen nicht in den Kennzahlen. In der Liste mit „Microsoft-Apps einblenden“ jederzeit sichtbar.">
+              <Toggle checked={v.hideMicrosoftApps} onChange={(_e, c) => set({ hideMicrosoftApps: !!c })} />
+            </Row>
           </div>
         );
     }

@@ -82,6 +82,7 @@ import { IKpiState, KpiFoldedBar, KpiStrip, useKpiFolded } from './KpiStrip';
 import { PendingRequestHint } from './PendingRequestHint';
 import { RecordPanel } from './RecordPanel';
 import { TableEditor } from './TableEditor';
+import { withMsAppsHidden } from '../models/msApps';
 
 export interface ICoeCockpitProps {
   instanceId: string;
@@ -116,6 +117,8 @@ export interface ICoeCockpitProps {
   defaultEnvironmentDataverseUrl: string;
   /** Reiter „Betroffen ab 15.12.“ (nicht verwaltete Developer-Environments) anzeigen. */
   showDevEnvironments: boolean;
+  /** Microsoft-Standard-Apps in der App-Liste ausblenden (Standard: an) */
+  hideMicrosoftApps?: boolean;
   /** Übersicht (Dashboard) als Startseite anzeigen. */
   showOverview: boolean;
   /** Spalte mit dem Managed-Status im CoE-Inventar (leer = automatisch erkennen). */
@@ -280,7 +283,11 @@ function withNotifyInfo(r: IRecord, log: INotifyLogMap): IRecord {
 }
 
 const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
-  const { tables, theme, isEditMode, showKpis, maxRecords } = props;
+  const { theme, isEditMode, showKpis, maxRecords } = props;
+  /** Microsoft-Standard-Apps (Besitzer SYSTEM, bekannte Microsoft-Apps) ausblenden – Einstellung, in der Ansicht vorübergehend einblendbar */
+  const [msAppsShown, setMsAppsShown] = React.useState<boolean>(false);
+  const hideMsApps = props.hideMicrosoftApps !== false && !msAppsShown;
+  const tables = React.useMemo(() => withMsAppsHidden(props.tables, hideMsApps), [props.tables, hideMsApps]);
   const designTheme = React.useMemo(() => buildDesignTheme(theme, props.design), [theme, props.design]);
   const themeVars = designTheme.vars;
   const design = designTheme.design;
@@ -2119,6 +2126,16 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
               Ohne gültigen Besitzer
             </ActionButton>
           )}
+          {activeTable.logicalName === 'admin_app' && !activeTable.environmentUrl && !activeTable.virtual && props.hideMicrosoftApps !== false && (
+            <ActionButton className={styles.toolButton} iconProps={{ iconName: msAppsShown ? 'Hide3' : 'View' }} data-msapps-toggle={msAppsShown ? 'shown' : 'hidden'}
+              aria-pressed={msAppsShown}
+              title={msAppsShown
+                ? 'Microsoft-Standard-Apps wieder ausblenden'
+                : 'Ausgeblendet: Apps mit Besitzer „SYSTEM“ (von Microsoft installiert, z. B. „Dynamics 365 App for Outlook“) und bekannte Microsoft-Apps (z. B. „Kanalintegrationsframework“). Klicken zum Einblenden.'}
+              onClick={() => { setMsAppsShown(v => !v); setPage(0); }}>
+              {msAppsShown ? 'Microsoft-Apps ausblenden' : 'Microsoft-Apps einblenden'}
+            </ActionButton>
+          )}
           <span className={styles.grow} />
           <TooltipHost content={`Zeilenhöhe: ${density === 'compact' ? 'Kompakt' : density === 'standard' ? 'Standard' : 'Komfortabel'}${densityOverride ? ' – nur für Sie' : ''}`}>
             <IconButton
@@ -3046,7 +3063,7 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
 
         <TableEditor
           isOpen={editorOpen}
-          tables={tables}
+          tables={props.tables}
           service={service}
           themeVars={themeVars}
           onDismiss={() => setEditorOpen(false)}

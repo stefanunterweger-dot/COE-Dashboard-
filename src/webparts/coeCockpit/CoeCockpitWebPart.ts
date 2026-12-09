@@ -50,6 +50,8 @@ export interface ICoeCockpitWebPartProps {
   defaultEnvironmentDataverseUrl: string;
   /** Reiter „Betroffen ab 15.12.“ anzeigen. */
   showDevEnvironments: boolean;
+  /** Microsoft-Standard-Apps in der App-Liste ausblenden (Standard: an) */
+  hideMicrosoftApps?: boolean;
   /** Übersicht (Dashboard) als Startseite. */
   showOverview: boolean;
   /** Spalte mit dem Managed-Status (leer = automatisch erkennen). */
@@ -155,6 +157,7 @@ export default class CoeCockpitWebPart extends BaseClientSideWebPart<ICoeCockpit
       defaultEnvironmentId: (this.properties.defaultEnvironmentId || '').trim(),
       defaultEnvironmentDataverseUrl: normalizeDataverseUrl(this.properties.defaultEnvironmentDataverseUrl) || '',
       showDevEnvironments: this.properties.showDevEnvironments !== false,
+      hideMicrosoftApps: this.properties.hideMicrosoftApps !== false,
       showOverview: this.properties.showOverview !== false,
       devEnvManagedField: (this.properties.devEnvManagedField || '').trim(),
       showSecurity: this.properties.showSecurity !== false,
@@ -242,6 +245,7 @@ export default class CoeCockpitWebPart extends BaseClientSideWebPart<ICoeCockpit
         showDefaultEnvironment: p.showDefaultEnvironment !== false,
         defaultEnvironmentId: (p.defaultEnvironmentId || '').trim(),
         showDevEnvironments: p.showDevEnvironments !== false,
+        hideMicrosoftApps: p.hideMicrosoftApps !== false,
         devEnvManagedField: (p.devEnvManagedField || '').trim(),
         showSecurity: p.showSecurity !== false,
         showCopilotCredits: p.showCopilotCredits !== false,
@@ -782,6 +786,14 @@ export default class CoeCockpitWebPart extends BaseClientSideWebPart<ICoeCockpit
               groupFields: [
                 PropertyPaneLabel('tablesSummary', {
                   text: strings.TablesSummary.replace('{0}', String(tableCount))
+                }),
+                PropertyPaneToggle('hideMicrosoftApps', {
+                  label: 'Microsoft-Standard-Apps ausblenden',
+                  checked: this.properties.hideMicrosoftApps !== false
+                }),
+                PropertyPaneLabel('hideMicrosoftAppsInfo', {
+                  text: 'Apps mit Besitzer „SYSTEM“ (z. B. „Dynamics 365 App for Outlook“) und bekannte Microsoft-Apps erscheinen nicht in der App-Liste, '
+                    + 'den Kennzahlen und der Suche. In der Ansicht „Apps“ lassen sie sich mit „Microsoft-Apps einblenden“ vorübergehend zeigen.'
                 }),
                 PropertyPaneButton('openTableEditor', {
                   text: strings.OpenEditorLabel,

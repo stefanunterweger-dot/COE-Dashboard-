@@ -225,6 +225,23 @@ for (let i = 0; i < 6840; i++) {
   });
 }
 
+// Microsoft-Standard-Apps (Test „Microsoft-Apps ausblenden“): von Microsoft installiert (Besitzer SYSTEM) bzw. von einer Person
+// installierte Microsoft-App mit echtem Besitzer – und eine App ohne Besitzer (bleibt immer sichtbar)
+// ohne Zufallszahlen (feste IDs) – die übrigen Testdaten bleiben unverändert
+const fixedAgo = (d: number): string => new Date(NOW - d * DAY).toISOString().replace(/\.\d{3}Z$/, 'Z');
+environments.slice(0, 6).forEach((env, i) => {
+  const base = { statecode: 0, createdon: fixedAgo(400 + i), modifiedon: fixedAgo(30 + i), _admin_appenvironment_value: env.admin_environmentid, admin_appenvironmentid: env.admin_environmentname, admin_powerappstype: 597910001,
+    cr5d5_appisorphaned: 'No', admin_applastlaunchedon: null, admin_appmodifiedon: fixedAgo(30 + i), admin_appcreatedon: fixedAgo(400 + i), admin_appdeleted: false,
+    admin_appplanclassification: 'Standard', admin_appsharedusers: 0, admin_appsharedgroups: 0, admin_launchesinthepast30days: null };
+  apps.push({ ...base, admin_appid: `0d365a00-0000-4000-8000-00000000000${i}`, admin_displayname: 'Dynamics 365 App for Outlook', _admin_appowner_value: SYSTEM_MAKER.admin_makerid });
+  if (i < 2) {
+    apps.push({ ...base, admin_appid: `0c1f0000-0000-4000-8000-00000000000${i}`, admin_displayname: 'Kanalintegrationsframework', _admin_appowner_value: humans[i].admin_makerid });
+  }
+  if (i === 0) {
+    apps.push({ ...base, admin_appid: '0a0e0000-0000-4000-8000-000000000001', admin_displayname: 'Lagerliste ohne Besitzer', _admin_appowner_value: null, admin_powerappstype: 597910000 });
+  }
+});
+
 // ---------- Flows ----------
 const FLOW_TEMPLATES = ['Genehmigung {x} an Vorgesetzte', 'Täglicher Bericht {x}', 'Benachrichtigung bei neuem {x}',
   '{x} aus E-Mail in SharePoint speichern', 'Erinnerung {x} fällig', 'Sync {x} → Excel', '{x}-Eingang an Teams posten',
@@ -273,7 +290,7 @@ makers.forEach(m => { makerById[String(m.admin_makerid)] = m; });
 apps.forEach(a => {
   if (a.admin_appdeleted) { return; }
   (envById[String(a._admin_appenvironment_value)].admin_numberofapps as number)++;
-  (makerById[String(a._admin_appowner_value)].admin_numberofapps as number)++;
+  if (makerById[String(a._admin_appowner_value)]) { (makerById[String(a._admin_appowner_value)].admin_numberofapps as number)++; }
 });
 // gelöschte Flows: Löschdatum ohne Zufall (daysAgo zieht Zufallszahlen – sonst verschieben sich alle folgenden Testdaten) – einige älter als 21 Tage
 flows.forEach((f, i) => { if (f.admin_flowdeleted) { f.admin_flowdeletedon = new Date(NOW - (1 + (i % 34)) * DAY - 3600000).toISOString().replace(/\.\d{3}Z$/, 'Z'); } });
