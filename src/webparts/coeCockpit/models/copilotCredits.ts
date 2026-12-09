@@ -552,9 +552,16 @@ export async function readEnvAllocation(api: PowerPlatformApiService, environmen
   try {
     const one = await api.get<IAllocation | IAllocation[] | { value?: IAllocation[] }>(`/licensing/allocationsByEnvironment/${encodeURIComponent(id)}`);
     const list = arrayOf<IAllocation>(one);
-    const found = list.length ? pick(list) : (one && !Array.isArray(one) && (one as IAllocation).currencyAllocations ? one as IAllocation : undefined);
-    if (found || list.length) {
+    // Einzelabfrage: ein Eintrag ohne environmentId gehört zu diesem Environment (die ID steht in der URL)
+    const found = list.length ? (pick(list) || (list.length === 1 && !list[0].environmentId ? list[0] : undefined))
+      : (one && !Array.isArray(one) && (one as IAllocation).currencyAllocations ? one as IAllocation : undefined);
+    if (found) {
       return toEnvAllocation(id, found);
+    }
+    if (list.length) {
+      // Nicht eindeutig: lieber nichts ändern, als mit einer leeren Konfiguration alle Währungen und Regeln zu überschreiben
+      throw new PpApiError('failed', 'Die Zuweisung dieses Environments ist nicht eindeutig lesbar – es wird nichts geändert.', 200,
+        `Antwort mit ${list.length} Einträgen, keiner für ${id}.`);
     }
   } catch (e) {
     if (!(e instanceof PpApiError) || e.kind !== 'notFound') {
@@ -562,7 +569,12 @@ export async function readEnvAllocation(api: PowerPlatformApiService, environmen
     }
   }
   const all = await api.getAllInfo<IAllocation>('/licensing/allocationsByEnvironment');
-  return toEnvAllocation(id, pick(all.items));
+  const hit = pick(all.items);
+  if (!hit && all.truncated) {
+    // Liste unvollständig: „keine Zuweisung“ wäre geraten – ein PATCH würde die echte Konfiguration überschreiben
+    throw new PpApiError('failed', 'Die Zuweisung dieses Environments ist nicht sicher lesbar (Liste unvollständig) – es wird nichts geändert.');
+  }
+  return toEnvAllocation(id, hit);
 }
 
 /** Noch zuweisbare Copilot-Credits im Tenant (gekauft − zugewiesen) live; undefined = nicht lesbar. */

@@ -9,7 +9,7 @@ import styles from './CoeCockpit.module.scss';
 import { ICreditEditContext } from './CreditAllocationDialog';
 import { IActionRequest } from '../models/actions';
 import { gb, IEnvStorage } from '../models/storage';
-import { analyzeEnvironmentStorage, formatBytes, IStorageAnalysis, ITableUsage, StorageAccessError } from '../models/storageAnalysis';
+import { ACTIVITY_SUM, analyzeEnvironmentStorage, formatBytes, IStorageAnalysis, ITableUsage, StorageAccessError } from '../models/storageAnalysis';
 import { DataverseService } from '../services/DataverseService';
 import { runLoggedAction } from '../services/actionRunner';
 import { downloadText, formatDate, formatNumber, ppacEnvironmentUrl } from '../utils/format';
@@ -28,6 +28,10 @@ export interface IStorageAnalysisPanelProps {
 
 /** Letztes Ergebnis je Environment (bleibt beim Schließen und erneuten Öffnen des Panels erhalten) */
 const cache: { [url: string]: IStorageAnalysis } = {};
+/** Laufende Analyse je Environment – läuft nach dem Schließen weiter; erneutes Öffnen hängt sich daran statt neu zu starten */
+const pending: { [url: string]: { promise: Promise<IStorageAnalysis>; progress?: { done: number; total: number }; listeners: ((p: { done: number; total: number }) => void)[] } } = {};
+/** Zeitlimit je Anfrage (große Environments: RetrieveTotalRecordCount und Aggregate können dauern) */
+const REQUEST_TIMEOUT_MS = 120000;
 /** Zeilen der Tabellenliste vor „Alle anzeigen“ */
 const TOP = 25;
 
@@ -52,19 +56,40 @@ export const StorageAnalysisPanel: React.FC<IStorageAnalysisPanelProps> = props 
   const runId = React.useRef(0);
   React.useEffect(() => () => { mounted.current = false; }, []);
 
-  const run = (): void => {
+  const run = (fresh?: boolean): void => {
     const id = ++runId.current;
     setRunning(true);
     setError('');
     setAccessDenied('');
-    setProgress(undefined);
-    const svc = new DataverseService(props.factory, env.url);
-    analyzeEnvironmentStorage(svc, (done, total) => {
+    let job = pending[env.url];
+    if (!job || fresh) {
+      const svc = new DataverseService(props.factory, env.url, 2, REQUEST_TIMEOUT_MS);
+      const created: typeof job = { promise: Promise.resolve(undefined as unknown as IStorageAnalysis), listeners: [] };
+      created.promise = analyzeEnvironmentStorage(svc, (done, total) => {
+        created.progress = { done, total };
+        created.listeners.forEach(l => l({ done, total }));
+      });
+      job = created;
+      pending[env.url] = created;
+      // nur der jüngste Lauf schreibt das Ergebnis (ein überholter, älterer Lauf nicht)
+      created.promise.then(r => {
+        if (pending[env.url] === created) {
+          cache[env.url] = r;
+          delete pending[env.url];
+        }
+      }, () => {
+        if (pending[env.url] === created) {
+          delete pending[env.url];
+        }
+      });
+    }
+    setProgress(job.progress);
+    job.listeners.push(p => {
       if (mounted.current && id === runId.current) {
-        setProgress({ done, total });
+        setProgress(p);
       }
-    }).then(r => {
-      cache[env.url] = r;
+    });
+    job.promise.then(r => {
       if (mounted.current && id === runId.current) {
         setResult(r);
         setRunning(false);
@@ -82,7 +107,8 @@ export const StorageAnalysisPanel: React.FC<IStorageAnalysisPanelProps> = props 
     });
   };
   React.useEffect(() => {
-    if (!cache[env.url]) {
+    // ohne Ergebnis starten – oder an eine noch laufende Analyse (z. B. vor dem Schließen gestartet) anhängen
+    if (!cache[env.url] || pending[env.url]) {
       run();
     }
   }, [env.url]);
@@ -106,7 +132,7 @@ export const StorageAnalysisPanel: React.FC<IStorageAnalysisPanelProps> = props 
       }
       setAdminState(out.status === 'Erledigt' ? 'Rolle zugewiesen – die Analyse startet neu.' : `${out.status}: ${out.result}`);
       if (out.status === 'Erledigt') {
-        run();
+        run(true);
       }
     } catch (e) {
       if (mounted.current) {
@@ -138,6 +164,8 @@ export const StorageAnalysisPanel: React.FC<IStorageAnalysisPanelProps> = props 
     result.tables.forEach(t => { nameOf[t.logical] = t.name; });
   }
   const fileBytes = result ? result.files.reduce((s, f) => s + (f.bytes || 0), 0) : 0;
+  /** mindestens eine Quelle ohne Summe (z. B. über 50.000 Einträge) – die Summe ist dann nur eine Untergrenze */
+  const filesPartial = !!result && result.files.some(f => f.bytes === undefined);
   const ppac = env.envId ? ppacEnvironmentUrl(env.envId, env.url) : '';
 
   const tableRow = (t: ITableUsage): JSX.Element => (
@@ -151,7 +179,7 @@ export const StorageAnalysisPanel: React.FC<IStorageAnalysisPanelProps> = props 
         <span className={styles.stBar} aria-hidden="true"><span style={{ width: `${Math.min(100, (t.count / maxRows) * 100)}%` }} /></span>
         {formatNumber(t.count)}
       </td>
-      <td className={styles.saNum}>{result && result.totalRows ? `${formatNumber(Math.round((t.count / result.totalRows) * 1000) / 10)} %` : '–'}</td>
+      <td className={styles.saNum}>{t.logical === ACTIVITY_SUM ? <span className={styles.muted} title="Summe aller Aktivitätstypen – die einzelnen Typen sind schon gezählt">–</span> : result && result.totalRows ? `${formatNumber(Math.round((t.count / result.totalRows) * 1000) / 10)} %` : '–'}</td>
     </tr>
   );
 
@@ -178,7 +206,7 @@ export const StorageAnalysisPanel: React.FC<IStorageAnalysisPanelProps> = props 
           {ppac && <> Die exakten MB je Tabelle zeigt das <a className={styles.link} href={ppac} target="_blank" rel="noopener noreferrer">Admin Center</a> (Environment → Kapazität).</>}
         </div>
         <div className={styles.toolbar}>
-          <PrimaryButton text={running ? 'Analysiert …' : result ? 'Erneut analysieren' : 'Analysieren'} iconProps={{ iconName: 'Refresh' }} onClick={run} disabled={running || adminBusy} data-sa-run />
+          <PrimaryButton text={running ? 'Analysiert …' : result ? 'Erneut analysieren' : 'Analysieren'} iconProps={{ iconName: 'Refresh' }} onClick={() => run(true)} disabled={running || adminBusy} data-sa-run />
           {result && <DefaultButton text="Tabellen als CSV" iconProps={{ iconName: 'ExcelDocument' }} onClick={exportCsv} disabled={running} />}
           {result && <span className={styles.ccStamp}>Stand: {formatDate(result.checkedAt, true)}</span>}
         </div>
@@ -226,7 +254,7 @@ export const StorageAnalysisPanel: React.FC<IStorageAnalysisPanelProps> = props 
             </section>
 
             <section className={styles.saSection} data-sa-section="file">
-              <h3 className={styles.saHeading}><Icon iconName="Page" /> Datei – Anhänge und Dateispalten{fileBytes ? ` · ${formatBytes(fileBytes)}` : ''}</h3>
+              <h3 className={styles.saHeading}><Icon iconName="Page" /> Datei – Anhänge und Dateispalten{fileBytes ? ` · ${filesPartial ? 'mindestens ' : ''}${formatBytes(fileBytes)}` : ''}</h3>
               <table className={styles.saTable}>
                 <thead><tr><th>Quelle</th><th className={styles.saNum}>Dateien</th><th className={styles.saNum}>Größe</th></tr></thead>
                 <tbody>

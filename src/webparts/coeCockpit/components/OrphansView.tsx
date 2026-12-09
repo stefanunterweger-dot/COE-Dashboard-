@@ -5,13 +5,14 @@ import { DefaultButton, PrimaryButton } from '@fluentui/react/lib/Button';
 import { Dialog, DialogFooter, DialogType } from '@fluentui/react/lib/Dialog';
 import { TextField } from '@fluentui/react/lib/TextField';
 import { Dropdown, IDropdownOption } from '@fluentui/react/lib/Dropdown';
+import { ChoiceGroup } from '@fluentui/react/lib/ChoiceGroup';
 import { MessageBar, MessageBarType } from '@fluentui/react/lib/MessageBar';
 import { ProgressIndicator } from '@fluentui/react/lib/ProgressIndicator';
 import styles from './CoeCockpit.module.scss';
 import { Pill } from './Cells';
 import { IColumn, SortTable, Tile } from './CopilotCreditsView';
 import { IPickedPerson, PersonPicker } from './PersonPicker';
-import { ActionCode, deleteBlocked, hasOpenRequest, IActionItem, IActionRequest, isFlowOn, isQuarantined, resourceOf, solutionDeleteBlocked } from '../models/actions';
+import { ACTION_HINT, ActionCode, deleteBlocked, hasOpenRequest, IActionItem, IActionRequest, isFlowOn, isQuarantined, resourceOf, solutionDeleteBlocked } from '../models/actions';
 import { IOrphan, IOrphanData, loadOrphans } from '../models/orphans';
 import { ActionService } from '../services/ActionService';
 import { DataverseService } from '../services/DataverseService';
@@ -429,8 +430,11 @@ const BulkDialog: React.FC<{
   const [results, setResults] = React.useState<{ item: IOrphan; ok: boolean; skipped: boolean; text: string }[]>([]);
   const stopRef = React.useRef<boolean>(false);
 
-  // Plan beim Öffnen festhalten (das Protokoll ändert sich während des Durchlaufs)
-  const [plans] = React.useState(() => props.items.map(i => ({ item: i, plan: planFor(mode, i, props.deleteRequiresStop, props.openActions, props.purgeFlow) })));
+  /** Solutions: nur der Container (Standard) oder – mit Flow ab 1.5.0.0, ausdrücklich gewählt – samt ungenutzten Komponenten */
+  const [solPurge, setSolPurge] = React.useState<boolean>(false);
+  // Plan festhalten (das Protokoll ändert sich während des Durchlaufs) – neu nur, wenn die Lösch-Art der Solutions gewechselt wird
+  const plans = React.useMemo(() => props.items.map(i => ({ item: i, plan: planFor(mode, i, props.deleteRequiresStop, props.openActions, !!props.purgeFlow && solPurge) })),
+    [solPurge]);
   const todo = plans.filter(p => !!p.plan.code);
   const skipped = plans.filter(p => !p.plan.code);
   const count = (t: string): number => todo.filter(p => p.item.type === t).length;
@@ -527,7 +531,9 @@ const BulkDialog: React.FC<{
             <MessageBar messageBarType={mode === 'setowner' ? MessageBarType.warning : MessageBarType.severeWarning} isMultiline={true}>
               {mode === 'setowner' && <>Apps: Die neue Person wird Besitzer. Flows: Die neue Person wird Mitbesitzer (den Ersteller kann Power Automate nicht ändern).{' '}</>}
               {mode === 'disable' && <>{formatNumber(count('app'))} Apps kommen in Quarantäne (Benutzer können sie nicht mehr starten), {formatNumber(count('flow'))} Flows werden ausgeschaltet. Beides lässt sich jederzeit umkehren.{' '}</>}
-              {mode === 'delete' && <>{formatNumber(count('app'))} Apps und {formatNumber(count('flow'))} Flows werden im Tenant gelöscht, {formatNumber(count('solution'))} Solutions gehen als Lösch-Auftrag an den Flow (gelöscht wird nur der Solution-Container, die Komponenten bleiben). Das lässt sich nicht rückgängig machen.{' '}</>}
+              {mode === 'delete' && <>{formatNumber(count('app'))} Apps und {formatNumber(count('flow'))} Flows werden im Tenant gelöscht, {formatNumber(count('solution'))} Solutions gehen als Lösch-Auftrag an den Flow ({solPurge
+                ? 'samt ausgeschalteten Flows, Umgebungsvariablen und Verbindungsreferenzen, die nur diese Solution nutzt'
+                : 'gelöscht wird nur der Solution-Container, die Komponenten bleiben'}). Das lässt sich nicht rückgängig machen.{' '}</>}
               Ausgeführt wird direkt mit deinen Rechten; jede Aktion steht im Aktionsprotokoll.
             </MessageBar>
             {skipped.length > 0 && (
@@ -537,6 +543,19 @@ const BulkDialog: React.FC<{
                 {skipped.length > 8 && <div className={styles.muted}>… und {formatNumber(skipped.length - 8)} weitere</div>}
               </div>
             )}
+            {mode === 'delete' && props.purgeFlow && props.items.some(i => i.type === 'solution') && (
+              <ChoiceGroup
+                label="Solutions löschen"
+                selectedKey={solPurge ? 'purge' : 'container'}
+                onChange={(_e, o) => setSolPurge(!!o && o.key === 'purge')}
+                options={[
+                  { key: 'container', text: 'Nur die Solution (Komponenten bleiben im Environment)' },
+                  { key: 'purge', text: 'Samt ungenutzten Komponenten (Flow ab 1.5.0.0)' }
+                ]}
+                data-bulk-solmode="1"
+              />
+            )}
+            {mode === 'delete' && solPurge && <div className={styles.muted}>{ACTION_HINT.solpurgeflow}</div>}
             {mode === 'setowner' && <PersonPicker label="Neuer Besitzer" dataverse={props.dataverse} value={person} onChange={setPerson} />}
             <TextField label="Begründung" required={true} multiline={true} rows={2} value={reason} onChange={(_e, v) => setReason(v || '')} />
             {mode === 'delete' && (

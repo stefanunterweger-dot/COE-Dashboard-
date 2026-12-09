@@ -82,7 +82,7 @@ import { IKpiState, KpiFoldedBar, KpiStrip, useKpiFolded } from './KpiStrip';
 import { PendingRequestHint } from './PendingRequestHint';
 import { RecordPanel } from './RecordPanel';
 import { TableEditor } from './TableEditor';
-import { withMsAppsHidden } from '../models/msApps';
+import { withMsAppsHidden, isMsFilteredTable } from '../models/msApps';
 
 export interface ICoeCockpitProps {
   instanceId: string;
@@ -692,7 +692,10 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
   const storageKey = `coe-cockpit:${props.instanceId}:hidden`;
   const [hidden, setHidden] = React.useState<{ [tableKey: string]: string[] }>(() => readHidden(storageKey) || {});
 
-  const tablesSig = React.useMemo(() => JSON.stringify(tables), [tables]);
+  // Signatur aus den konfigurierten Tabellen: der Umschalter „Microsoft-Apps ausblenden“ soll nicht
+  // das ganze Cockpit neu laden, sondern nur die App-Tabelle (siehe keyFor / msKey).
+  const tablesSig = React.useMemo(() => JSON.stringify(props.tables), [props.tables]);
+  const msKey = `ms:${hideMsApps ? 1 : 0}`;
   const mainKey = `${service ? service.baseUrl : ''}|${tablesSig}|${reloadTick}|${maxRecords}`;
 
   // Default Environment ermitteln
@@ -723,7 +726,7 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
     () => (defaultEnv.status === 'ready' && defaultEnv.env
       ? buildDefaultEnvironmentTables(tables, defaultEnv.env, props.defaultEnvironmentDataverseUrl)
       : []),
-    [tablesSig, defaultEnv, props.defaultEnvironmentDataverseUrl]
+    [tablesSig, hideMsApps, defaultEnv, props.defaultEnvironmentDataverseUrl]
   );
   const defaultSig = React.useMemo(() => JSON.stringify(defaultTables), [defaultTables]);
   const devTables = React.useMemo(() => (props.showDevEnvironments ? [buildDevEnvTable()] : []), [props.showDevEnvironments]);
@@ -735,7 +738,7 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
   const recycleTables = React.useMemo(() => [buildDeletedFlowsTable()], []);
   const allTables = tables.concat(defaultTables).concat(devTables).concat(pipelineTables).concat(recycleTables);
   /** Tabellen für die Suche über alle Bereiche (ohne die gefilterten Kopien fürs Default Environment). */
-  const searchTables = React.useMemo(() => tables.concat(pipelineTables), [tablesSig, pipelineTables]);
+  const searchTables = React.useMemo(() => tables.concat(pipelineTables), [tablesSig, hideMsApps, pipelineTables]);
   const inDevView = props.showDevEnvironments && activeKey === DEV_ENV_KEY;
   const activeTable = allTables.filter(t => t.key === activeKey)[0];
   const inDefaultView = props.showDefaultEnvironment && isDefaultEnvKey(activeKey);
@@ -743,7 +746,8 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
   /** Ladeschlüssel je Tabelle – ändert sich, wenn Daten neu geladen werden müssen. */
   const keyFor = (t: ITableConfig): string => (isDefaultEnvKey(t.key)
     ? `${mainKey}|${defaultSig}`
-    : t.key === DEV_ENV_KEY ? `${mainKey}|${props.devEnvManagedField}` : mainKey);
+    : t.key === DEV_ENV_KEY ? `${mainKey}|${props.devEnvManagedField}`
+    : isMsFilteredTable(t) ? `${mainKey}|${msKey}` : mainKey);
 
   /** Dataverse-Service für eine beliebige Umgebungs-URL (z. B. das Environment einer Solution). */
   const serviceForUrl = (url: string): DataverseService => {
@@ -902,46 +906,68 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
     return () => { mountedRef.current = false; };
   }, []);
 
+  /** Zählt Gesamt- und Hervorhebungs-Kennzahl einer Tabelle (Hervorhebungsfilter der Reihe nach probieren). */
+  const countKpi = (t: ITableConfig, lk: string, isCancelled: () => boolean): void => {
+    if (!service) {
+      return;
+    }
+    setKpis(prev => ({ ...prev, [t.key]: { status: 'loading', loadKey: lk } }));
+    const highlightFilter = t.kpi && t.kpi.highlightFilter ? t.kpi.highlightFilter : undefined;
+    const svc = serviceFor(t) || service; // Tabellen mit eigener Umgebungs-URL dort zählen
+    const totalP = svc.getCountWithBase(t);
+    // Hervorhebung: Filter der Reihe nach probieren (Spaltentyp unterscheidet sich je nach CoE-Version)
+    const highlightFilters = highlightFilter ? [highlightFilter].concat((t.kpi && t.kpi.highlightFilterAlternatives) || []) : [];
+    const tryHighlight = (i: number): Promise<ICountResult | undefined> => (i >= highlightFilters.length
+      ? Promise.resolve(undefined)
+      : svc.getCountWithBase(t, highlightFilters[i]).catch(() => tryHighlight(i + 1)));
+    const highlightP: Promise<ICountResult | undefined> = tryHighlight(0);
+    Promise.all([totalP, highlightP]).then(
+      ([total, highlight]) => {
+        if (!isCancelled()) {
+          setKpis(prev => ({
+            ...prev,
+            [t.key]: {
+              status: 'ready', loadKey: lk,
+              total: total.value, totalAtLeast: total.atLeast,
+              highlight: highlight ? highlight.value : undefined, highlightAtLeast: highlight ? highlight.atLeast : undefined
+            }
+          }));
+        }
+      },
+      () => {
+        if (!isCancelled()) {
+          setKpis(prev => ({ ...prev, [t.key]: { status: 'error', loadKey: lk } }));
+        }
+      }
+    );
+  };
+
   // Kennzahlen laden
   React.useEffect(() => {
     if (!service || !showKpis) {
       return;
     }
     let cancelled = false;
-    const lk = mainKey;
-    tables.filter(t => t.showInKpis !== false && !!t.logicalName).forEach(t => {
-      setKpis(prev => ({ ...prev, [t.key]: { status: 'loading', loadKey: lk } }));
-      const highlightFilter = t.kpi && t.kpi.highlightFilter ? t.kpi.highlightFilter : undefined;
-      const svc = serviceFor(t) || service; // Tabellen mit eigener Umgebungs-URL dort zählen
-      const totalP = svc.getCountWithBase(t);
-      // Hervorhebung: Filter der Reihe nach probieren (Spaltentyp unterscheidet sich je nach CoE-Version)
-      const highlightFilters = highlightFilter ? [highlightFilter].concat((t.kpi && t.kpi.highlightFilterAlternatives) || []) : [];
-      const tryHighlight = (i: number): Promise<ICountResult | undefined> => (i >= highlightFilters.length
-        ? Promise.resolve(undefined)
-        : svc.getCountWithBase(t, highlightFilters[i]).catch(() => tryHighlight(i + 1)));
-      const highlightP: Promise<ICountResult | undefined> = tryHighlight(0);
-      Promise.all([totalP, highlightP]).then(
-        ([total, highlight]) => {
-          if (!cancelled) {
-            setKpis(prev => ({
-              ...prev,
-              [t.key]: {
-                status: 'ready', loadKey: lk,
-                total: total.value, totalAtLeast: total.atLeast,
-                highlight: highlight ? highlight.value : undefined, highlightAtLeast: highlight ? highlight.atLeast : undefined
-              }
-            }));
-          }
-        },
-        () => {
-          if (!cancelled) {
-            setKpis(prev => ({ ...prev, [t.key]: { status: 'error', loadKey: lk } }));
-          }
-        }
-      );
-    });
+    tables.filter(t => t.showInKpis !== false && !!t.logicalName)
+      .forEach(t => countKpi(t, isMsFilteredTable(t) ? `${mainKey}|${msKey}` : mainKey, () => cancelled));
     return () => { cancelled = true; };
   }, [service, mainKey, showKpis]);
+
+  // Umschalter „Microsoft-Apps ausblenden“: nur die Kennzahl der App-Tabelle neu zählen
+  const msToggleRef = React.useRef(msKey);
+  React.useEffect(() => {
+    if (msToggleRef.current === msKey) {
+      return;
+    }
+    msToggleRef.current = msKey;
+    if (!service || !showKpis) {
+      return;
+    }
+    let cancelled = false;
+    tables.filter(t => t.showInKpis !== false && isMsFilteredTable(t))
+      .forEach(t => countKpi(t, `${mainKey}|${msKey}`, () => cancelled));
+    return () => { cancelled = true; };
+  }, [msKey]);
 
   // Betroffene Developer-Environments vorab laden (Übersicht + Zähler im Reiter)
   React.useEffect(() => {
@@ -1891,7 +1917,7 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
       <OverviewView
         service={service}
         tables={tables}
-        reloadKey={mainKey}
+        reloadKey={`${mainKey}|${msKey}`}
         devAffected={devAffected}
         premium={props.showPremium2027 !== false ? { managedField: props.devEnvManagedField } : undefined}
         showDevEnvironments={props.showDevEnvironments}
@@ -1901,7 +1927,7 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
       />
     )
     : inSecurity && service
-      ? <SecurityView service={service} tables={tables} reloadKey={mainKey} onNavigate={navigate} onOpenRecord={openRecord} />
+      ? <SecurityView service={service} tables={tables} reloadKey={`${mainKey}|${msKey}`} onNavigate={navigate} onOpenRecord={openRecord} />
       : inTenant
         ? (
           <TenantSettingsView

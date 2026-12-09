@@ -74,7 +74,7 @@ function flowMail(subject: string, body: string): void {
 function solFailMail(item: Record<string, unknown>): void {
   if (item.Action === 'solpurgeflow') {
     // 1.5.0.0: E-Mail bei jedem Ergebnis
-    flowMail(`CoE Cockpit: Solution „${String(item.ResourceName || '')}“ – ${item.Status === 'Erledigt' ? 'gelöscht' : item.Status === 'Abgelehnt' ? 'nicht gelöscht' : 'teilweise bereinigt'}`,
+    flowMail(`CoE Cockpit: Solution „${String(item.ResourceName || '')}“ – ${item.Status === 'Erledigt' ? 'gelöscht' : item.Status === 'Abgelehnt' ? 'nicht gelöscht' : /^Nicht bereinigt/.test(String(item.Result || '')) ? 'nicht bereinigt' : 'teilweise bereinigt'}`,
       `Status: ${String(item.Status)}\nErgebnis: ${String(item.Result || '')}`);
     return;
   }

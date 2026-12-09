@@ -102,6 +102,9 @@ const FILE_SOURCES: { label: string; logical: string; set: string; sizeField: st
   { label: 'Datei- und Bildspalten', logical: 'fileattachment', set: 'fileattachments', sizeField: 'filesizeinbytes', nameField: 'filename' }
 ];
 
+/** Summe aller Aktivitätstypen – nicht in „Datensätze gesamt“ */
+export const ACTIVITY_SUM = 'activitypointer';
+
 const LOGICAL_RE = /^[a-z][a-z0-9_]{0,63}$/i;
 /** Namen je Abfrage (URL-Länge) */
 export const COUNT_BATCH = 40;
@@ -195,6 +198,7 @@ async function countAll(svc: DataverseService, names: string[], unknown: string[
 /** Summe der Dateigrößen per Aggregat (Dataverse rechnet nur bis 50.000 Einträge) */
 async function fileUsage(svc: DataverseService, src: typeof FILE_SOURCES[0], count: number | undefined): Promise<IFileUsage> {
   const usage: IFileUsage = { label: src.label, logical: src.logical, count };
+  // 0 Datensätze in der Tabelle heißt auch 0 Dateien
   if (count === 0) {
     usage.bytes = 0;
     return usage;
@@ -208,6 +212,10 @@ async function fileUsage(svc: DataverseService, src: typeof FILE_SOURCES[0], cou
       usage.count = row.n;
     }
   } catch (e) {
+    if (src.filter) {
+      // die Zählung umfasst die ganze Tabelle (bei Notizen auch reine Textnotizen) – keine Anzahl der Dateien
+      usage.count = undefined;
+    }
     if (isAccessError(e)) {
       usage.note = 'Keine Leseberechtigung.';
     } else if (/AggregateQueryRecordLimit|50000|50,000|aggregate/i.test(errText(e))) {
@@ -235,7 +243,8 @@ async function auditUsage(svc: DataverseService, counted: number | undefined, ou
       const res = await svc.raw<{ '@odata.count'?: number; '@Microsoft.Dynamics.CRM.totalrecordcountlimitexceeded'?: boolean }>('audits?$select=auditid&$count=true&$top=1');
       const n = Number(res['@odata.count']);
       if (isFinite(n)) {
-        out.audit = { count: n, atLeast: !!res['@Microsoft.Dynamics.CRM.totalrecordcountlimitexceeded'] };
+        // $count zählt höchstens 5.000 – bei 5.000 und mehr ist es eine Untergrenze
+        out.audit = { count: n, atLeast: !!res['@Microsoft.Dynamics.CRM.totalrecordcountlimitexceeded'] || n >= 5000 };
       }
     } catch (e) {
       out.auditNote = isAccessError(e) ? 'Überwachungsprotokoll nicht lesbar (Rolle fehlt).' : `Überwachungsprotokoll nicht lesbar (${errText(e)}).`;
@@ -309,7 +318,8 @@ export async function analyzeEnvironmentStorage(svc: DataverseService, onProgres
       hint: LOG_TABLES[l] || HINTS[l],
       custom: !!(d && d.IsCustomEntity)
     });
-    if (!LOG_TABLES[l]) {
+    // activitypointer ist die Summe aller Aktivitäten (E-Mail, Aufgabe …), die einzeln gezählt werden – nicht doppelt summieren
+    if (!LOG_TABLES[l] && l !== ACTIVITY_SUM) {
       out.totalRows += n;
     }
   });

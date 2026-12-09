@@ -192,6 +192,11 @@
                 "value": ""
               },
               {
+                "name": "SolWeg",
+                "type": "boolean",
+                "value": false
+              },
+              {
                 "name": "Sicherung",
                 "type": "string",
                 "value": ""
@@ -2566,7 +2571,7 @@
                       },
                       "expression": {
                         "equals": [
-                          "@and(equals(body('P_E_lesen')?['ismanaged'], false), lessOrEquals(ticks(coalesce(body('P_E_lesen')?['modifiedon'], utcNow())), ticks(outputs('P_Grenze'))))",
+                          "@and(and(equals(body('P_E_lesen')?['ismanaged'], false), lessOrEquals(ticks(coalesce(body('P_E_lesen')?['modifiedon'], utcNow())), ticks(outputs('P_Grenze')))), not(equals(body('P_E_lesen')?['type'], 100000005)))",
                           true
                         ]
                       },
@@ -2618,7 +2623,7 @@
                             "parameters": {
                               "organization": "@triggerOutputs()?['body/EnvironmentId']",
                               "entityName": "environmentvariablevalues",
-                              "$select": "environmentvariablevalueid,value",
+                              "$select": "environmentvariablevalueid,value,modifiedon",
                               "$filter": "@{concat('_environmentvariabledefinitionid_value eq ', items('P_EV'))}",
                               "$top": 50
                             },
@@ -2700,6 +2705,18 @@
                             ]
                           }
                         },
+                        "P_E_werte_neu": {
+                          "type": "Query",
+                          "inputs": {
+                            "from": "@coalesce(body('P_E_werte')?['value'], createArray())",
+                            "where": "@greater(ticks(coalesce(item()?['modifiedon'], utcNow())), ticks(outputs('P_Grenze')))"
+                          },
+                          "runAfter": {
+                            "P_E_werte_txt": [
+                              "Succeeded"
+                            ]
+                          }
+                        },
                         "P_E_abh": {
                           "type": "OpenApiConnection",
                           "inputs": {
@@ -2723,7 +2740,7 @@
                             }
                           },
                           "runAfter": {
-                            "P_E_werte_txt": [
+                            "P_E_werte_neu": [
                               "Succeeded"
                             ]
                           }
@@ -2764,9 +2781,19 @@
                                 ]
                               },
                               {
-                                "equals": [
-                                  "@length(body('P_E_werte_echt'))",
-                                  0
+                                "and": [
+                                  {
+                                    "equals": [
+                                      "@length(body('P_E_werte_echt'))",
+                                      0
+                                    ]
+                                  },
+                                  {
+                                    "equals": [
+                                      "@length(body('P_E_werte_neu'))",
+                                      0
+                                    ]
+                                  }
                                 ]
                               }
                             ]
@@ -2966,7 +2993,7 @@
                                 "type": "AppendToArrayVariable",
                                 "inputs": {
                                   "name": "Bleibt",
-                                  "value": "@concat(concat('Umgebungsvariable „', coalesce(body('P_E_lesen')?['schemaname'], items('P_EV')), '“'), ' (', if(greater(length(body('P_E_andere_echt')), 0), concat('auch in Solution „', coalesce(first(body('P_E_andere_echt'))?['solutionid']?['uniquename'], first(body('P_E_andere_echt'))?['_solutionid_value']), '“'), 'wird noch verwendet'), ')')"
+                                  "value": "@concat(concat('Umgebungsvariable „', coalesce(body('P_E_lesen')?['schemaname'], items('P_EV')), '“'), ' (', if(greater(length(body('P_E_andere_echt')), 0), concat('auch in Solution „', coalesce(first(body('P_E_andere_echt'))?['solutionid']?['uniquename'], first(body('P_E_andere_echt'))?['_solutionid_value']), '“'), if(greater(length(body('P_E_werte_neu')), 0), concat('Wert in den letzten ', string(parameters('CoE Cockpit – Mindestalter für Bereinigung (Monate) (coeck_PurgeMonths)')), ' Monaten geändert'), if(greater(length(body('P_E_werte_echt')), 0), 'Wert liegt auch in einer anderen Solution', 'wird noch verwendet'))), ')')"
                                 }
                               }
                             }
@@ -2979,7 +3006,7 @@
                             "type": "AppendToArrayVariable",
                             "inputs": {
                               "name": "Bleibt",
-                              "value": "@{concat(concat('Umgebungsvariable „', coalesce(body('P_E_lesen')?['schemaname'], items('P_EV')), '“'), ' (', if(equals(body('P_E_lesen')?['ismanaged'], false), concat('in den letzten ', string(parameters('CoE Cockpit – Mindestalter für Bereinigung (Monate) (coeck_PurgeMonths)')), ' Monaten geändert'), 'verwaltet'), ')')}"
+                              "value": "@{concat(concat('Umgebungsvariable „', coalesce(body('P_E_lesen')?['schemaname'], items('P_EV')), '“'), ' (', if(equals(body('P_E_lesen')?['type'], 100000005), 'Geheimnis (Azure Key Vault) – bitte von Hand prüfen und löschen', if(equals(body('P_E_lesen')?['ismanaged'], false), concat('in den letzten ', string(parameters('CoE Cockpit – Mindestalter für Bereinigung (Monate) (coeck_PurgeMonths)')), ' Monaten geändert'), 'verwaltet')), ')')}"
                             }
                           }
                         }
@@ -3535,6 +3562,78 @@
                         }
                       }
                     },
+                    "P_Sol_ok": {
+                      "type": "SetVariable",
+                      "inputs": {
+                        "name": "SolWeg",
+                        "value": true
+                      },
+                      "runAfter": {
+                        "P_Sol_loeschen": [
+                          "Succeeded"
+                        ]
+                      }
+                    },
+                    "P_Sol_nachlesen": {
+                      "type": "OpenApiConnection",
+                      "inputs": {
+                        "host": {
+                          "connectionName": "shared_commondataserviceforapps",
+                          "operationId": "GetItemWithOrganization",
+                          "apiId": "/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps"
+                        },
+                        "parameters": {
+                          "organization": "@triggerOutputs()?['body/EnvironmentId']",
+                          "entityName": "solutions",
+                          "recordId": "@triggerOutputs()?['body/ResourceId']",
+                          "$select": "solutionid"
+                        },
+                        "authentication": "@parameters('$authentication')"
+                      },
+                      "runAfter": {
+                        "P_Sol_loeschen": [
+                          "Failed",
+                          "TimedOut"
+                        ]
+                      }
+                    },
+                    "P_Sol_nachlesen_weg": {
+                      "type": "If",
+                      "runAfter": {
+                        "P_Sol_nachlesen": [
+                          "Failed",
+                          "TimedOut"
+                        ]
+                      },
+                      "expression": {
+                        "equals": [
+                          "@outputs('P_Sol_nachlesen')?['statusCode']",
+                          404
+                        ]
+                      },
+                      "actions": {
+                        "P_Sol_n_weg": {
+                          "type": "SetVariable",
+                          "inputs": {
+                            "name": "SolWeg",
+                            "value": true
+                          },
+                          "runAfter": {}
+                        }
+                      },
+                      "else": {
+                        "actions": {
+                          "P_Sol_n_halt": {
+                            "type": "SetVariable",
+                            "inputs": {
+                              "name": "Halt",
+                              "value": "@{concat('Die Solution selbst ließ sich nicht löschen: ', coalesce(body('P_Sol_loeschen')?['error']?['message'], body('P_Sol_loeschen')?['message'], actions('P_Sol_loeschen')?['error']?['message'], 'Aktion P_Sol_loeschen ist fehlgeschlagen.'))}"
+                            },
+                            "runAfter": {}
+                          }
+                        }
+                      }
+                    },
                     "P_Sol_loeschen_halt": {
                       "type": "SetVariable",
                       "inputs": {
@@ -3542,57 +3641,81 @@
                         "value": "@{concat('Die Solution selbst ließ sich nicht löschen: ', coalesce(body('P_Sol_loeschen')?['error']?['message'], body('P_Sol_loeschen')?['message'], actions('P_Sol_loeschen')?['error']?['message'], 'Aktion P_Sol_loeschen ist fehlgeschlagen.'))}"
                       },
                       "runAfter": {
-                        "P_Sol_loeschen": [
-                          "Failed",
-                          "TimedOut"
-                        ]
-                      }
-                    },
-                    "P_Ergebnis": {
-                      "type": "SetVariable",
-                      "inputs": {
-                        "name": "Ergebnis",
-                        "value": "@{concat('Die Solution wurde gelöscht.', concat(' Gelöscht: ', if(empty(variables('Geloescht')), 'keine Komponenten', join(variables('Geloescht'), '; ')), '. Bleibt: ', if(empty(variables('Bleibt')), 'nichts', join(variables('Bleibt'), '; ')), '.', if(empty(variables('Sicherung')), '', concat(' Sicherung der Umgebungsvariablen: ', variables('Sicherung')))), ' Verbindungen (Connections) selbst bleiben bestehen.')}"
-                      },
-                      "runAfter": {
-                        "P_Sol_loeschen": [
+                        "P_Sol_nachlesen": [
                           "Succeeded"
                         ]
                       }
                     },
-                    "P_CoE": {
-                      "type": "OpenApiConnection",
-                      "inputs": {
-                        "host": {
-                          "connectionName": "shared_commondataserviceforapps",
-                          "operationId": "UpdateRecord",
-                          "apiId": "/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps"
-                        },
-                        "parameters": {
-                          "entityName": "admin_solutions",
-                          "recordId": "@triggerOutputs()?['body/CoeRecordId']",
-                          "item/admin_solutiondeleted": true,
-                          "item/admin_solutiondeletedon": "@utcNow()"
-                        },
-                        "authentication": "@parameters('$authentication')"
-                      },
+                    "P_Sol_fertig": {
+                      "type": "If",
                       "runAfter": {
-                        "P_Ergebnis": [
-                          "Succeeded"
+                        "P_Sol_ok": [
+                          "Succeeded",
+                          "Skipped"
+                        ],
+                        "P_Sol_nachlesen_weg": [
+                          "Succeeded",
+                          "Skipped",
+                          "Failed"
+                        ],
+                        "P_Sol_loeschen_halt": [
+                          "Succeeded",
+                          "Skipped"
                         ]
-                      }
-                    },
-                    "P_CoE_Hinweis": {
-                      "type": "AppendToStringVariable",
-                      "inputs": {
-                        "name": "Hinweis",
-                        "value": " (CoE-Inventar nicht aktualisiert: @{coalesce(body('P_CoE')?['error']?['message'], body('P_CoE')?['message'], actions('P_CoE')?['error']?['message'], 'Aktion P_CoE ist fehlgeschlagen.')})"
                       },
-                      "runAfter": {
-                        "P_CoE": [
-                          "Failed",
-                          "TimedOut"
+                      "expression": {
+                        "equals": [
+                          "@variables('SolWeg')",
+                          true
                         ]
+                      },
+                      "actions": {
+                        "P_Ergebnis": {
+                          "type": "SetVariable",
+                          "inputs": {
+                            "name": "Ergebnis",
+                            "value": "@{concat('Die Solution wurde gelöscht.', concat(' Gelöscht: ', if(empty(variables('Geloescht')), 'keine Komponenten', join(variables('Geloescht'), '; ')), '. Bleibt: ', if(empty(variables('Bleibt')), 'nichts', join(variables('Bleibt'), '; ')), '.', if(empty(variables('Sicherung')), '', concat(' Sicherung der Umgebungsvariablen: ', variables('Sicherung')))), ' Verbindungen (Connections) selbst bleiben bestehen.')}"
+                          },
+                          "runAfter": {}
+                        },
+                        "P_CoE": {
+                          "type": "OpenApiConnection",
+                          "inputs": {
+                            "host": {
+                              "connectionName": "shared_commondataserviceforapps",
+                              "operationId": "UpdateRecord",
+                              "apiId": "/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps"
+                            },
+                            "parameters": {
+                              "entityName": "admin_solutions",
+                              "recordId": "@triggerOutputs()?['body/CoeRecordId']",
+                              "item/admin_solutiondeleted": true,
+                              "item/admin_solutiondeletedon": "@utcNow()"
+                            },
+                            "authentication": "@parameters('$authentication')"
+                          },
+                          "runAfter": {
+                            "P_Ergebnis": [
+                              "Succeeded"
+                            ]
+                          }
+                        },
+                        "P_CoE_Hinweis": {
+                          "type": "AppendToStringVariable",
+                          "inputs": {
+                            "name": "Hinweis",
+                            "value": " (CoE-Inventar nicht aktualisiert: @{coalesce(body('P_CoE')?['error']?['message'], body('P_CoE')?['message'], actions('P_CoE')?['error']?['message'], 'Aktion P_CoE ist fehlgeschlagen.')})"
+                          },
+                          "runAfter": {
+                            "P_CoE": [
+                              "Failed",
+                              "TimedOut"
+                            ]
+                          }
+                        }
+                      },
+                      "else": {
+                        "actions": {}
                       }
                     }
                   },
@@ -3634,7 +3757,7 @@
                   "type": "SetVariable",
                   "inputs": {
                     "name": "Fehler",
-                    "value": "@{concat('Teilweise bereinigt – angehalten: ', variables('Halt'), concat(' Gelöscht: ', if(empty(variables('Geloescht')), 'keine Komponenten', join(variables('Geloescht'), '; ')), '. Bleibt: ', if(empty(variables('Bleibt')), 'nichts', join(variables('Bleibt'), '; ')), '.', if(empty(variables('Sicherung')), '', concat(' Sicherung der Umgebungsvariablen: ', variables('Sicherung')))), ' Die Solution selbst wurde nicht gelöscht – der Auftrag kann neu angefordert werden (geprüft wird dann der aktuelle Stand).')}}"
+                    "value": "@{concat(if(empty(variables('Geloescht')), 'Nicht bereinigt – es wurde nichts gelöscht. Angehalten: ', 'Teilweise bereinigt – angehalten: '), variables('Halt'), concat(' Gelöscht: ', if(empty(variables('Geloescht')), 'keine Komponenten', join(variables('Geloescht'), '; ')), '. Bleibt: ', if(empty(variables('Bleibt')), 'nichts', join(variables('Bleibt'), '; ')), '.', if(empty(variables('Sicherung')), '', concat(' Sicherung der Umgebungsvariablen: ', variables('Sicherung')))), ' Die Solution selbst wurde nicht gelöscht – der Auftrag kann neu angefordert werden (geprüft wird dann der aktuelle Stand).')}}"
                   }
                 }
               },
@@ -3798,8 +3921,8 @@
                 },
                 "parameters": {
                   "emailMessage/To": "@triggerOutputs()?['body/Author/Email']",
-                  "emailMessage/Subject": "@{concat('CoE Cockpit: Solution „', triggerOutputs()?['body/ResourceName'], '“ – ', if(equals(if(not(empty(variables('Abgelehnt'))), 'Abgelehnt', if(not(empty(variables('Fehler'))), 'Fehler', if(empty(variables('Ergebnis')), 'Fehler', 'Erledigt'))), 'Erledigt'), 'gelöscht', if(equals(if(not(empty(variables('Abgelehnt'))), 'Abgelehnt', if(not(empty(variables('Fehler'))), 'Fehler', if(empty(variables('Ergebnis')), 'Fehler', 'Erledigt'))), 'Abgelehnt'), 'nicht gelöscht', 'teilweise bereinigt')))}",
-                  "emailMessage/Body": "<div style=\"font-family:Segoe UI,Arial,sans-serif;font-size:14px\"><p>Hallo @{replace(replace(replace(replace(coalesce(triggerOutputs()?['body/Author/DisplayName'], ''), '&', '&amp;'), '<', '&lt;'), '>', '&gt;'), decodeUriComponent('%0A'), '<br>')},</p><p>dein Auftrag <b>„Solution samt ungenutzten Komponenten löschen“</b>: Die Solution <b>„@{replace(replace(replace(replace(coalesce(triggerOutputs()?['body/ResourceName'], ''), '&', '&amp;'), '<', '&lt;'), '>', '&gt;'), decodeUriComponent('%0A'), '<br>')}“</b> @{if(equals(if(not(empty(variables('Abgelehnt'))), 'Abgelehnt', if(not(empty(variables('Fehler'))), 'Fehler', if(empty(variables('Ergebnis')), 'Fehler', 'Erledigt'))), 'Erledigt'), 'wurde gelöscht', if(equals(if(not(empty(variables('Abgelehnt'))), 'Abgelehnt', if(not(empty(variables('Fehler'))), 'Fehler', if(empty(variables('Ergebnis')), 'Fehler', 'Erledigt'))), 'Abgelehnt'), 'wurde nicht gelöscht', 'wurde nur teilweise bereinigt – die Solution selbst besteht noch'))}.</p><p><b>Status:</b> @{if(not(empty(variables('Abgelehnt'))), 'Abgelehnt', if(not(empty(variables('Fehler'))), 'Fehler', if(empty(variables('Ergebnis')), 'Fehler', 'Erledigt')))}<br><b>Ergebnis:</b> @{replace(replace(replace(replace(coalesce(if(not(empty(variables('Abgelehnt'))), variables('Abgelehnt'), if(not(empty(variables('Fehler'))), variables('Fehler'), if(empty(variables('Ergebnis')), 'Unerwarteter Fehler im Flow – Details im Ausführungsverlauf von „CoE Cockpit | Aktion ausführen“.', concat(variables('Ergebnis'), variables('Hinweis'))))), ''), '&', '&amp;'), '<', '&lt;'), '>', '&gt;'), decodeUriComponent('%0A'), '<br>')}</p><p><b>Environment:</b> @{replace(replace(replace(replace(coalesce(triggerOutputs()?['body/EnvironmentId'], ''), '&', '&amp;'), '<', '&lt;'), '>', '&gt;'), decodeUriComponent('%0A'), '<br>')}<br><b>Auftrag vom:</b> @{convertFromUtc(triggerOutputs()?['body/Created'], 'W. Europe Standard Time', 'dd.MM.yyyy HH:mm')}<br><b>Begründung:</b> @{replace(replace(replace(replace(coalesce(triggerOutputs()?['body/Reason'], ''), '&', '&amp;'), '<', '&lt;'), '>', '&gt;'), decodeUriComponent('%0A'), '<br>')}</p><p style=\"color:#605e5c;font-size:12px\">Automatische Nachricht des Flows „CoE Cockpit | Aktion ausführen“ (Liste „CoE Cockpit Aktionen“, Eintrag @{triggerOutputs()?['body/ID']}).</p></div>",
+                  "emailMessage/Subject": "@{concat('CoE Cockpit: Solution „', triggerOutputs()?['body/ResourceName'], '“ – ', if(equals(if(not(empty(variables('Abgelehnt'))), 'Abgelehnt', if(not(empty(variables('Fehler'))), 'Fehler', if(empty(variables('Ergebnis')), 'Fehler', 'Erledigt'))), 'Erledigt'), 'gelöscht', if(equals(if(not(empty(variables('Abgelehnt'))), 'Abgelehnt', if(not(empty(variables('Fehler'))), 'Fehler', if(empty(variables('Ergebnis')), 'Fehler', 'Erledigt'))), 'Abgelehnt'), 'nicht gelöscht', if(empty(variables('Geloescht')), 'nicht bereinigt', 'teilweise bereinigt'))))}",
+                  "emailMessage/Body": "<div style=\"font-family:Segoe UI,Arial,sans-serif;font-size:14px\"><p>Hallo @{replace(replace(replace(replace(coalesce(triggerOutputs()?['body/Author/DisplayName'], ''), '&', '&amp;'), '<', '&lt;'), '>', '&gt;'), decodeUriComponent('%0A'), '<br>')},</p><p>dein Auftrag <b>„Solution samt ungenutzten Komponenten löschen“</b>: Die Solution <b>„@{replace(replace(replace(replace(coalesce(triggerOutputs()?['body/ResourceName'], ''), '&', '&amp;'), '<', '&lt;'), '>', '&gt;'), decodeUriComponent('%0A'), '<br>')}“</b> @{if(equals(if(not(empty(variables('Abgelehnt'))), 'Abgelehnt', if(not(empty(variables('Fehler'))), 'Fehler', if(empty(variables('Ergebnis')), 'Fehler', 'Erledigt'))), 'Erledigt'), 'wurde gelöscht', if(equals(if(not(empty(variables('Abgelehnt'))), 'Abgelehnt', if(not(empty(variables('Fehler'))), 'Fehler', if(empty(variables('Ergebnis')), 'Fehler', 'Erledigt'))), 'Abgelehnt'), 'wurde nicht gelöscht', if(empty(variables('Geloescht')), 'wurde nicht gelöscht – es wurde nichts gelöscht', 'wurde nur teilweise bereinigt – die Solution selbst besteht noch')))}.</p><p><b>Status:</b> @{if(not(empty(variables('Abgelehnt'))), 'Abgelehnt', if(not(empty(variables('Fehler'))), 'Fehler', if(empty(variables('Ergebnis')), 'Fehler', 'Erledigt')))}<br><b>Ergebnis:</b> @{replace(replace(replace(replace(coalesce(if(not(empty(variables('Abgelehnt'))), variables('Abgelehnt'), if(not(empty(variables('Fehler'))), variables('Fehler'), if(empty(variables('Ergebnis')), 'Unerwarteter Fehler im Flow – Details im Ausführungsverlauf von „CoE Cockpit | Aktion ausführen“.', concat(variables('Ergebnis'), variables('Hinweis'))))), ''), '&', '&amp;'), '<', '&lt;'), '>', '&gt;'), decodeUriComponent('%0A'), '<br>')}</p><p><b>Environment:</b> @{replace(replace(replace(replace(coalesce(triggerOutputs()?['body/EnvironmentId'], ''), '&', '&amp;'), '<', '&lt;'), '>', '&gt;'), decodeUriComponent('%0A'), '<br>')}<br><b>Auftrag vom:</b> @{convertFromUtc(triggerOutputs()?['body/Created'], 'W. Europe Standard Time', 'dd.MM.yyyy HH:mm')}<br><b>Begründung:</b> @{replace(replace(replace(replace(coalesce(triggerOutputs()?['body/Reason'], ''), '&', '&amp;'), '<', '&lt;'), '>', '&gt;'), decodeUriComponent('%0A'), '<br>')}</p><p style=\"color:#605e5c;font-size:12px\">Automatische Nachricht des Flows „CoE Cockpit | Aktion ausführen“ (Liste „CoE Cockpit Aktionen“, Eintrag @{triggerOutputs()?['body/ID']}).</p></div>",
                   "emailMessage/Importance": "Normal"
                 },
                 "authentication": "@parameters('$authentication')"

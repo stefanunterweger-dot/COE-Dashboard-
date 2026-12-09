@@ -418,7 +418,7 @@ def stop(name, text_expr, run_after):
 
 
 def purge_item(p, loop, entity, pk, select, label, ok_cond, kept_reason, record_keep, dep_extra='', extras=None, extra_cond=None,
-               pre_delete=None):
+               pre_delete=None, keep_why="'wird noch verwendet'"):
     """
     Eine Komponente prüfen und ggf. löschen (in einer Schleife „loop“, nacheinander). Unmittelbar vor dem Löschen wird neu gelesen:
     unverändert (ok_cond), in keiner anderen Solution (außer Default/Active/Basic), keine Abhängigkeit (Tabelle dependencies) –
@@ -476,7 +476,7 @@ def purge_item(p, loop, entity, pk, select, label, ok_cond, kept_reason, record_
                                 {f'{p}_nachlesen': ['Succeeded']})
     keep_used = (f"concat({lbl}, ' (', if(greater(length(body('{p}_andere_echt')), 0), concat('auch in Solution „', "
                  f"coalesce(first(body('{p}_andere_echt'))?['solutionid']?['uniquename'], first(body('{p}_andere_echt'))?['_solutionid_value']), '“'), "
-                 f"'wird noch verwendet'), ')')")
+                 f"{keep_why}), ')')")
     checks[f'{p}_frei'] = {
         'type': 'If', 'runAfter': {f'{p}_abh': ['Succeeded']}, 'expression': free, 'actions': dele,
         'else': {'actions': {f'{p}_bleibt': append_arr('Bleibt', f"@{keep_used}")} if record_keep else {}}
@@ -617,10 +617,14 @@ def purge_block():
     ev_label = "concat('Umgebungsvariable „', coalesce(§B?['schemaname'], §ID), '“')"
     plain_ok = f"and(equals(§B?['ismanaged'], false), lessOrEquals(ticks(coalesce(§B?['modifiedon'], utcNow())), ticks({cut})))"
     plain_kept = f"if(equals(§B?['ismanaged'], false), concat('in den letzten ', {months}, ' Monaten geändert'), 'verwaltet')"
+    # Geheimnisse (Azure Key Vault) bleiben immer: die Sicherung enthielte den Verweis nicht – bitte von Hand prüfen
+    ev_ok = f"and({plain_ok}, not(equals(§B?['type'], {SECRET_TYPE})))"
+    ev_kept = (f"if(equals(§B?['type'], {SECRET_TYPE}), 'Geheimnis (Azure Key Vault) – bitte von Hand prüfen und löschen', "
+               f"if(equals(§B?['ismanaged'], false), concat('in den letzten ', {months}, ' Monaten geändert'), 'verwaltet'))")
     rid_ev = "items('P_EV')"
     ev_extras = {
         # alle Werte dieser Definition: keiner darf (außer in Default/Active) in einer anderen Solution liegen – sonst bleibt die Definition
-        'P_E_werte': dv_list('environmentvariablevalues', 'environmentvariablevalueid,value',
+        'P_E_werte': dv_list('environmentvariablevalues', 'environmentvariablevalueid,value,modifiedon',
                              f"@{{concat('_environmentvariabledefinitionid_value eq ', {rid_ev})}}", 50),
         'P_E_werte_ids': {'type': 'Select', 'inputs': {'from': "@coalesce(body('P_E_werte')?['value'], createArray())",
                                                          'select': "@concat('objectid eq ', item()?['environmentvariablevalueid'])"}},
@@ -631,7 +635,12 @@ def purge_block():
         'P_E_werte_echt': not_neutral('P_E_werte_andere'),
         'P_E_werte_txt': {'type': 'Select', 'inputs': {'from': "@coalesce(body('P_E_werte')?['value'], createArray())",
                                                          'select': "@coalesce(item()?['value'], '')"}},
+        # ein Wert, der in den letzten X Monaten gesetzt bzw. geändert wurde, zeigt Nutzung – dann bleibt die Variable
+        'P_E_werte_neu': {'type': 'Query', 'inputs': {'from': "@coalesce(body('P_E_werte')?['value'], createArray())",
+                                                        'where': f"@greater(ticks(coalesce(item()?['modifiedon'], utcNow())), ticks({cut}))"}},
     }
+    ev_keep_why = (f"if(greater(length(body('P_E_werte_neu')), 0), concat('Wert in den letzten ', {months}, ' Monaten geändert'), "
+                   "if(greater(length(body('P_E_werte_echt')), 0), 'Wert liegt auch in einer anderen Solution', 'wird noch verwendet'))")
     ev_backup_entry = (f"@{{concat(body('P_E_lesen')?['schemaname'], ' – Standard: ', if(equals(body('P_E_lesen')?['type'], {SECRET_TYPE}), '(Geheimnis)', "
                        "coalesce(body('P_E_lesen')?['defaultvalue'], '–')), '; aktueller Wert: ', if(equals(body('P_E_lesen')?['type'], "
                        f"{SECRET_TYPE}), '(Geheimnis)', if(empty(body('P_E_werte_txt')), '–', join(body('P_E_werte_txt'), ' | '))), ' ¦ ')}}")
@@ -643,8 +652,9 @@ def purge_block():
     }
     acts['P_EV'] = loop('P_EV', "@if(outputs('P_Rest_frei'), variables('EVIDs'), createArray())",
                         {'P_E': purge_item('P_E', 'P_EV', 'environmentvariabledefinitions', 'environmentvariabledefinitionid', ev_sel, ev_label,
-                                           plain_ok, plain_kept, True, ", ' and dependentcomponenttype ne 381'", ev_extras,
-                                           {'equals': ["@length(body('P_E_werte_echt'))", 0]}, ev_pre)},
+                                           ev_ok, ev_kept, True, ", ' and dependentcomponenttype ne 381'", ev_extras,
+                                           {'and': [{'equals': ["@length(body('P_E_werte_echt'))", 0]},
+                                                    {'equals': ["@length(body('P_E_werte_neu'))", 0]}]}, ev_pre, ev_keep_why)},
                         {'P_Rest_frei': ['Succeeded']})
     cr_sel = 'connectionreferenceid,connectionreferencelogicalname,connectionreferencedisplayname,ismanaged,modifiedon'
     cr_label = "concat('Verbindungsreferenz „', coalesce(§B?['connectionreferencedisplayname'], §B?['connectionreferencelogicalname'], §ID), '“')"
@@ -677,13 +687,32 @@ def purge_block():
                 'actions': {
                     'P_Sol_loeschen': op('dv', 'DeleteRecordWithOrganization', {'organization': ORG, 'entityName': 'solutions', 'recordId': f"@{RID_X}"},
                                          retry=True),
+                    'P_Sol_ok': set_var('SolWeg', True, {'P_Sol_loeschen': ['Succeeded']}),
+                    # „nicht gefunden“ beim Löschen (z. B. nach einer Wiederholung) → neu lesen: 404 = die Solution ist gelöscht
+                    'P_Sol_nachlesen': dv_get('solutions', f"@{RID_X}", 'solutionid', None, {'P_Sol_loeschen': ['Failed', 'TimedOut']}, retry=False),
+                    'P_Sol_nachlesen_weg': {
+                        'type': 'If', 'runAfter': {'P_Sol_nachlesen': ['Failed', 'TimedOut']},
+                        'expression': {'equals': ["@outputs('P_Sol_nachlesen')?['statusCode']", 404]},
+                        'actions': {'P_Sol_n_weg': set_var('SolWeg', True, {})},
+                        'else': {'actions': {'P_Sol_n_halt': stop('P_Sol_n_halt', "concat('Die Solution selbst ließ sich nicht löschen: ', "
+                                                                  + err_of('P_Sol_loeschen')[2:-1] + ")", {})}}
+                    },
                     'P_Sol_loeschen_halt': stop('P_Sol_loeschen_halt', "concat('Die Solution selbst ließ sich nicht löschen: ', "
-                                                + err_of('P_Sol_loeschen')[2:-1] + ")", {'P_Sol_loeschen': ['Failed', 'TimedOut']}),
-                    'P_Ergebnis': set_var('Ergebnis', f"@{{concat('Die Solution wurde gelöscht.', {summary}, ' Verbindungen (Connections) selbst bleiben bestehen.')}}",
-                                          {'P_Sol_loeschen': ['Succeeded']}),
-                    'P_CoE': op('dv', 'UpdateRecord', {'entityName': 'admin_solutions', 'recordId': COEID, 'item/admin_solutiondeleted': True,
-                                                       'item/admin_solutiondeletedon': '@utcNow()'}, {'P_Ergebnis': ['Succeeded']}),
-                    'P_CoE_Hinweis': append_var('Hinweis', ' (CoE-Inventar nicht aktualisiert: ' + err_of('P_CoE') + ')', {'P_CoE': ['Failed', 'TimedOut']})
+                                                + err_of('P_Sol_loeschen')[2:-1] + ")", {'P_Sol_nachlesen': ['Succeeded']}),
+                    'P_Sol_fertig': {
+                        'type': 'If',
+                        'runAfter': {'P_Sol_ok': ['Succeeded', 'Skipped'], 'P_Sol_nachlesen_weg': ['Succeeded', 'Skipped', 'Failed'],
+                                     'P_Sol_loeschen_halt': ['Succeeded', 'Skipped']},
+                        'expression': {'equals': ["@variables('SolWeg')", True]},
+                        'actions': {
+                            'P_Ergebnis': set_var('Ergebnis', f"@{{concat('Die Solution wurde gelöscht.', {summary}, ' Verbindungen (Connections) selbst bleiben bestehen.')}}",
+                                                  {}),
+                            'P_CoE': op('dv', 'UpdateRecord', {'entityName': 'admin_solutions', 'recordId': COEID, 'item/admin_solutiondeleted': True,
+                                                               'item/admin_solutiondeletedon': '@utcNow()'}, {'P_Ergebnis': ['Succeeded']}),
+                            'P_CoE_Hinweis': append_var('Hinweis', ' (CoE-Inventar nicht aktualisiert: ' + err_of('P_CoE') + ')', {'P_CoE': ['Failed', 'TimedOut']})
+                        },
+                        'else': {'actions': {}}
+                    }
                 },
                 'else': {'actions': {'P_Sol_geaendert': stop('P_Sol_geaendert', "'Die Solution ist inzwischen verwaltet bzw. ein Patch.'", {})}}
             }
@@ -693,7 +722,8 @@ def purge_block():
     acts['P_Abschluss'] = {
         'type': 'If', 'runAfter': {'P_Container': ['Succeeded', 'Failed', 'TimedOut']},
         'expression': {'equals': ["@empty(variables('Halt'))", False]},
-        'actions': {'P_Fehlertext': set_var('Fehler', f"@{{concat('Teilweise bereinigt – angehalten: ', variables('Halt'), {summary}, "
+        'actions': {'P_Fehlertext': set_var('Fehler', f"@{{concat(if(empty(variables('Geloescht')), 'Nicht bereinigt – es wurde nichts gelöscht. Angehalten: ', "
+                                                      f"'Teilweise bereinigt – angehalten: '), variables('Halt'), {summary}, "
                                                       "' Die Solution selbst wurde nicht gelöscht – der Auftrag kann neu angefordert werden (geprüft wird dann der aktuelle Stand).')}}")},
         'else': {'actions': {}}
     }
@@ -713,7 +743,8 @@ def case_solpurgeflow():
 def purge_mail(name, status_expr, text_expr, run_after):
     """„Solution samt ungenutzten Komponenten löschen“: E-Mail mit dem Ergebnis an die anfragende Person – bei jedem Ausgang."""
     head = (f"if(equals({status_expr}, 'Erledigt'), 'wurde gelöscht', if(equals({status_expr}, 'Abgelehnt'), 'wurde nicht gelöscht', "
-            "'wurde nur teilweise bereinigt – die Solution selbst besteht noch'))")
+            "if(empty(variables('Geloescht')), 'wurde nicht gelöscht – es wurde nichts gelöscht', "
+            "'wurde nur teilweise bereinigt – die Solution selbst besteht noch')))")
     body = (MAIL_HEAD
             + "<p>Hallo @{" + html("triggerOutputs()?['body/Author/DisplayName']") + "},</p>"
             + "<p>dein Auftrag <b>„Solution samt ungenutzten Komponenten löschen“</b>: Die Solution <b>„@{" + html("triggerOutputs()?['body/ResourceName']")
@@ -726,7 +757,7 @@ def purge_mail(name, status_expr, text_expr, run_after):
     err = err_of(f'{name}_senden')[2:-1]
     note = (f"@string(addProperty(json('{{}}'), 'Result', concat({text_expr}, ' (E-Mail an ', {AUTHOR_MAIL}, ' nicht gesendet: ', {err}, ')')))")
     subj = (f"@{{concat('CoE Cockpit: Solution „', triggerOutputs()?['body/ResourceName'], '“ – ', if(equals({status_expr}, 'Erledigt'), 'gelöscht', "
-            f"if(equals({status_expr}, 'Abgelehnt'), 'nicht gelöscht', 'teilweise bereinigt')))}}")
+            f"if(equals({status_expr}, 'Abgelehnt'), 'nicht gelöscht', if(empty(variables('Geloescht')), 'nicht bereinigt', 'teilweise bereinigt'))))}}")
     return {
         'type': 'If', 'runAfter': run_after,
         'expression': {'and': [{'equals': [ACTION, 'solpurgeflow']}, {'equals': [f'@empty({AUTHOR_MAIL})', False]}]},
@@ -895,7 +926,7 @@ def definition():
         'Hinweis_init': {'type': 'InitializeVariable', 'inputs': {'variables': [{'name': 'Hinweis', 'type': 'string', 'value': ''}]}, 'runAfter': {'Abgelehnt_init': ['Succeeded']}},
         'Bereinigung_init': {'type': 'InitializeVariable', 'runAfter': {'Hinweis_init': ['Succeeded']}, 'inputs': {'variables': [
             {'name': 'Purge', 'type': 'boolean', 'value': False}, {'name': 'Bereit', 'type': 'boolean', 'value': False},
-            {'name': 'Halt', 'type': 'string', 'value': ''}, {'name': 'Sicherung', 'type': 'string', 'value': ''},
+            {'name': 'Halt', 'type': 'string', 'value': ''}, {'name': 'SolWeg', 'type': 'boolean', 'value': False}, {'name': 'Sicherung', 'type': 'string', 'value': ''},
             {'name': 'Geloescht', 'type': 'array', 'value': []}, {'name': 'GeloeschtIds', 'type': 'array', 'value': []},
             {'name': 'Bleibt', 'type': 'array', 'value': []}, {'name': 'FlowIDs', 'type': 'array', 'value': []},
             {'name': 'EVIDs', 'type': 'array', 'value': []}, {'name': 'CRIDs', 'type': 'array', 'value': []},

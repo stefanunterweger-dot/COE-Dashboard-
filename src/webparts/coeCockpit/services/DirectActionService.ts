@@ -170,10 +170,16 @@ function creditsError(e: unknown): DirectActionError {
     return new DirectActionError('rejected', '„Aus der verfügbaren Tenant-Kapazität ziehen“ ist für dieses Environment durch eine Regel seiner Umgebungsgruppe festgelegt '
       + 'und lässt sich hier nicht ändern (Power Platform Admin Center → Umgebungsgruppen).', detail);
   }
+  if (err.kind === 'forbidden') {
+    return err;
+  }
+  if (e instanceof PpApiError && (e.kind === 'throttled' || e.status === 429 || e.status === 503)) {
+    return new DirectActionError('failed', 'Die Power Platform API drosselt gerade – nichts geändert, bitte später erneut versuchen.', detail);
+  }
   if (err.kind === 'notFound') {
     return new DirectActionError('failed', `Die Power Platform API hat die Zuweisung nicht gefunden bzw. nicht angenommen${detail ? `: ${detail}` : '.'}`, detail);
   }
-  if (/insufficient|exceed|not enough|available capacity|capacity.*(exceed|insufficient)/i.test(detail)) {
+  if (e instanceof PpApiError && (e.status === 400 || e.status === 409) && /insufficient|exceed|not enough|available capacity|capacity.*(exceed|insufficient)/i.test(detail)) {
     return new DirectActionError('rejected', `Microsoft lehnt die Menge ab – nicht genug freie Copilot-Credits im Tenant. Meldung: ${detail}`, detail);
   }
   return err;

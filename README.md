@@ -439,12 +439,14 @@ nichts gelöscht). Dann erscheint sie im Panel einer Solution neben „Solution 
   deaktiviert**, Solution seit der Frist unverändert (neue Umgebungsvariable **„CoE Cockpit – Mindestalter für Bereinigung (Monate)“**
   `coeck_PurgeMonths`, Standard 8, mindestens 3), höchstens 300 Komponenten.
 - **Gelöscht wird nur, was ausschließlich diese Solution nutzt:** ausgeschaltete Cloud-Flows, Umgebungsvariablen (Standard- und aktueller Wert werden
-  vorher im Ergebnis des Auftrags gesichert, Geheimnisse nur als „(Geheimnis)“) und Verbindungsreferenzen – jeweils nur, wenn sie in keiner anderen
-  Solution stecken, nichts von ihnen abhängt und sie seit der Frist unverändert sind. Danach die Solution selbst, sofern sie keine anderen
+  vorher im Ergebnis des Auftrags gesichert) und Verbindungsreferenzen – jeweils nur, wenn sie in keiner anderen Solution stecken, nichts von ihnen
+  abhängt und sie seit der Frist unverändert sind. Bei Umgebungsvariablen zählt auch der **aktuelle Wert**: wurde er innerhalb der Frist gesetzt
+  oder geändert, bleibt die Variable. Variablen vom Typ **„Geheimnis“ (Azure Key Vault) bleiben immer** – bitte von Hand prüfen. Danach die Solution selbst, sofern sie keine anderen
   Komponenten (Apps, Tabellen …) mehr enthält – sonst bleibt sie stehen und das Ergebnis nennt, was übrig ist.
-- **Anhalten statt raten:** Scheitert eine Prüfung oder ein Löschen, hält der Flow an („Fehler – Teilweise bereinigt – angehalten: …“) und löscht
-  nichts weiter.
-- **E-Mail bei jedem Ergebnis** an die anfragende Person (gelöscht, nicht gelöscht, teilweise bereinigt).
+- **Anhalten statt raten:** Scheitert eine Prüfung oder ein Löschen, hält der Flow an („Fehler – Teilweise bereinigt – angehalten: …“ bzw.
+  „Nicht bereinigt – es wurde nichts gelöscht …“) und löscht nichts weiter. Meldet das Löschen der Solution einen Fehler, liest der Flow sie neu:
+  ist sie nicht mehr da, gilt sie als gelöscht.
+- **E-Mail bei jedem Ergebnis** an die anfragende Person (gelöscht, nicht gelöscht, nicht bereinigt, teilweise bereinigt).
 
 **Update auf 1.5.0.0:** ZIP importieren, beim Import den Wert für `coeck_PurgeMonths` prüfen (Standard 8), danach im Webpart „Flow ab 1.5.0.0
 installiert“ einschalten. Zurück auf 1.4.0.0: Einstellung wieder ausschalten.
