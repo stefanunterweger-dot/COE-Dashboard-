@@ -38,7 +38,7 @@ import zipfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 # Aufträge, die älter sind, führt der Flow nicht mehr aus (das Cockpit gibt die Ressource nach 30 Minuten wieder frei – hasOpenRequest)
 MAX_AGE_MINUTES = 30
-VERSION = '1.4.0.0'
+VERSION = '1.5.0.0'
 SOLUTION = 'CoECockpitAktionen'
 FLOW_ID = '7c0c0c4a-3b1e-4f6a-9d2e-5a1b2c3d4e01'
 FLOW_NAME = 'CoE Cockpit | Aktion ausführen'
@@ -50,18 +50,23 @@ ENV_VARS = [
      'URL der SharePoint-Website, auf der das CoE Cockpit eingebunden ist und die Liste „CoE Cockpit Aktionen“ liegt, z. B. https://contoso.sharepoint.com/sites/powerplatform', None),
     ('coeck_ActionListName', 'CoE Cockpit – Name der Aktionsliste',
      'Titel oder ID der SharePoint-Liste mit den Aufträgen (Standard: CoE Cockpit Aktionen).', 'CoE Cockpit Aktionen'),
+    ('coeck_PurgeMonths', 'CoE Cockpit – Mindestalter für Bereinigung (Monate)',
+     'Nur für „Solution samt ungenutzten Komponenten löschen“ (ab 1.5.0.0): Solution und Komponenten müssen seit mindestens so vielen Monaten '
+     'unverändert sein (mindestens 3; Standard 8 – wie „Inaktiv seit“ in den Webpart-Einstellungen).', '8'),
     ('coeck_AdminGroupName', 'CoE Cockpit – SharePoint-Gruppe',
      'Nur Aufträge von Mitgliedern dieser SharePoint-Gruppe werden ausgeführt (dieselbe Gruppe wie in den Webpart-Eigenschaften, Standard: CoE Cockpit Admins).', 'CoE Cockpit Admins'),
 ]
 P_SITE = "@parameters('CoE Cockpit – SharePoint-Website (coeck_CockpitSiteUrl)')"
 P_LIST = "parameters('CoE Cockpit – Name der Aktionsliste (coeck_ActionListName)')"
 P_GROUP = "parameters('CoE Cockpit – SharePoint-Gruppe (coeck_AdminGroupName)')"
+P_MONTHS = "parameters('CoE Cockpit – Mindestalter für Bereinigung (Monate) (coeck_PurgeMonths)')"
 
 # ---------- Verbindungsreferenzen ----------
 CONN = {
     'sp': ('shared_sharepointonline', 'coeck_SharePoint', 'CoE Cockpit – SharePoint', 'Liest Aufträge aus der Liste „CoE Cockpit Aktionen“ und schreibt das Ergebnis zurück.'),
     'dv': ('shared_commondataserviceforapps', 'coeck_Dataverse', 'CoE Cockpit – Dataverse',
-           'Löscht Solutions im Ziel-Environment (Dienstkonto mit System Administrator dort) und aktualisiert das CoE-Inventar.'),
+           'Löscht Solutions (ab 1.5.0.0 auf Wunsch samt ungenutzten Flows, Umgebungsvariablen und Verbindungsreferenzen) im Ziel-Environment '
+           '(Dienstkonto mit System Administrator dort) und aktualisiert das CoE-Inventar.'),
     'mail': ('shared_office365', 'coeck_Office365Outlook', 'CoE Cockpit – Office 365 Outlook',
              'Schickt der Person, die einen Auftrag angelegt hat, eine E-Mail, wenn eine Solution bzw. ihre Komponenten nicht gelöscht wurden (Postfach des Dienstkontos).'),
 }
@@ -156,7 +161,7 @@ def send_mail(subject, body, run_after=None):
     }, run_after)
 
 
-def sol_fail_mail(name, status_expr, text_expr, run_after, cond=None):
+def sol_fail_mail(name, status_expr, text_expr, run_after, cond=None, codes=('soldelete', 'solpurgeflow')):
     """
     „Solution löschen“ nicht ausgeführt (Abgelehnt/Fehler): E-Mail an die anfragende Person. Nur für diese Aktion und nur mit bekannter
     Adresse; status_expr/text_expr sind Ausdrücke ohne @ (text_expr = Ergebnistext, wie er im Auftrag steht). Scheitert die E-Mail, wird
@@ -178,7 +183,8 @@ def sol_fail_mail(name, status_expr, text_expr, run_after, cond=None):
         f'{name}_senden': send_mail("@{concat('CoE Cockpit: Solution „', triggerOutputs()?['body/ResourceName'], '“ nicht gelöscht')}", body),
         f'{name}_Fehler_vermerken': sp_http('POST', ITEM_URI, note, {f'{name}_senden': ['Failed', 'TimedOut']}, merge=True)
     }
-    conds = [{'equals': [ACTION, 'soldelete']}, {'equals': [f'@empty({AUTHOR_MAIL})', False]}]
+    conds = [{'equals': ["@contains(createArray(" + ', '.join(lit(c) for c in codes) + "), triggerOutputs()?['body/Action'])", True]},
+             {'equals': [f'@empty({AUTHOR_MAIL})', False]}]
     if cond:
         conds.append(cond)
     return {
@@ -359,8 +365,380 @@ def case_mailnotice():
     }}
 
 
+# ---------- Solution samt ungenutzten Komponenten löschen (ab 1.5.0.0, Aktion „solpurgeflow“) ----------
+# Läuft NICHT im Switch, sondern als eigener Block auf oberster Ebene („Bereinigung“): Power Automate erlaubt höchstens 8 verschachtelte
+# Container; die Prüfungen je Komponente brauchen selbst vier. Der Switch-Fall setzt nur die Variable „Purge“.
+ORG = "@triggerOutputs()?['body/EnvironmentId']"
+RID_X = "triggerOutputs()?['body/ResourceId']"
+NEUTRAL_IDS = "createArray('fd140aaf-4df4-11dd-bd17-0019b9312238','fd140aae-4df4-11dd-bd17-0019b9312238')"
+NEUTRAL_NAMES = "createArray('default','active','basic')"
+# reine Metadaten/Struktur – kein Code, der Umgebungsvariablen oder Verbindungsreferenzen nutzen könnte
+METADATA_TYPES = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 16, 17, 18, 20, 21, 22, 23, 24, 25, 26, 59, 60, 62, 63, 65, 70, 71, 80]
+PURGE_MAX = 300
+SECRET_TYPE = 100000005
+
+
+def dv_list(entity, select, filter_expr, top=None, expand=None, run_after=None):
+    p = {'organization': ORG, 'entityName': entity, '$select': select, '$filter': filter_expr}
+    if top:
+        p['$top'] = top
+    if expand:
+        p['$expand'] = expand
+    return op('dv', 'ListRecordsWithOrganization', p, run_after, retry=True)
+
+
+def dv_get(entity, rid, select, expand=None, run_after=None, retry=True):
+    p = {'organization': ORG, 'entityName': entity, 'recordId': rid, '$select': select}
+    if expand:
+        p['$expand'] = expand
+    return op('dv', 'GetItemWithOrganization', p, run_after, retry=retry)
+
+
+def append_arr(name, value, run_after=None):
+    a = {'type': 'AppendToArrayVariable', 'inputs': {'name': name, 'value': value}}
+    if run_after is not None:
+        a['runAfter'] = run_after
+    return a
+
+
+def not_neutral(src):
+    """Query: Zeilen aus solutioncomponents ohne die neutralen Container (Default/Active/Basic)."""
+    return {'type': 'Query', 'inputs': {'from': f"@coalesce(body('{src}')?['value'], createArray())", 'where':
+            f"@not(or(contains({NEUTRAL_IDS}, toLower(coalesce(item()?['_solutionid_value'], ''))), "
+            f"contains({NEUTRAL_NAMES}, toLower(coalesce(item()?['solutionid']?['uniquename'], '')))))"},
+            'runAfter': {src: ['Succeeded']}}
+
+
+def stop(name, text_expr, run_after):
+    """
+    Bereinigung anhalten: Grund in „Halt“. Jeder Weg setzt Halt höchstens einmal und nur, solange Halt leer ist (alle Prüfungen und
+    Löschungen laufen nur bei leerem Halt) – ein Selbstbezug in „Variable festlegen“ ist in Power Automate nicht erlaubt.
+    """
+    return set_var('Halt', f"@{{{text_expr}}}", run_after)
+
+
+def purge_item(p, loop, entity, pk, select, label, ok_cond, kept_reason, record_keep, dep_extra='', extras=None, extra_cond=None,
+               pre_delete=None):
+    """
+    Eine Komponente prüfen und ggf. löschen (in einer Schleife „loop“, nacheinander). Unmittelbar vor dem Löschen wird neu gelesen:
+    unverändert (ok_cond), in keiner anderen Solution (außer Default/Active/Basic), keine Abhängigkeit (Tabelle dependencies) –
+    sonst bleibt sie. Lese- bzw. Prüffehler halten die ganze Bereinigung an (die Solution selbst bleibt dann bestehen).
+    label/ok_cond/kept_reason: Ausdrücke ohne @ (b = body des Neu-Lesens).
+    """
+    rid = f"items('{loop}')"
+    b = f"body('{p}_lesen')"
+    lbl = label.replace('§B', b).replace('§ID', rid)
+    deleted = {f'{p}_weg_id': append_arr('GeloeschtIds', f"@{rid}"),
+               f'{p}_weg_text': append_arr('Geloescht', f"@{{concat({lbl}, ' (war bereits gelöscht)')}}", {f'{p}_weg_id': ['Succeeded']})}
+    checks = {
+        f'{p}_andere': dv_list('solutioncomponents', 'objectid,_solutionid_value',
+                               f"@{{concat('objectid eq ', {rid}, ' and _solutionid_value ne ', {RID_X})}}", 50, 'solutionid($select=uniquename)'),
+        f'{p}_andere_echt': not_neutral(f'{p}_andere'),
+    }
+    last = f'{p}_andere_echt'
+    for k, a in (extras or {}).items():
+        a = dict(a)
+        a['runAfter'] = {last: ['Succeeded']}
+        checks[k] = a
+        last = k
+    checks[f'{p}_abh'] = dv_list('dependencies', 'dependentcomponentobjectid,dependentcomponenttype',
+                                 f"@{{concat('requiredcomponentobjectid eq ', {rid}{dep_extra})}}", 20, None, {last: ['Succeeded']})
+    checks[f'{p}_pruef_halt'] = stop(f'{p}_pruef_halt', f"concat('Prüfung von ', {lbl}, ' fehlgeschlagen – nichts weiter gelöscht.')",
+                                     {f'{p}_abh': ['Failed', 'TimedOut', 'Skipped']})
+    free = {'and': [{'equals': [f"@length(body('{p}_andere_echt'))", 0]},
+                    {'equals': [f"@length(coalesce(body('{p}_abh')?['value'], createArray()))", 0]}]}
+    if extra_cond:
+        free['and'].append(extra_cond)
+    dele = {}
+    lastd = None
+    for k, a in (pre_delete or {}).items():
+        a = dict(a)
+        a['runAfter'] = {lastd: ['Succeeded']} if lastd else {}
+        dele[k] = a
+        lastd = k
+    dele[f'{p}_loeschen'] = op('dv', 'DeleteRecordWithOrganization', {'organization': ORG, 'entityName': entity, 'recordId': f"@{rid}"},
+                               {lastd: ['Succeeded']} if lastd else None, retry=True)
+    if lastd:
+        dele[f'{p}_sicherung_halt'] = stop(f'{p}_sicherung_halt', f"concat('Sicherung vor dem Löschen von ', {lbl}, ' ließ sich nicht schreiben.')",
+                                           {lastd: ['Failed', 'TimedOut']})
+    dele[f'{p}_ok_id'] = append_arr('GeloeschtIds', f"@{rid}", {f'{p}_loeschen': ['Succeeded']})
+    dele[f'{p}_ok_text'] = append_arr('Geloescht', f"@{lbl}", {f'{p}_ok_id': ['Succeeded']})
+    # Das Dataverse-Konnektor meldet „nicht gefunden“ beim Löschen als Fehler (z. B. bei einer Wiederholung) → neu lesen: 404 = gelöscht
+    dele[f'{p}_nachlesen'] = dv_get(entity, f"@{rid}", pk, None, {f'{p}_loeschen': ['Failed', 'TimedOut']}, retry=False)
+    dele[f'{p}_nachlesen_weg'] = {
+        'type': 'If', 'runAfter': {f'{p}_nachlesen': ['Failed', 'TimedOut']},
+        'expression': {'equals': [f"@outputs('{p}_nachlesen')?['statusCode']", 404]},
+        'actions': {f'{p}_n_id': append_arr('GeloeschtIds', f"@{rid}"),
+                    f'{p}_n_text': append_arr('Geloescht', f"@{lbl}", {f'{p}_n_id': ['Succeeded']})},
+        'else': {'actions': {f'{p}_n_halt': stop(f'{p}_n_halt', f"concat('Löschen von ', {lbl}, ' fehlgeschlagen: ', {err_of(p + '_loeschen')[2:-1]})", {})}}
+    }
+    dele[f'{p}_noch_da'] = stop(f'{p}_noch_da', f"concat('Löschen von ', {lbl}, ' fehlgeschlagen: ', {err_of(p + '_loeschen')[2:-1]})",
+                                {f'{p}_nachlesen': ['Succeeded']})
+    keep_used = (f"concat({lbl}, ' (', if(greater(length(body('{p}_andere_echt')), 0), concat('auch in Solution „', "
+                 f"coalesce(first(body('{p}_andere_echt'))?['solutionid']?['uniquename'], first(body('{p}_andere_echt'))?['_solutionid_value']), '“'), "
+                 f"'wird noch verwendet'), ')')")
+    checks[f'{p}_frei'] = {
+        'type': 'If', 'runAfter': {f'{p}_abh': ['Succeeded']}, 'expression': free, 'actions': dele,
+        'else': {'actions': {f'{p}_bleibt': append_arr('Bleibt', f"@{keep_used}")} if record_keep else {}}
+    }
+    return {
+        'type': 'If',
+        'expression': {'and': [{'equals': ["@empty(variables('Halt'))", True]},
+                               {'equals': [f"@contains(variables('GeloeschtIds'), {rid})", False]}]},
+        'actions': {
+            f'{p}_lesen': dv_get(entity, f"@{rid}", select),
+            f'{p}_schon_weg': {
+                'type': 'If', 'runAfter': {f'{p}_lesen': ['Failed', 'TimedOut']},
+                'expression': {'equals': [f"@outputs('{p}_lesen')?['statusCode']", 404]},
+                'actions': deleted,
+                'else': {'actions': {f'{p}_lese_halt': stop(f'{p}_lese_halt', f"concat({lbl}, ' ließ sich nicht lesen: ', {err_of(p + '_lesen')[2:-1]})", {})}}
+            },
+            f'{p}_unveraendert': {
+                'type': 'If', 'runAfter': {f'{p}_lesen': ['Succeeded']},
+                'expression': {'equals': [f"@{ok_cond.replace('§B', b)}", True]},
+                'actions': checks,
+                'else': {'actions': {f'{p}_geaendert': append_arr('Bleibt', f"@{{concat({lbl}, ' (', {kept_reason.replace('§B', b)}, ')')}}")}
+                         if record_keep else {}}
+            }
+        },
+        'else': {'actions': {}}
+    }
+
+
+def loop(name, items, body_actions, run_after):
+    return {'type': 'Foreach', 'foreach': items, 'actions': body_actions, 'runAfter': run_after,
+            'runtimeConfiguration': {'concurrency': {'repetitions': 1}}}
+
+
+def purge_block():
+    """Aktionen der Bereinigung (im If „Bereinigung“ auf oberster Ebene)."""
+    sol = "body('P_Sol_lesen')"
+    cut = "outputs('P_Grenze')"
+    months = f"string({P_MONTHS})"
+    uniq = f"toLower(coalesce({sol}?['uniquename'], ''))"
+    creator = f"{sol}?['createdby']"
+    protected = (f"or(contains(createArray('default','active','basic','system','crmservicesolution'), {uniq}), startsWith({uniq}, 'msdyn'), "
+                 f"startsWith({uniq}, 'msft'), startsWith({uniq}, 'mspp'), startsWith({uniq}, 'adx'), startsWith({uniq}, 'centerofexcellence'), "
+                 f"startsWith({uniq}, 'coecockpitaktionen'), startsWith(toLower(coalesce({sol}?['publisherid']?['uniquename'], '')), 'microsoft'), "
+                 f"equals(toLower(coalesce({sol}?['friendlyname'], '')), 'common data services default solution'))")
+    creator_gone = (f"and(not(empty({creator})), empty({creator}?['applicationid']), not(empty({creator}?['azureactivedirectoryobjectid'])), "
+                    f"equals({creator}?['isdisabled'], true), contains(createArray(0, 1, 2), {creator}?['accessmode']), "
+                    f"not(contains(createArray('system', 'integration'), toLower(coalesce({creator}?['fullname'], '')))))")
+    reasons = ("@createArray("
+               f"if(equals({sol}?['ismanaged'], false), '', 'Die Solution ist verwaltet (managed) – Deinstallation nur über das Admin Center bzw. ALM.'), "
+               f"if(equals({sol}?['isvisible'], false), 'Unsichtbare System-Solution.', ''), "
+               f"if(empty({sol}?['_parentsolutionid_value']), '', 'Die Solution ist ein Patch.'), "
+               f"if({protected}, 'System- bzw. geschützte Solution.', ''), "
+               f"if(and(not(empty({sol}?['modifiedon'])), lessOrEquals(ticks(coalesce({sol}?['modifiedon'], utcNow())), ticks({cut}))), '', "
+               f"concat('Die Solution wurde in den letzten ', {months}, ' Monaten geändert.')), "
+               f"if({creator_gone}, '', 'Der Ersteller der Solution ist im Environment noch aktiv (bzw. kein deaktivierter Benutzer).'))")
+    meta_types = 'createArray(' + ', '.join(str(t) for t in METADATA_TYPES) + ', 29, 380, 381)'
+    comps = "coalesce(body('P_Komponenten')?['value'], createArray())"
+    crtype = "coalesce(first(coalesce(body('P_CR_Typ')?['value'], createArray()))?['solutioncomponenttype'], -1)"
+
+    reads = {
+        'P_Patches': dv_list('solutions', 'solutionid',
+                             f"@{{concat('_parentsolutionid_value eq ', {RID_X}, ' or uniquename eq ''', replace(coalesce({sol}?['uniquename'], ''), '''', ''''''), '_Upgrade''')}}",
+                             1),
+        'P_Komponenten': dv_list('solutioncomponents', 'objectid,componenttype', f"@{{concat('_solutionid_value eq ', {RID_X})}}", PURGE_MAX + 1, None,
+                                 {'P_Patches': ['Succeeded']}),
+        'P_CR_Typ': dv_list('solutioncomponentdefinitions', 'solutioncomponenttype', "primaryentityname eq 'connectionreference'", 1, None,
+                            {'P_Komponenten': ['Succeeded']}),
+        'P_Lesefehler': set_var('Fehler', "@{concat('Die Komponenten der Solution ließen sich nicht lesen: ', coalesce(body('P_Patches')?['error']?['message'], "
+                                          "body('P_Komponenten')?['error']?['message'], body('P_CR_Typ')?['error']?['message'], 'unbekannter Fehler'))}",
+                                {'P_CR_Typ': ['Failed', 'TimedOut', 'Skipped']}),
+        'P_Flows_q': {'type': 'Query', 'runAfter': {'P_CR_Typ': ['Succeeded']},
+                      'inputs': {'from': f"@{comps}", 'where': "@equals(item()?['componenttype'], 29)"}},
+        'P_EV_q': {'type': 'Query', 'runAfter': {'P_Flows_q': ['Succeeded']},
+                   'inputs': {'from': f"@{comps}", 'where': "@equals(item()?['componenttype'], 380)"}},
+        'P_CR_q': {'type': 'Query', 'runAfter': {'P_EV_q': ['Succeeded']},
+                   'inputs': {'from': f"@{comps}", 'where': f"@equals(item()?['componenttype'], {crtype})"}},
+        'P_Flows_s': {'type': 'Select', 'runAfter': {'P_CR_q': ['Succeeded']}, 'inputs': {'from': "@body('P_Flows_q')", 'select': "@toLower(item()?['objectid'])"}},
+        'P_EV_s': {'type': 'Select', 'runAfter': {'P_Flows_s': ['Succeeded']}, 'inputs': {'from': "@body('P_EV_q')", 'select': "@toLower(item()?['objectid'])"}},
+        'P_CR_s': {'type': 'Select', 'runAfter': {'P_EV_s': ['Succeeded']}, 'inputs': {'from': "@body('P_CR_q')", 'select': "@toLower(item()?['objectid'])"}},
+        'P_Andere_q': {'type': 'Query', 'runAfter': {'P_CR_s': ['Succeeded']},
+                       'inputs': {'from': f"@{comps}", 'where': f"@and(not(contains({meta_types}, item()?['componenttype'])), not(equals(item()?['componenttype'], {crtype})))"}},
+        'P_Umfang': {
+            'type': 'If', 'runAfter': {'P_Andere_q': ['Succeeded']},
+            'expression': {'and': [{'equals': ["@length(coalesce(body('P_Patches')?['value'], createArray()))", 0]},
+                                   {'lessOrEquals': [f"@length({comps})", PURGE_MAX]}]},
+            'actions': {
+                'P_set_flows': set_var('FlowIDs', "@body('P_Flows_s')", {}),
+                'P_set_ev': set_var('EVIDs', "@body('P_EV_s')", {'P_set_flows': ['Succeeded']}),
+                'P_set_cr': set_var('CRIDs', "@body('P_CR_s')", {'P_set_ev': ['Succeeded']}),
+                'P_set_andere': set_var('AndereN', "@length(body('P_Andere_q'))", {'P_set_cr': ['Succeeded']}),
+                'P_set_bereit': set_var('Bereit', True, {'P_set_andere': ['Succeeded']})
+            },
+            'else': {'actions': {'P_zu_gross': set_var('Abgelehnt', "@{if(greater(length(coalesce(body('P_Patches')?['value'], createArray())), 0), "
+                                                                    "'Nicht gelöscht: Zur Solution gibt es Patches bzw. ein offenes Upgrade.', "
+                                                                    f"'Nicht gelöscht: Die Solution hat mehr als {PURGE_MAX} Komponenten – bitte im Cockpit („Solution gesamt löschen“) bzw. von Hand bereinigen.')}}")}}
+        }
+    }
+
+    acts = {
+        'P_Sol_lesen': dv_get('solutions', f"@{RID_X}", 'solutionid,uniquename,friendlyname,ismanaged,isvisible,modifiedon,_parentsolutionid_value',
+                              'publisherid($select=uniquename),createdby($select=fullname,applicationid,isdisabled,azureactivedirectoryobjectid,accessmode)', {}),
+        'P_Sol_Fehler': set_var('Fehler', "@{concat('Die Solution ließ sich nicht lesen: ', " + err_of('P_Sol_lesen')[2:-1] + ")}", {'P_Sol_lesen': ['Failed', 'TimedOut']}),
+        'P_Grenze': {'type': 'Compose', 'runAfter': {'P_Sol_lesen': ['Succeeded']},
+                     'inputs': f"@addToTime(utcNow(), mul(-1, max(3, int({P_MONTHS}))), 'Month')"},
+        'P_Grenze_Fehler': set_var('Fehler', 'Die Umgebungsvariable „CoE Cockpit – Mindestalter (Monate)“ (coeck_PurgeMonths) ist keine ganze Zahl.',
+                                   {'P_Grenze': ['Failed']}),
+        'P_Gruende': {'type': 'Query', 'runAfter': {'P_Grenze': ['Succeeded']}, 'inputs': {'from': reasons, 'where': "@not(empty(item()))"}},
+        'P_Freigabe': {
+            'type': 'If', 'runAfter': {'P_Gruende': ['Succeeded']},
+            'expression': {'equals': ["@length(body('P_Gruende'))", 0]},
+            'actions': reads,
+            'else': {'actions': {'P_abgelehnt': set_var('Abgelehnt', "@{concat('Nicht gelöscht: ', join(body('P_Gruende'), ' '))}")}}
+        }
+    }
+    after_gate = {'P_Freigabe': ['Succeeded', 'Failed', 'Skipped', 'TimedOut']}
+
+    # Flows: zwei Durchgänge – ein Flow, den ein anderer (zu löschender) Flow aufruft, ist im zweiten Durchgang frei
+    flow_sel = 'workflowid,name,category,type,statecode,ismanaged,modifiedon'
+    flow_label = "concat('Flow „', coalesce(§B?['name'], §ID), '“')"
+    flow_ok = (f"and(equals(§B?['category'], 5), equals(§B?['type'], 1), equals(§B?['statecode'], 0), equals(§B?['ismanaged'], false), "
+               f"lessOrEquals(ticks(coalesce(§B?['modifiedon'], utcNow())), ticks({cut})))")
+    flow_kept = (f"if(not(equals(§B?['category'], 5)), 'kein Cloud-Flow', if(not(equals(§B?['type'], 1)), 'Vorlage', "
+                 f"if(not(equals(§B?['statecode'], 0)), 'eingeschaltet', if(equals(§B?['ismanaged'], false), "
+                 f"concat('in den letzten ', {months}, ' Monaten geändert'), 'verwaltet'))))")
+    for n, rec in (('1', False), ('2', True)):
+        lp = f'P_Flows{n}'
+        acts[lp] = loop(lp, "@variables('FlowIDs')", {f'P_F{n}': purge_item(f'P_F{n}', lp, 'workflows', 'workflowid', flow_sel, flow_label, flow_ok,
+                                                                          flow_kept, rec)},
+                        after_gate if n == '1' else {'P_Flows1': ['Succeeded', 'Failed', 'TimedOut']})
+
+    # Umgebungsvariablen und Verbindungsreferenzen nur, wenn alle Flows der Solution weg sind und kein Code (Apps, Plug-ins, Web-Ressourcen,
+    # Bots …) in ihr bleibt – sonst könnten sie noch gelesen werden, ohne dass Dataverse das als Abhängigkeit kennt
+    rest_ok = ("and(empty(variables('Halt')), variables('Bereit'), equals(variables('AndereN'), 0), "
+               "equals(length(intersection(variables('FlowIDs'), variables('GeloeschtIds'))), length(variables('FlowIDs'))))")
+    acts['P_Rest_frei'] = {'type': 'Compose', 'runAfter': {'P_Flows2': ['Succeeded', 'Failed', 'TimedOut']}, 'inputs': f"@{rest_ok}"}
+
+    ev_sel = 'environmentvariabledefinitionid,schemaname,displayname,defaultvalue,type,ismanaged,modifiedon'
+    ev_label = "concat('Umgebungsvariable „', coalesce(§B?['schemaname'], §ID), '“')"
+    plain_ok = f"and(equals(§B?['ismanaged'], false), lessOrEquals(ticks(coalesce(§B?['modifiedon'], utcNow())), ticks({cut})))"
+    plain_kept = f"if(equals(§B?['ismanaged'], false), concat('in den letzten ', {months}, ' Monaten geändert'), 'verwaltet')"
+    rid_ev = "items('P_EV')"
+    ev_extras = {
+        # alle Werte dieser Definition: keiner darf (außer in Default/Active) in einer anderen Solution liegen – sonst bleibt die Definition
+        'P_E_werte': dv_list('environmentvariablevalues', 'environmentvariablevalueid,value',
+                             f"@{{concat('_environmentvariabledefinitionid_value eq ', {rid_ev})}}", 50),
+        'P_E_werte_ids': {'type': 'Select', 'inputs': {'from': "@coalesce(body('P_E_werte')?['value'], createArray())",
+                                                         'select': "@concat('objectid eq ', item()?['environmentvariablevalueid'])"}},
+        'P_E_werte_andere': dv_list('solutioncomponents', 'objectid,_solutionid_value',
+                                    f"@{{concat('componenttype eq 381 and _solutionid_value ne ', {RID_X}, ' and (', "
+                                    "if(empty(body('P_E_werte_ids')), 'objectid eq 00000000-0000-0000-0000-000000000000', join(body('P_E_werte_ids'), ' or ')), ')')}",
+                                    50, 'solutionid($select=uniquename)'),
+        'P_E_werte_echt': not_neutral('P_E_werte_andere'),
+        'P_E_werte_txt': {'type': 'Select', 'inputs': {'from': "@coalesce(body('P_E_werte')?['value'], createArray())",
+                                                         'select': "@coalesce(item()?['value'], '')"}},
+    }
+    ev_backup_entry = (f"@{{concat(body('P_E_lesen')?['schemaname'], ' – Standard: ', if(equals(body('P_E_lesen')?['type'], {SECRET_TYPE}), '(Geheimnis)', "
+                       "coalesce(body('P_E_lesen')?['defaultvalue'], '–')), '; aktueller Wert: ', if(equals(body('P_E_lesen')?['type'], "
+                       f"{SECRET_TYPE}), '(Geheimnis)', if(empty(body('P_E_werte_txt')), '–', join(body('P_E_werte_txt'), ' | '))), ' ¦ ')}}")
+    backup_body = ("@{string(addProperty(json('{}'), 'Result', concat('In Arbeit – Sicherung der Umgebungsvariablen vor dem Löschen: ', "
+                   "variables('Sicherung'))))}")
+    ev_pre = {
+        'P_E_sichern': append_var('Sicherung', ev_backup_entry),
+        'P_E_sicherung_schreiben': sp_http('POST', ITEM_URI, backup_body, merge=True, retry=True),
+    }
+    acts['P_EV'] = loop('P_EV', "@if(outputs('P_Rest_frei'), variables('EVIDs'), createArray())",
+                        {'P_E': purge_item('P_E', 'P_EV', 'environmentvariabledefinitions', 'environmentvariabledefinitionid', ev_sel, ev_label,
+                                           plain_ok, plain_kept, True, ", ' and dependentcomponenttype ne 381'", ev_extras,
+                                           {'equals': ["@length(body('P_E_werte_echt'))", 0]}, ev_pre)},
+                        {'P_Rest_frei': ['Succeeded']})
+    cr_sel = 'connectionreferenceid,connectionreferencelogicalname,connectionreferencedisplayname,ismanaged,modifiedon'
+    cr_label = "concat('Verbindungsreferenz „', coalesce(§B?['connectionreferencedisplayname'], §B?['connectionreferencelogicalname'], §ID), '“')"
+    acts['P_CR'] = loop('P_CR', "@if(outputs('P_Rest_frei'), variables('CRIDs'), createArray())",
+                        {'P_C': purge_item('P_C', 'P_CR', 'connectionreferences', 'connectionreferenceid', cr_sel, cr_label, plain_ok, plain_kept, True)},
+                        {'P_EV': ['Succeeded', 'Failed', 'TimedOut']})
+    acts['P_Rest_bleibt'] = {
+        'type': 'If', 'runAfter': {'P_CR': ['Succeeded', 'Failed', 'TimedOut']},
+        'expression': {'and': [{'equals': ["@outputs('P_Rest_frei')", False]}, {'equals': ["@variables('Bereit')", True]},
+                               {'greater': ["@add(length(variables('EVIDs')), length(variables('CRIDs')))", 0]}]},
+        'actions': {'P_Rest_bleibt_text': append_arr('Bleibt', "@{concat(string(length(variables('EVIDs'))), ' Umgebungsvariable(n) und ', "
+                                                               "string(length(variables('CRIDs'))), ' Verbindungsreferenz(en) (in der Solution bleiben Flows, Apps "
+                                                               "oder anderer Code, die sie nutzen könnten)')}")},
+        'else': {'actions': {}}
+    }
+    summary = ("concat(' Gelöscht: ', if(empty(variables('Geloescht')), 'keine Komponenten', join(variables('Geloescht'), '; ')), '. Bleibt: ', "
+               "if(empty(variables('Bleibt')), 'nichts', join(variables('Bleibt'), '; ')), '.', if(empty(variables('Sicherung')), '', "
+               "concat(' Sicherung der Umgebungsvariablen: ', variables('Sicherung'))))")
+    acts['P_Container'] = {
+        'type': 'If', 'runAfter': {'P_Rest_bleibt': ['Succeeded', 'Failed', 'TimedOut']},
+        'expression': {'and': [{'equals': ["@variables('Bereit')", True]}, {'equals': ["@empty(variables('Halt'))", True]}]},
+        'actions': {
+            'P_Sol_nochmal': dv_get('solutions', f"@{RID_X}", 'solutionid,ismanaged,_parentsolutionid_value', None, {}),
+            'P_Sol_nochmal_halt': stop('P_Sol_nochmal_halt', "concat('Die Solution ließ sich vor dem Löschen nicht erneut lesen: ', "
+                                       + err_of('P_Sol_nochmal')[2:-1] + ")", {'P_Sol_nochmal': ['Failed', 'TimedOut']}),
+            'P_Sol_noch_ok': {
+                'type': 'If', 'runAfter': {'P_Sol_nochmal': ['Succeeded']},
+                'expression': {'and': [{'equals': ["@body('P_Sol_nochmal')?['ismanaged']", False]},
+                                       {'equals': ["@empty(body('P_Sol_nochmal')?['_parentsolutionid_value'])", True]}]},
+                'actions': {
+                    'P_Sol_loeschen': op('dv', 'DeleteRecordWithOrganization', {'organization': ORG, 'entityName': 'solutions', 'recordId': f"@{RID_X}"},
+                                         retry=True),
+                    'P_Sol_loeschen_halt': stop('P_Sol_loeschen_halt', "concat('Die Solution selbst ließ sich nicht löschen: ', "
+                                                + err_of('P_Sol_loeschen')[2:-1] + ")", {'P_Sol_loeschen': ['Failed', 'TimedOut']}),
+                    'P_Ergebnis': set_var('Ergebnis', f"@{{concat('Die Solution wurde gelöscht.', {summary}, ' Verbindungen (Connections) selbst bleiben bestehen.')}}",
+                                          {'P_Sol_loeschen': ['Succeeded']}),
+                    'P_CoE': op('dv', 'UpdateRecord', {'entityName': 'admin_solutions', 'recordId': COEID, 'item/admin_solutiondeleted': True,
+                                                       'item/admin_solutiondeletedon': '@utcNow()'}, {'P_Ergebnis': ['Succeeded']}),
+                    'P_CoE_Hinweis': append_var('Hinweis', ' (CoE-Inventar nicht aktualisiert: ' + err_of('P_CoE') + ')', {'P_CoE': ['Failed', 'TimedOut']})
+                },
+                'else': {'actions': {'P_Sol_geaendert': stop('P_Sol_geaendert', "'Die Solution ist inzwischen verwaltet bzw. ein Patch.'", {})}}
+            }
+        },
+        'else': {'actions': {}}
+    }
+    acts['P_Abschluss'] = {
+        'type': 'If', 'runAfter': {'P_Container': ['Succeeded', 'Failed', 'TimedOut']},
+        'expression': {'equals': ["@empty(variables('Halt'))", False]},
+        'actions': {'P_Fehlertext': set_var('Fehler', f"@{{concat('Teilweise bereinigt – angehalten: ', variables('Halt'), {summary}, "
+                                                      "' Die Solution selbst wurde nicht gelöscht – der Auftrag kann neu angefordert werden (geprüft wird dann der aktuelle Stand).')}}")},
+        'else': {'actions': {}}
+    }
+    return acts
+
+
+def case_solpurgeflow():
+    """Nur Freigabe – die eigentliche Bereinigung läuft im Block „Bereinigung“ (oberste Ebene, wegen der Verschachtelungsgrenze)."""
+    return {'Nur_Solution': {
+        'type': 'If', 'expression': is_type('solution'),
+        'actions': {'Bereinigung_anfordern': set_var('Purge', True)},
+        'else': {'actions': {'Abgelehnt_keine_Solution': set_var('Abgelehnt', 'Diese Aktion gibt es nur für Solutions.')}}
+    }}
+
+
+
+def purge_mail(name, status_expr, text_expr, run_after):
+    """„Solution samt ungenutzten Komponenten löschen“: E-Mail mit dem Ergebnis an die anfragende Person – bei jedem Ausgang."""
+    head = (f"if(equals({status_expr}, 'Erledigt'), 'wurde gelöscht', if(equals({status_expr}, 'Abgelehnt'), 'wurde nicht gelöscht', "
+            "'wurde nur teilweise bereinigt – die Solution selbst besteht noch'))")
+    body = (MAIL_HEAD
+            + "<p>Hallo @{" + html("triggerOutputs()?['body/Author/DisplayName']") + "},</p>"
+            + "<p>dein Auftrag <b>„Solution samt ungenutzten Komponenten löschen“</b>: Die Solution <b>„@{" + html("triggerOutputs()?['body/ResourceName']")
+            + "}“</b> @{" + head + "}.</p>"
+            + "<p><b>Status:</b> @{" + status_expr + "}<br><b>Ergebnis:</b> @{" + html(text_expr) + "}</p>"
+            + "<p><b>Environment:</b> @{" + html("triggerOutputs()?['body/EnvironmentId']") + "}<br>"
+            + "<b>Auftrag vom:</b> @{convertFromUtc(triggerOutputs()?['body/Created'], 'W. Europe Standard Time', 'dd.MM.yyyy HH:mm')}<br>"
+            + "<b>Begründung:</b> @{" + html("triggerOutputs()?['body/Reason']") + "}</p>"
+            + MAIL_FOOT)
+    err = err_of(f'{name}_senden')[2:-1]
+    note = (f"@string(addProperty(json('{{}}'), 'Result', concat({text_expr}, ' (E-Mail an ', {AUTHOR_MAIL}, ' nicht gesendet: ', {err}, ')')))")
+    subj = (f"@{{concat('CoE Cockpit: Solution „', triggerOutputs()?['body/ResourceName'], '“ – ', if(equals({status_expr}, 'Erledigt'), 'gelöscht', "
+            f"if(equals({status_expr}, 'Abgelehnt'), 'nicht gelöscht', 'teilweise bereinigt')))}}")
+    return {
+        'type': 'If', 'runAfter': run_after,
+        'expression': {'and': [{'equals': [ACTION, 'solpurgeflow']}, {'equals': [f'@empty({AUTHOR_MAIL})', False]}]},
+        'actions': {f'{name}_senden': send_mail(subj, body),
+                    f'{name}_Fehler_vermerken': sp_http('POST', ITEM_URI, note, {f'{name}_senden': ['Failed', 'TimedOut']}, merge=True)},
+        'else': {'actions': {}}
+    }
+
+
 CASES = {
     'soldelete': case_soldelete(),
+    'solpurgeflow': case_solpurgeflow(),
     'mailnotice': case_mailnotice(),
 }
 
@@ -515,7 +893,14 @@ def definition():
         'Fehler_init': {'type': 'InitializeVariable', 'inputs': {'variables': [{'name': 'Fehler', 'type': 'string', 'value': ''}]}, 'runAfter': {'Ergebnis_init': ['Succeeded']}},
         'Abgelehnt_init': {'type': 'InitializeVariable', 'inputs': {'variables': [{'name': 'Abgelehnt', 'type': 'string', 'value': ''}]}, 'runAfter': {'Fehler_init': ['Succeeded']}},
         'Hinweis_init': {'type': 'InitializeVariable', 'inputs': {'variables': [{'name': 'Hinweis', 'type': 'string', 'value': ''}]}, 'runAfter': {'Abgelehnt_init': ['Succeeded']}},
-        'Auftrag_lesen': sp_http('GET', f"{item_uri}?$select=Status,Created", None, {'Hinweis_init': ['Succeeded']}, accept='application/json;odata=minimalmetadata'),
+        'Bereinigung_init': {'type': 'InitializeVariable', 'runAfter': {'Hinweis_init': ['Succeeded']}, 'inputs': {'variables': [
+            {'name': 'Purge', 'type': 'boolean', 'value': False}, {'name': 'Bereit', 'type': 'boolean', 'value': False},
+            {'name': 'Halt', 'type': 'string', 'value': ''}, {'name': 'Sicherung', 'type': 'string', 'value': ''},
+            {'name': 'Geloescht', 'type': 'array', 'value': []}, {'name': 'GeloeschtIds', 'type': 'array', 'value': []},
+            {'name': 'Bleibt', 'type': 'array', 'value': []}, {'name': 'FlowIDs', 'type': 'array', 'value': []},
+            {'name': 'EVIDs', 'type': 'array', 'value': []}, {'name': 'CRIDs', 'type': 'array', 'value': []},
+            {'name': 'AndereN', 'type': 'integer', 'value': 0}]}},
+        'Auftrag_lesen': sp_http('GET', f"{item_uri}?$select=Status,Created", None, {'Bereinigung_init': ['Succeeded']}, accept='application/json;odata=minimalmetadata'),
         'Auftrag_offen': open_check,
         # nur bei unverändertem Eintrag (ETag) – sonst (412: inzwischen zurückgezogen bzw. übernommen) läuft nichts weiter. Vorübergehende
         # Fehler werden wiederholt; gelang das Schreiben, aber die Antwort ging verloren, bekommt die Wiederholung 412 – der Vermerk mit der
@@ -524,17 +909,29 @@ def definition():
         'Nicht_uebernommen': not_taken,
         'Rechtzeitig_uebernommen': take_check,
         'Ausfuehrung': scope,
-        # nur nach einer Ausführung (nicht, wenn „In Arbeit“ nicht geschrieben werden konnte – dann lief nichts)
-        'Status_zurueckschreiben': sp_http('POST', item_uri, end_body, {'Ausfuehrung': ['Succeeded', 'Failed', 'TimedOut']}, merge=True),
+        # „Solution samt ungenutzten Komponenten löschen“ (solpurgeflow): eigener Block auf oberster Ebene (Verschachtelungsgrenze)
+        'Bereinigung': {
+            'type': 'If', 'runAfter': {'Ausfuehrung': ['Succeeded', 'Failed', 'TimedOut']},
+            'expression': {'and': [{'equals': ["@variables('Purge')", True]}, {'equals': ["@empty(variables('Abgelehnt'))", True]},
+                                   {'equals': ["@empty(variables('Fehler'))", True]}]},
+            'actions': purge_block(),
+            'else': {'actions': {}}
+        },
+        # nur nach einer Ausführung (nicht, wenn „In Arbeit“ nicht geschrieben werden konnte – dann lief nichts; dann ist auch „Bereinigung“ übersprungen)
+        'Status_zurueckschreiben': sp_http('POST', item_uri, end_body, {'Bereinigung': ['Succeeded', 'Failed', 'TimedOut']}, merge=True),
         # „Solution löschen“ nicht erledigt → E-Mail an die anfragende Person (auch wenn das Zurückschreiben scheiterte); bei „Erledigt“ keine
         'Mail_Ergebnis': sol_fail_mail('Mail_Ergebnis', end_status, end_text, {'Status_zurueckschreiben': ['Succeeded', 'Failed', 'TimedOut']},
-                                       {'not': {'equals': [f'@{end_status}', 'Erledigt']}}),
+                                       {'not': {'equals': [f'@{end_status}', 'Erledigt']}}, codes=('soldelete',)),
+        # Bereinigung: Ergebnis-E-Mail bei jedem Ausgang (was gelöscht wurde, was bleibt, Sicherung der Umgebungsvariablen)
+        'Mail_Bereinigung': purge_mail('Mail_Bereinigung', end_status, end_text, {'Mail_Ergebnis': ['Succeeded', 'Failed', 'TimedOut']}),
         # Zurückschreiben gescheitert (Eintrag bleibt „In Arbeit“) bzw. E-Mail-Zweig unbehandelt gescheitert: Lauf als „Fehlgeschlagen“
         # kennzeichnen – sonst wäre die E-Mail-Prüfung die letzte Aktion und der Lauf erschiene erfolgreich
         'Lauf_pruefen': {
             'type': 'If',
-            'runAfter': {'Mail_Ergebnis': ['Succeeded', 'Failed', 'TimedOut']},
+            'runAfter': {'Mail_Bereinigung': ['Succeeded', 'Failed', 'TimedOut']},
             'expression': {'or': [
+                {'equals': ["@actions('Mail_Bereinigung')?['status']", 'Failed']},
+                {'equals': ["@actions('Mail_Bereinigung')?['status']", 'TimedOut']},
                 {'equals': ["@actions('Status_zurueckschreiben')?['status']", 'Failed']},
                 {'equals': ["@actions('Status_zurueckschreiben')?['status']", 'TimedOut']},
                 {'equals': ["@actions('Mail_Ergebnis')?['status']", 'Failed']},

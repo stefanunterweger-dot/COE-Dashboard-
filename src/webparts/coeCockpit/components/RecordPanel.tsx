@@ -21,6 +21,7 @@ import { CellValue, Pill, resolveTone } from './Cells';
 import { StatusKind, StatusShape, shapeForTone } from './StatusShape';
 import { useDesign } from './DesignContext';
 import { ACTION_GROUP_ICON, ACTION_GROUP_ORDER, isEnvDisabled, isQuarantined } from '../models/actions';
+import { SYSADMIN_TEMPLATE } from '../models/solutionPurge';
 
 export interface IRecordPanelProps {
   record: IRecord | undefined;
@@ -72,7 +73,8 @@ interface IFactDef {
   related?: string;
 }
 
-/** Bis zu vier Kennzahlen je Tabelle – nur aus Feldern, die der Datensatz schon hat (keine Abfragen). */
+/** Bis zu vier Kennzahlen je Tabelle – nur aus Feldern, die der Datensatz schon hat (keine Abfragen).
+ *  Environments bekommen zusätzlich „Systemadministratoren“ (eigene kleine Abfrage, siehe sysAdmins). */
 const PANEL_FACTS: { [logicalName: string]: IFactDef[] } = {
   admin_app: [
     { label: 'Zuletzt gestartet', kind: 'date', fields: ['admin_applastlaunchedon'] },
@@ -95,6 +97,44 @@ const PANEL_FACTS: { [logicalName: string]: IFactDef[] } = {
 };
 
 interface IFact { label: string; value: string; sub?: string; shape?: StatusKind; title?: string }
+
+/** Systemadministratoren eines Environments laut CoE-Tabelle „Security Role Permission“ (Stand des letzten CoE-Laufs). */
+interface ISysAdminState {
+  forId: string;
+  status: 'loading' | 'ready' | 'error';
+  /** je Person ein Eintrag (nach Benutzer-ID bzw. Name zusammengefasst) */
+  people: { name: string; via: string[] }[];
+  truncated?: boolean;
+}
+/** Höchstens so viele Zuweisungen werden für die Kennzahl gelesen. */
+const SYSADMIN_LIMIT = 500;
+const SYSADMIN_ROLE = `(admin_securityroletemplateid eq '${SYSADMIN_TEMPLATE}' or admin_securityrolename eq 'System Administrator')`;
+/** Ohne SYSTEM, interne „#…“-Konten und Anwendungsbenutzer – mit Rückfall, falls eine Spalte fehlt. */
+const SYSADMIN_FILTERS = [
+  `${SYSADMIN_ROLE} and admin_name ne 'SYSTEM' and not startswith(admin_name,'#') and (admin_usertype ne 597910002 or admin_usertype eq null)`,
+  `${SYSADMIN_ROLE} and admin_name ne 'SYSTEM' and not startswith(admin_name,'#')`
+];
+
+function sysAdminPeople(rows: IRecord[]): { name: string; via: string[] }[] {
+  const byKey: { [key: string]: { name: string; via: string[] } } = {};
+  const order: string[] = [];
+  rows.forEach(r => {
+    const name = String(r.admin_name || '').trim();
+    if (!name) {
+      return;
+    }
+    const key = String(r.admin_userid || name).toLowerCase();
+    if (!byKey[key]) {
+      byKey[key] = { name, via: [] };
+      order.push(key);
+    }
+    const group = String(r.admin_groupname || '').trim();
+    if (group && byKey[key].via.indexOf(group) < 0) {
+      byKey[key].via.push(group);
+    }
+  });
+  return order.map(k => byKey[k]).sort((a, b) => a.name.localeCompare(b.name, 'de'));
+}
 
 /** CoE-Felder „App Is Quarantined“ und „Quarantine App“ */
 const QUARANTINE_FIELDS = ['admin_appisquarantined', 'admin_quarantineapp'];
@@ -199,6 +239,28 @@ export const RecordPanel: React.FC<IRecordPanelProps> = props => {
   }, [tab, id, service, table]);
   const idRef = React.useRef<string>(id);
   idRef.current = id;
+
+  // Kennzahl „Systemadministratoren“ (nur Environments): eine kleine Abfrage je geöffnetem Environment
+  const [sysAdmins, setSysAdmins] = React.useState<ISysAdminState | undefined>(undefined);
+  const isEnvPanel = !!table && table.logicalName === 'admin_environment';
+  React.useEffect(() => {
+    if (!isEnvPanel || !service || !id || !GUID.test(id)) {
+      setSysAdmins(undefined);
+      return;
+    }
+    let cancelled = false;
+    const forId = id;
+    setSysAdmins({ forId, status: 'loading', people: [] });
+    const run = (i: number): Promise<{ records: IRecord[]; truncated: boolean }> =>
+      service.queryAll('admin_environmentsecurityrolepermissions', ['admin_name', 'admin_userid', 'admin_groupname'],
+        `_admin_environment_value eq ${forId} and ${SYSADMIN_FILTERS[i]}`, SYSADMIN_LIMIT)
+        .catch(e => (i + 1 < SYSADMIN_FILTERS.length ? run(i + 1) : Promise.reject(e)));
+    run(0).then(
+      res => { if (!cancelled) { setSysAdmins({ forId, status: 'ready', people: sysAdminPeople(res.records), truncated: res.truncated }); } },
+      () => { if (!cancelled) { setSysAdmins({ forId, status: 'error', people: [] }); } }
+    );
+    return () => { cancelled = true; };
+  }, [isEnvPanel, service, id]);
 
   // „Alle Felder“ laden. Der Ladestatus darf hier keine Abhängigkeit sein:
   // sonst bricht das Setzen auf „loading“ die eigene Anfrage sofort wieder ab.
@@ -339,6 +401,29 @@ export const RecordPanel: React.FC<IRecordPanelProps> = props => {
   const defs = PANEL_FACTS[logical];
   if (defs) {
     defs.forEach(d => { const f = factFrom(d); if (f) { facts.push(f); } });
+    if (logical === 'admin_environment' && sysAdmins && sysAdmins.forId === id) {
+      const people = sysAdmins.people;
+      const label = 'Systemadmins';
+      if (sysAdmins.status === 'loading') {
+        facts.push({ label, value: '…', title: 'Wird aus dem CoE geladen …' });
+      } else if (sysAdmins.status === 'error') {
+        facts.push({ label, value: '–', title: 'Konnte nicht aus dem CoE geladen werden (Tabelle „Security Role Permission“).' });
+      } else {
+        const shown = people.slice(0, 2).map(p => p.name);
+        const more = people.length - shown.length;
+        const viaGroup = people.filter(p => p.via.length > 0).length;
+        facts.push({
+          label,
+          value: `${formatNumber(people.length)}${sysAdmins.truncated ? '+' : ''}`,
+          sub: people.length ? `${shown.join(', ')}${more > 0 ? ` +${formatNumber(more)}` : ''}` : 'keine laut CoE',
+          title: people.length
+            ? `${people.map(p => (p.via.length ? `${p.name} (über ${p.via.join(', ')})` : p.name)).join('\n')}` +
+              `${viaGroup ? `\n\n${formatNumber(viaGroup)} davon über eine Gruppe/ein Team zugewiesen.` : ''}` +
+              '\n\nStand: letzter CoE-Lauf. Details unter „…“ → Sicherheitsrollen.'
+            : 'Laut letztem CoE-Lauf hat hier niemand die Rolle „System Administrator“ (ohne SYSTEM und Anwendungsbenutzer).'
+        });
+      }
+    }
   } else {
     table.columns
       .filter(c => (c.type === 'number' || c.type === 'date' || c.type === 'datetime') && hasValue(record, c.field))
@@ -466,7 +551,7 @@ export const RecordPanel: React.FC<IRecordPanelProps> = props => {
             <div key={f.label} className={styles.panelFact}>
               <dt className={styles.panelFactLabel}>{f.label}</dt>
               <dd className={styles.panelFactValue} title={f.title}>{f.shape && <StatusShape kind={f.shape} size={9} />}<span>{f.value}</span></dd>
-              {f.sub && <dd className={styles.panelFactSub}>{f.sub}</dd>}
+              {f.sub && <dd className={styles.panelFactSub} title={f.title}>{f.sub}</dd>}
             </div>
           ))}
         </dl>

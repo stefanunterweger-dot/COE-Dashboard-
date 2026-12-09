@@ -57,6 +57,14 @@
             "description": "Titel oder ID der SharePoint-Liste mit den Aufträgen (Standard: CoE Cockpit Aktionen)."
           }
         },
+        "CoE Cockpit – Mindestalter für Bereinigung (Monate) (coeck_PurgeMonths)": {
+          "defaultValue": "8",
+          "type": "String",
+          "metadata": {
+            "schemaName": "coeck_PurgeMonths",
+            "description": "Nur für „Solution samt ungenutzten Komponenten löschen“ (ab 1.5.0.0): Solution und Komponenten müssen seit mindestens so vielen Monaten unverändert sein (mindestens 3; Standard 8 – wie „Inaktiv seit“ in den Webpart-Einstellungen)."
+          }
+        },
         "CoE Cockpit – SharePoint-Gruppe (coeck_AdminGroupName)": {
           "defaultValue": "CoE Cockpit Admins",
           "type": "String",
@@ -159,6 +167,73 @@
             ]
           }
         },
+        "Bereinigung_init": {
+          "type": "InitializeVariable",
+          "runAfter": {
+            "Hinweis_init": [
+              "Succeeded"
+            ]
+          },
+          "inputs": {
+            "variables": [
+              {
+                "name": "Purge",
+                "type": "boolean",
+                "value": false
+              },
+              {
+                "name": "Bereit",
+                "type": "boolean",
+                "value": false
+              },
+              {
+                "name": "Halt",
+                "type": "string",
+                "value": ""
+              },
+              {
+                "name": "Sicherung",
+                "type": "string",
+                "value": ""
+              },
+              {
+                "name": "Geloescht",
+                "type": "array",
+                "value": []
+              },
+              {
+                "name": "GeloeschtIds",
+                "type": "array",
+                "value": []
+              },
+              {
+                "name": "Bleibt",
+                "type": "array",
+                "value": []
+              },
+              {
+                "name": "FlowIDs",
+                "type": "array",
+                "value": []
+              },
+              {
+                "name": "EVIDs",
+                "type": "array",
+                "value": []
+              },
+              {
+                "name": "CRIDs",
+                "type": "array",
+                "value": []
+              },
+              {
+                "name": "AndereN",
+                "type": "integer",
+                "value": 0
+              }
+            ]
+          }
+        },
         "Auftrag_lesen": {
           "type": "OpenApiConnection",
           "inputs": {
@@ -179,7 +254,7 @@
             "authentication": "@parameters('$authentication')"
           },
           "runAfter": {
-            "Hinweis_init": [
+            "Bereinigung_init": [
               "Succeeded"
             ]
           }
@@ -283,8 +358,8 @@
                       "and": [
                         {
                           "equals": [
-                            "@triggerOutputs()?['body/Action']",
-                            "soldelete"
+                            "@contains(createArray('soldelete', 'solpurgeflow'), triggerOutputs()?['body/Action'])",
+                            true
                           ]
                         },
                         {
@@ -582,8 +657,8 @@
                     "and": [
                       {
                         "equals": [
-                          "@triggerOutputs()?['body/Action']",
-                          "soldelete"
+                          "@contains(createArray('soldelete', 'solpurgeflow'), triggerOutputs()?['body/Action'])",
+                          true
                         ]
                       },
                       {
@@ -720,8 +795,8 @@
                   "and": [
                     {
                       "equals": [
-                        "@triggerOutputs()?['body/Action']",
-                        "soldelete"
+                        "@contains(createArray('soldelete', 'solpurgeflow'), triggerOutputs()?['body/Action'])",
+                        true
                       ]
                     },
                     {
@@ -1085,6 +1160,40 @@
                         }
                       }
                     },
+                    "Fall_solpurgeflow": {
+                      "case": "solpurgeflow",
+                      "actions": {
+                        "Nur_Solution_solpurgeflow": {
+                          "type": "If",
+                          "expression": {
+                            "equals": [
+                              "@triggerOutputs()?['body/ResourceType']",
+                              "solution"
+                            ]
+                          },
+                          "actions": {
+                            "Bereinigung_anfordern_solpurgeflow": {
+                              "type": "SetVariable",
+                              "inputs": {
+                                "name": "Purge",
+                                "value": true
+                              }
+                            }
+                          },
+                          "else": {
+                            "actions": {
+                              "Abgelehnt_keine_Solution_solpurgeflow": {
+                                "type": "SetVariable",
+                                "inputs": {
+                                  "name": "Abgelehnt",
+                                  "value": "Diese Aktion gibt es nur für Solutions."
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    },
                     "Fall_mailnotice": {
                       "case": "mailnotice",
                       "actions": {
@@ -1196,6 +1305,2348 @@
             }
           }
         },
+        "Bereinigung": {
+          "type": "If",
+          "runAfter": {
+            "Ausfuehrung": [
+              "Succeeded",
+              "Failed",
+              "TimedOut"
+            ]
+          },
+          "expression": {
+            "and": [
+              {
+                "equals": [
+                  "@variables('Purge')",
+                  true
+                ]
+              },
+              {
+                "equals": [
+                  "@empty(variables('Abgelehnt'))",
+                  true
+                ]
+              },
+              {
+                "equals": [
+                  "@empty(variables('Fehler'))",
+                  true
+                ]
+              }
+            ]
+          },
+          "actions": {
+            "P_Sol_lesen": {
+              "type": "OpenApiConnection",
+              "inputs": {
+                "host": {
+                  "connectionName": "shared_commondataserviceforapps",
+                  "operationId": "GetItemWithOrganization",
+                  "apiId": "/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps"
+                },
+                "parameters": {
+                  "organization": "@triggerOutputs()?['body/EnvironmentId']",
+                  "entityName": "solutions",
+                  "recordId": "@triggerOutputs()?['body/ResourceId']",
+                  "$select": "solutionid,uniquename,friendlyname,ismanaged,isvisible,modifiedon,_parentsolutionid_value",
+                  "$expand": "publisherid($select=uniquename),createdby($select=fullname,applicationid,isdisabled,azureactivedirectoryobjectid,accessmode)"
+                },
+                "authentication": "@parameters('$authentication')",
+                "retryPolicy": {
+                  "type": "exponential",
+                  "count": 4,
+                  "interval": "PT15S"
+                }
+              },
+              "runAfter": {}
+            },
+            "P_Sol_Fehler": {
+              "type": "SetVariable",
+              "inputs": {
+                "name": "Fehler",
+                "value": "@{concat('Die Solution ließ sich nicht lesen: ', coalesce(body('P_Sol_lesen')?['error']?['message'], body('P_Sol_lesen')?['message'], actions('P_Sol_lesen')?['error']?['message'], 'Aktion P_Sol_lesen ist fehlgeschlagen.'))}"
+              },
+              "runAfter": {
+                "P_Sol_lesen": [
+                  "Failed",
+                  "TimedOut"
+                ]
+              }
+            },
+            "P_Grenze": {
+              "type": "Compose",
+              "runAfter": {
+                "P_Sol_lesen": [
+                  "Succeeded"
+                ]
+              },
+              "inputs": "@addToTime(utcNow(), mul(-1, max(3, int(parameters('CoE Cockpit – Mindestalter für Bereinigung (Monate) (coeck_PurgeMonths)')))), 'Month')"
+            },
+            "P_Grenze_Fehler": {
+              "type": "SetVariable",
+              "inputs": {
+                "name": "Fehler",
+                "value": "Die Umgebungsvariable „CoE Cockpit – Mindestalter (Monate)“ (coeck_PurgeMonths) ist keine ganze Zahl."
+              },
+              "runAfter": {
+                "P_Grenze": [
+                  "Failed"
+                ]
+              }
+            },
+            "P_Gruende": {
+              "type": "Query",
+              "runAfter": {
+                "P_Grenze": [
+                  "Succeeded"
+                ]
+              },
+              "inputs": {
+                "from": "@createArray(if(equals(body('P_Sol_lesen')?['ismanaged'], false), '', 'Die Solution ist verwaltet (managed) – Deinstallation nur über das Admin Center bzw. ALM.'), if(equals(body('P_Sol_lesen')?['isvisible'], false), 'Unsichtbare System-Solution.', ''), if(empty(body('P_Sol_lesen')?['_parentsolutionid_value']), '', 'Die Solution ist ein Patch.'), if(or(contains(createArray('default','active','basic','system','crmservicesolution'), toLower(coalesce(body('P_Sol_lesen')?['uniquename'], ''))), startsWith(toLower(coalesce(body('P_Sol_lesen')?['uniquename'], '')), 'msdyn'), startsWith(toLower(coalesce(body('P_Sol_lesen')?['uniquename'], '')), 'msft'), startsWith(toLower(coalesce(body('P_Sol_lesen')?['uniquename'], '')), 'mspp'), startsWith(toLower(coalesce(body('P_Sol_lesen')?['uniquename'], '')), 'adx'), startsWith(toLower(coalesce(body('P_Sol_lesen')?['uniquename'], '')), 'centerofexcellence'), startsWith(toLower(coalesce(body('P_Sol_lesen')?['uniquename'], '')), 'coecockpitaktionen'), startsWith(toLower(coalesce(body('P_Sol_lesen')?['publisherid']?['uniquename'], '')), 'microsoft'), equals(toLower(coalesce(body('P_Sol_lesen')?['friendlyname'], '')), 'common data services default solution')), 'System- bzw. geschützte Solution.', ''), if(and(not(empty(body('P_Sol_lesen')?['modifiedon'])), lessOrEquals(ticks(coalesce(body('P_Sol_lesen')?['modifiedon'], utcNow())), ticks(outputs('P_Grenze')))), '', concat('Die Solution wurde in den letzten ', string(parameters('CoE Cockpit – Mindestalter für Bereinigung (Monate) (coeck_PurgeMonths)')), ' Monaten geändert.')), if(and(not(empty(body('P_Sol_lesen')?['createdby'])), empty(body('P_Sol_lesen')?['createdby']?['applicationid']), not(empty(body('P_Sol_lesen')?['createdby']?['azureactivedirectoryobjectid'])), equals(body('P_Sol_lesen')?['createdby']?['isdisabled'], true), contains(createArray(0, 1, 2), body('P_Sol_lesen')?['createdby']?['accessmode']), not(contains(createArray('system', 'integration'), toLower(coalesce(body('P_Sol_lesen')?['createdby']?['fullname'], ''))))), '', 'Der Ersteller der Solution ist im Environment noch aktiv (bzw. kein deaktivierter Benutzer).'))",
+                "where": "@not(empty(item()))"
+              }
+            },
+            "P_Freigabe": {
+              "type": "If",
+              "runAfter": {
+                "P_Gruende": [
+                  "Succeeded"
+                ]
+              },
+              "expression": {
+                "equals": [
+                  "@length(body('P_Gruende'))",
+                  0
+                ]
+              },
+              "actions": {
+                "P_Patches": {
+                  "type": "OpenApiConnection",
+                  "inputs": {
+                    "host": {
+                      "connectionName": "shared_commondataserviceforapps",
+                      "operationId": "ListRecordsWithOrganization",
+                      "apiId": "/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps"
+                    },
+                    "parameters": {
+                      "organization": "@triggerOutputs()?['body/EnvironmentId']",
+                      "entityName": "solutions",
+                      "$select": "solutionid",
+                      "$filter": "@{concat('_parentsolutionid_value eq ', triggerOutputs()?['body/ResourceId'], ' or uniquename eq ''', replace(coalesce(body('P_Sol_lesen')?['uniquename'], ''), '''', ''''''), '_Upgrade''')}",
+                      "$top": 1
+                    },
+                    "authentication": "@parameters('$authentication')",
+                    "retryPolicy": {
+                      "type": "exponential",
+                      "count": 4,
+                      "interval": "PT15S"
+                    }
+                  }
+                },
+                "P_Komponenten": {
+                  "type": "OpenApiConnection",
+                  "inputs": {
+                    "host": {
+                      "connectionName": "shared_commondataserviceforapps",
+                      "operationId": "ListRecordsWithOrganization",
+                      "apiId": "/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps"
+                    },
+                    "parameters": {
+                      "organization": "@triggerOutputs()?['body/EnvironmentId']",
+                      "entityName": "solutioncomponents",
+                      "$select": "objectid,componenttype",
+                      "$filter": "@{concat('_solutionid_value eq ', triggerOutputs()?['body/ResourceId'])}",
+                      "$top": 301
+                    },
+                    "authentication": "@parameters('$authentication')",
+                    "retryPolicy": {
+                      "type": "exponential",
+                      "count": 4,
+                      "interval": "PT15S"
+                    }
+                  },
+                  "runAfter": {
+                    "P_Patches": [
+                      "Succeeded"
+                    ]
+                  }
+                },
+                "P_CR_Typ": {
+                  "type": "OpenApiConnection",
+                  "inputs": {
+                    "host": {
+                      "connectionName": "shared_commondataserviceforapps",
+                      "operationId": "ListRecordsWithOrganization",
+                      "apiId": "/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps"
+                    },
+                    "parameters": {
+                      "organization": "@triggerOutputs()?['body/EnvironmentId']",
+                      "entityName": "solutioncomponentdefinitions",
+                      "$select": "solutioncomponenttype",
+                      "$filter": "primaryentityname eq 'connectionreference'",
+                      "$top": 1
+                    },
+                    "authentication": "@parameters('$authentication')",
+                    "retryPolicy": {
+                      "type": "exponential",
+                      "count": 4,
+                      "interval": "PT15S"
+                    }
+                  },
+                  "runAfter": {
+                    "P_Komponenten": [
+                      "Succeeded"
+                    ]
+                  }
+                },
+                "P_Lesefehler": {
+                  "type": "SetVariable",
+                  "inputs": {
+                    "name": "Fehler",
+                    "value": "@{concat('Die Komponenten der Solution ließen sich nicht lesen: ', coalesce(body('P_Patches')?['error']?['message'], body('P_Komponenten')?['error']?['message'], body('P_CR_Typ')?['error']?['message'], 'unbekannter Fehler'))}"
+                  },
+                  "runAfter": {
+                    "P_CR_Typ": [
+                      "Failed",
+                      "TimedOut",
+                      "Skipped"
+                    ]
+                  }
+                },
+                "P_Flows_q": {
+                  "type": "Query",
+                  "runAfter": {
+                    "P_CR_Typ": [
+                      "Succeeded"
+                    ]
+                  },
+                  "inputs": {
+                    "from": "@coalesce(body('P_Komponenten')?['value'], createArray())",
+                    "where": "@equals(item()?['componenttype'], 29)"
+                  }
+                },
+                "P_EV_q": {
+                  "type": "Query",
+                  "runAfter": {
+                    "P_Flows_q": [
+                      "Succeeded"
+                    ]
+                  },
+                  "inputs": {
+                    "from": "@coalesce(body('P_Komponenten')?['value'], createArray())",
+                    "where": "@equals(item()?['componenttype'], 380)"
+                  }
+                },
+                "P_CR_q": {
+                  "type": "Query",
+                  "runAfter": {
+                    "P_EV_q": [
+                      "Succeeded"
+                    ]
+                  },
+                  "inputs": {
+                    "from": "@coalesce(body('P_Komponenten')?['value'], createArray())",
+                    "where": "@equals(item()?['componenttype'], coalesce(first(coalesce(body('P_CR_Typ')?['value'], createArray()))?['solutioncomponenttype'], -1))"
+                  }
+                },
+                "P_Flows_s": {
+                  "type": "Select",
+                  "runAfter": {
+                    "P_CR_q": [
+                      "Succeeded"
+                    ]
+                  },
+                  "inputs": {
+                    "from": "@body('P_Flows_q')",
+                    "select": "@toLower(item()?['objectid'])"
+                  }
+                },
+                "P_EV_s": {
+                  "type": "Select",
+                  "runAfter": {
+                    "P_Flows_s": [
+                      "Succeeded"
+                    ]
+                  },
+                  "inputs": {
+                    "from": "@body('P_EV_q')",
+                    "select": "@toLower(item()?['objectid'])"
+                  }
+                },
+                "P_CR_s": {
+                  "type": "Select",
+                  "runAfter": {
+                    "P_EV_s": [
+                      "Succeeded"
+                    ]
+                  },
+                  "inputs": {
+                    "from": "@body('P_CR_q')",
+                    "select": "@toLower(item()?['objectid'])"
+                  }
+                },
+                "P_Andere_q": {
+                  "type": "Query",
+                  "runAfter": {
+                    "P_CR_s": [
+                      "Succeeded"
+                    ]
+                  },
+                  "inputs": {
+                    "from": "@coalesce(body('P_Komponenten')?['value'], createArray())",
+                    "where": "@and(not(contains(createArray(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 16, 17, 18, 20, 21, 22, 23, 24, 25, 26, 59, 60, 62, 63, 65, 70, 71, 80, 29, 380, 381), item()?['componenttype'])), not(equals(item()?['componenttype'], coalesce(first(coalesce(body('P_CR_Typ')?['value'], createArray()))?['solutioncomponenttype'], -1))))"
+                  }
+                },
+                "P_Umfang": {
+                  "type": "If",
+                  "runAfter": {
+                    "P_Andere_q": [
+                      "Succeeded"
+                    ]
+                  },
+                  "expression": {
+                    "and": [
+                      {
+                        "equals": [
+                          "@length(coalesce(body('P_Patches')?['value'], createArray()))",
+                          0
+                        ]
+                      },
+                      {
+                        "lessOrEquals": [
+                          "@length(coalesce(body('P_Komponenten')?['value'], createArray()))",
+                          300
+                        ]
+                      }
+                    ]
+                  },
+                  "actions": {
+                    "P_set_flows": {
+                      "type": "SetVariable",
+                      "inputs": {
+                        "name": "FlowIDs",
+                        "value": "@body('P_Flows_s')"
+                      },
+                      "runAfter": {}
+                    },
+                    "P_set_ev": {
+                      "type": "SetVariable",
+                      "inputs": {
+                        "name": "EVIDs",
+                        "value": "@body('P_EV_s')"
+                      },
+                      "runAfter": {
+                        "P_set_flows": [
+                          "Succeeded"
+                        ]
+                      }
+                    },
+                    "P_set_cr": {
+                      "type": "SetVariable",
+                      "inputs": {
+                        "name": "CRIDs",
+                        "value": "@body('P_CR_s')"
+                      },
+                      "runAfter": {
+                        "P_set_ev": [
+                          "Succeeded"
+                        ]
+                      }
+                    },
+                    "P_set_andere": {
+                      "type": "SetVariable",
+                      "inputs": {
+                        "name": "AndereN",
+                        "value": "@length(body('P_Andere_q'))"
+                      },
+                      "runAfter": {
+                        "P_set_cr": [
+                          "Succeeded"
+                        ]
+                      }
+                    },
+                    "P_set_bereit": {
+                      "type": "SetVariable",
+                      "inputs": {
+                        "name": "Bereit",
+                        "value": true
+                      },
+                      "runAfter": {
+                        "P_set_andere": [
+                          "Succeeded"
+                        ]
+                      }
+                    }
+                  },
+                  "else": {
+                    "actions": {
+                      "P_zu_gross": {
+                        "type": "SetVariable",
+                        "inputs": {
+                          "name": "Abgelehnt",
+                          "value": "@{if(greater(length(coalesce(body('P_Patches')?['value'], createArray())), 0), 'Nicht gelöscht: Zur Solution gibt es Patches bzw. ein offenes Upgrade.', 'Nicht gelöscht: Die Solution hat mehr als 300 Komponenten – bitte im Cockpit („Solution gesamt löschen“) bzw. von Hand bereinigen.')}"
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              "else": {
+                "actions": {
+                  "P_abgelehnt": {
+                    "type": "SetVariable",
+                    "inputs": {
+                      "name": "Abgelehnt",
+                      "value": "@{concat('Nicht gelöscht: ', join(body('P_Gruende'), ' '))}"
+                    }
+                  }
+                }
+              }
+            },
+            "P_Flows1": {
+              "type": "Foreach",
+              "foreach": "@variables('FlowIDs')",
+              "actions": {
+                "P_F1": {
+                  "type": "If",
+                  "expression": {
+                    "and": [
+                      {
+                        "equals": [
+                          "@empty(variables('Halt'))",
+                          true
+                        ]
+                      },
+                      {
+                        "equals": [
+                          "@contains(variables('GeloeschtIds'), items('P_Flows1'))",
+                          false
+                        ]
+                      }
+                    ]
+                  },
+                  "actions": {
+                    "P_F1_lesen": {
+                      "type": "OpenApiConnection",
+                      "inputs": {
+                        "host": {
+                          "connectionName": "shared_commondataserviceforapps",
+                          "operationId": "GetItemWithOrganization",
+                          "apiId": "/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps"
+                        },
+                        "parameters": {
+                          "organization": "@triggerOutputs()?['body/EnvironmentId']",
+                          "entityName": "workflows",
+                          "recordId": "@items('P_Flows1')",
+                          "$select": "workflowid,name,category,type,statecode,ismanaged,modifiedon"
+                        },
+                        "authentication": "@parameters('$authentication')",
+                        "retryPolicy": {
+                          "type": "exponential",
+                          "count": 4,
+                          "interval": "PT15S"
+                        }
+                      }
+                    },
+                    "P_F1_schon_weg": {
+                      "type": "If",
+                      "runAfter": {
+                        "P_F1_lesen": [
+                          "Failed",
+                          "TimedOut"
+                        ]
+                      },
+                      "expression": {
+                        "equals": [
+                          "@outputs('P_F1_lesen')?['statusCode']",
+                          404
+                        ]
+                      },
+                      "actions": {
+                        "P_F1_weg_id": {
+                          "type": "AppendToArrayVariable",
+                          "inputs": {
+                            "name": "GeloeschtIds",
+                            "value": "@items('P_Flows1')"
+                          }
+                        },
+                        "P_F1_weg_text": {
+                          "type": "AppendToArrayVariable",
+                          "inputs": {
+                            "name": "Geloescht",
+                            "value": "@{concat(concat('Flow „', coalesce(body('P_F1_lesen')?['name'], items('P_Flows1')), '“'), ' (war bereits gelöscht)')}"
+                          },
+                          "runAfter": {
+                            "P_F1_weg_id": [
+                              "Succeeded"
+                            ]
+                          }
+                        }
+                      },
+                      "else": {
+                        "actions": {
+                          "P_F1_lese_halt": {
+                            "type": "SetVariable",
+                            "inputs": {
+                              "name": "Halt",
+                              "value": "@{concat(concat('Flow „', coalesce(body('P_F1_lesen')?['name'], items('P_Flows1')), '“'), ' ließ sich nicht lesen: ', coalesce(body('P_F1_lesen')?['error']?['message'], body('P_F1_lesen')?['message'], actions('P_F1_lesen')?['error']?['message'], 'Aktion P_F1_lesen ist fehlgeschlagen.'))}"
+                            },
+                            "runAfter": {}
+                          }
+                        }
+                      }
+                    },
+                    "P_F1_unveraendert": {
+                      "type": "If",
+                      "runAfter": {
+                        "P_F1_lesen": [
+                          "Succeeded"
+                        ]
+                      },
+                      "expression": {
+                        "equals": [
+                          "@and(equals(body('P_F1_lesen')?['category'], 5), equals(body('P_F1_lesen')?['type'], 1), equals(body('P_F1_lesen')?['statecode'], 0), equals(body('P_F1_lesen')?['ismanaged'], false), lessOrEquals(ticks(coalesce(body('P_F1_lesen')?['modifiedon'], utcNow())), ticks(outputs('P_Grenze'))))",
+                          true
+                        ]
+                      },
+                      "actions": {
+                        "P_F1_andere": {
+                          "type": "OpenApiConnection",
+                          "inputs": {
+                            "host": {
+                              "connectionName": "shared_commondataserviceforapps",
+                              "operationId": "ListRecordsWithOrganization",
+                              "apiId": "/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps"
+                            },
+                            "parameters": {
+                              "organization": "@triggerOutputs()?['body/EnvironmentId']",
+                              "entityName": "solutioncomponents",
+                              "$select": "objectid,_solutionid_value",
+                              "$filter": "@{concat('objectid eq ', items('P_Flows1'), ' and _solutionid_value ne ', triggerOutputs()?['body/ResourceId'])}",
+                              "$top": 50,
+                              "$expand": "solutionid($select=uniquename)"
+                            },
+                            "authentication": "@parameters('$authentication')",
+                            "retryPolicy": {
+                              "type": "exponential",
+                              "count": 4,
+                              "interval": "PT15S"
+                            }
+                          }
+                        },
+                        "P_F1_andere_echt": {
+                          "type": "Query",
+                          "inputs": {
+                            "from": "@coalesce(body('P_F1_andere')?['value'], createArray())",
+                            "where": "@not(or(contains(createArray('fd140aaf-4df4-11dd-bd17-0019b9312238','fd140aae-4df4-11dd-bd17-0019b9312238'), toLower(coalesce(item()?['_solutionid_value'], ''))), contains(createArray('default','active','basic'), toLower(coalesce(item()?['solutionid']?['uniquename'], '')))))"
+                          },
+                          "runAfter": {
+                            "P_F1_andere": [
+                              "Succeeded"
+                            ]
+                          }
+                        },
+                        "P_F1_abh": {
+                          "type": "OpenApiConnection",
+                          "inputs": {
+                            "host": {
+                              "connectionName": "shared_commondataserviceforapps",
+                              "operationId": "ListRecordsWithOrganization",
+                              "apiId": "/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps"
+                            },
+                            "parameters": {
+                              "organization": "@triggerOutputs()?['body/EnvironmentId']",
+                              "entityName": "dependencies",
+                              "$select": "dependentcomponentobjectid,dependentcomponenttype",
+                              "$filter": "@{concat('requiredcomponentobjectid eq ', items('P_Flows1'))}",
+                              "$top": 20
+                            },
+                            "authentication": "@parameters('$authentication')",
+                            "retryPolicy": {
+                              "type": "exponential",
+                              "count": 4,
+                              "interval": "PT15S"
+                            }
+                          },
+                          "runAfter": {
+                            "P_F1_andere_echt": [
+                              "Succeeded"
+                            ]
+                          }
+                        },
+                        "P_F1_pruef_halt": {
+                          "type": "SetVariable",
+                          "inputs": {
+                            "name": "Halt",
+                            "value": "@{concat('Prüfung von ', concat('Flow „', coalesce(body('P_F1_lesen')?['name'], items('P_Flows1')), '“'), ' fehlgeschlagen – nichts weiter gelöscht.')}"
+                          },
+                          "runAfter": {
+                            "P_F1_abh": [
+                              "Failed",
+                              "TimedOut",
+                              "Skipped"
+                            ]
+                          }
+                        },
+                        "P_F1_frei": {
+                          "type": "If",
+                          "runAfter": {
+                            "P_F1_abh": [
+                              "Succeeded"
+                            ]
+                          },
+                          "expression": {
+                            "and": [
+                              {
+                                "equals": [
+                                  "@length(body('P_F1_andere_echt'))",
+                                  0
+                                ]
+                              },
+                              {
+                                "equals": [
+                                  "@length(coalesce(body('P_F1_abh')?['value'], createArray()))",
+                                  0
+                                ]
+                              }
+                            ]
+                          },
+                          "actions": {
+                            "P_F1_loeschen": {
+                              "type": "OpenApiConnection",
+                              "inputs": {
+                                "host": {
+                                  "connectionName": "shared_commondataserviceforapps",
+                                  "operationId": "DeleteRecordWithOrganization",
+                                  "apiId": "/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps"
+                                },
+                                "parameters": {
+                                  "organization": "@triggerOutputs()?['body/EnvironmentId']",
+                                  "entityName": "workflows",
+                                  "recordId": "@items('P_Flows1')"
+                                },
+                                "authentication": "@parameters('$authentication')",
+                                "retryPolicy": {
+                                  "type": "exponential",
+                                  "count": 4,
+                                  "interval": "PT15S"
+                                }
+                              }
+                            },
+                            "P_F1_ok_id": {
+                              "type": "AppendToArrayVariable",
+                              "inputs": {
+                                "name": "GeloeschtIds",
+                                "value": "@items('P_Flows1')"
+                              },
+                              "runAfter": {
+                                "P_F1_loeschen": [
+                                  "Succeeded"
+                                ]
+                              }
+                            },
+                            "P_F1_ok_text": {
+                              "type": "AppendToArrayVariable",
+                              "inputs": {
+                                "name": "Geloescht",
+                                "value": "@concat('Flow „', coalesce(body('P_F1_lesen')?['name'], items('P_Flows1')), '“')"
+                              },
+                              "runAfter": {
+                                "P_F1_ok_id": [
+                                  "Succeeded"
+                                ]
+                              }
+                            },
+                            "P_F1_nachlesen": {
+                              "type": "OpenApiConnection",
+                              "inputs": {
+                                "host": {
+                                  "connectionName": "shared_commondataserviceforapps",
+                                  "operationId": "GetItemWithOrganization",
+                                  "apiId": "/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps"
+                                },
+                                "parameters": {
+                                  "organization": "@triggerOutputs()?['body/EnvironmentId']",
+                                  "entityName": "workflows",
+                                  "recordId": "@items('P_Flows1')",
+                                  "$select": "workflowid"
+                                },
+                                "authentication": "@parameters('$authentication')"
+                              },
+                              "runAfter": {
+                                "P_F1_loeschen": [
+                                  "Failed",
+                                  "TimedOut"
+                                ]
+                              }
+                            },
+                            "P_F1_nachlesen_weg": {
+                              "type": "If",
+                              "runAfter": {
+                                "P_F1_nachlesen": [
+                                  "Failed",
+                                  "TimedOut"
+                                ]
+                              },
+                              "expression": {
+                                "equals": [
+                                  "@outputs('P_F1_nachlesen')?['statusCode']",
+                                  404
+                                ]
+                              },
+                              "actions": {
+                                "P_F1_n_id": {
+                                  "type": "AppendToArrayVariable",
+                                  "inputs": {
+                                    "name": "GeloeschtIds",
+                                    "value": "@items('P_Flows1')"
+                                  }
+                                },
+                                "P_F1_n_text": {
+                                  "type": "AppendToArrayVariable",
+                                  "inputs": {
+                                    "name": "Geloescht",
+                                    "value": "@concat('Flow „', coalesce(body('P_F1_lesen')?['name'], items('P_Flows1')), '“')"
+                                  },
+                                  "runAfter": {
+                                    "P_F1_n_id": [
+                                      "Succeeded"
+                                    ]
+                                  }
+                                }
+                              },
+                              "else": {
+                                "actions": {
+                                  "P_F1_n_halt": {
+                                    "type": "SetVariable",
+                                    "inputs": {
+                                      "name": "Halt",
+                                      "value": "@{concat('Löschen von ', concat('Flow „', coalesce(body('P_F1_lesen')?['name'], items('P_Flows1')), '“'), ' fehlgeschlagen: ', coalesce(body('P_F1_loeschen')?['error']?['message'], body('P_F1_loeschen')?['message'], actions('P_F1_loeschen')?['error']?['message'], 'Aktion P_F1_loeschen ist fehlgeschlagen.'))}"
+                                    },
+                                    "runAfter": {}
+                                  }
+                                }
+                              }
+                            },
+                            "P_F1_noch_da": {
+                              "type": "SetVariable",
+                              "inputs": {
+                                "name": "Halt",
+                                "value": "@{concat('Löschen von ', concat('Flow „', coalesce(body('P_F1_lesen')?['name'], items('P_Flows1')), '“'), ' fehlgeschlagen: ', coalesce(body('P_F1_loeschen')?['error']?['message'], body('P_F1_loeschen')?['message'], actions('P_F1_loeschen')?['error']?['message'], 'Aktion P_F1_loeschen ist fehlgeschlagen.'))}"
+                              },
+                              "runAfter": {
+                                "P_F1_nachlesen": [
+                                  "Succeeded"
+                                ]
+                              }
+                            }
+                          },
+                          "else": {
+                            "actions": {}
+                          }
+                        }
+                      },
+                      "else": {
+                        "actions": {}
+                      }
+                    }
+                  },
+                  "else": {
+                    "actions": {}
+                  }
+                }
+              },
+              "runAfter": {
+                "P_Freigabe": [
+                  "Succeeded",
+                  "Failed",
+                  "Skipped",
+                  "TimedOut"
+                ]
+              },
+              "runtimeConfiguration": {
+                "concurrency": {
+                  "repetitions": 1
+                }
+              }
+            },
+            "P_Flows2": {
+              "type": "Foreach",
+              "foreach": "@variables('FlowIDs')",
+              "actions": {
+                "P_F2": {
+                  "type": "If",
+                  "expression": {
+                    "and": [
+                      {
+                        "equals": [
+                          "@empty(variables('Halt'))",
+                          true
+                        ]
+                      },
+                      {
+                        "equals": [
+                          "@contains(variables('GeloeschtIds'), items('P_Flows2'))",
+                          false
+                        ]
+                      }
+                    ]
+                  },
+                  "actions": {
+                    "P_F2_lesen": {
+                      "type": "OpenApiConnection",
+                      "inputs": {
+                        "host": {
+                          "connectionName": "shared_commondataserviceforapps",
+                          "operationId": "GetItemWithOrganization",
+                          "apiId": "/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps"
+                        },
+                        "parameters": {
+                          "organization": "@triggerOutputs()?['body/EnvironmentId']",
+                          "entityName": "workflows",
+                          "recordId": "@items('P_Flows2')",
+                          "$select": "workflowid,name,category,type,statecode,ismanaged,modifiedon"
+                        },
+                        "authentication": "@parameters('$authentication')",
+                        "retryPolicy": {
+                          "type": "exponential",
+                          "count": 4,
+                          "interval": "PT15S"
+                        }
+                      }
+                    },
+                    "P_F2_schon_weg": {
+                      "type": "If",
+                      "runAfter": {
+                        "P_F2_lesen": [
+                          "Failed",
+                          "TimedOut"
+                        ]
+                      },
+                      "expression": {
+                        "equals": [
+                          "@outputs('P_F2_lesen')?['statusCode']",
+                          404
+                        ]
+                      },
+                      "actions": {
+                        "P_F2_weg_id": {
+                          "type": "AppendToArrayVariable",
+                          "inputs": {
+                            "name": "GeloeschtIds",
+                            "value": "@items('P_Flows2')"
+                          }
+                        },
+                        "P_F2_weg_text": {
+                          "type": "AppendToArrayVariable",
+                          "inputs": {
+                            "name": "Geloescht",
+                            "value": "@{concat(concat('Flow „', coalesce(body('P_F2_lesen')?['name'], items('P_Flows2')), '“'), ' (war bereits gelöscht)')}"
+                          },
+                          "runAfter": {
+                            "P_F2_weg_id": [
+                              "Succeeded"
+                            ]
+                          }
+                        }
+                      },
+                      "else": {
+                        "actions": {
+                          "P_F2_lese_halt": {
+                            "type": "SetVariable",
+                            "inputs": {
+                              "name": "Halt",
+                              "value": "@{concat(concat('Flow „', coalesce(body('P_F2_lesen')?['name'], items('P_Flows2')), '“'), ' ließ sich nicht lesen: ', coalesce(body('P_F2_lesen')?['error']?['message'], body('P_F2_lesen')?['message'], actions('P_F2_lesen')?['error']?['message'], 'Aktion P_F2_lesen ist fehlgeschlagen.'))}"
+                            },
+                            "runAfter": {}
+                          }
+                        }
+                      }
+                    },
+                    "P_F2_unveraendert": {
+                      "type": "If",
+                      "runAfter": {
+                        "P_F2_lesen": [
+                          "Succeeded"
+                        ]
+                      },
+                      "expression": {
+                        "equals": [
+                          "@and(equals(body('P_F2_lesen')?['category'], 5), equals(body('P_F2_lesen')?['type'], 1), equals(body('P_F2_lesen')?['statecode'], 0), equals(body('P_F2_lesen')?['ismanaged'], false), lessOrEquals(ticks(coalesce(body('P_F2_lesen')?['modifiedon'], utcNow())), ticks(outputs('P_Grenze'))))",
+                          true
+                        ]
+                      },
+                      "actions": {
+                        "P_F2_andere": {
+                          "type": "OpenApiConnection",
+                          "inputs": {
+                            "host": {
+                              "connectionName": "shared_commondataserviceforapps",
+                              "operationId": "ListRecordsWithOrganization",
+                              "apiId": "/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps"
+                            },
+                            "parameters": {
+                              "organization": "@triggerOutputs()?['body/EnvironmentId']",
+                              "entityName": "solutioncomponents",
+                              "$select": "objectid,_solutionid_value",
+                              "$filter": "@{concat('objectid eq ', items('P_Flows2'), ' and _solutionid_value ne ', triggerOutputs()?['body/ResourceId'])}",
+                              "$top": 50,
+                              "$expand": "solutionid($select=uniquename)"
+                            },
+                            "authentication": "@parameters('$authentication')",
+                            "retryPolicy": {
+                              "type": "exponential",
+                              "count": 4,
+                              "interval": "PT15S"
+                            }
+                          }
+                        },
+                        "P_F2_andere_echt": {
+                          "type": "Query",
+                          "inputs": {
+                            "from": "@coalesce(body('P_F2_andere')?['value'], createArray())",
+                            "where": "@not(or(contains(createArray('fd140aaf-4df4-11dd-bd17-0019b9312238','fd140aae-4df4-11dd-bd17-0019b9312238'), toLower(coalesce(item()?['_solutionid_value'], ''))), contains(createArray('default','active','basic'), toLower(coalesce(item()?['solutionid']?['uniquename'], '')))))"
+                          },
+                          "runAfter": {
+                            "P_F2_andere": [
+                              "Succeeded"
+                            ]
+                          }
+                        },
+                        "P_F2_abh": {
+                          "type": "OpenApiConnection",
+                          "inputs": {
+                            "host": {
+                              "connectionName": "shared_commondataserviceforapps",
+                              "operationId": "ListRecordsWithOrganization",
+                              "apiId": "/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps"
+                            },
+                            "parameters": {
+                              "organization": "@triggerOutputs()?['body/EnvironmentId']",
+                              "entityName": "dependencies",
+                              "$select": "dependentcomponentobjectid,dependentcomponenttype",
+                              "$filter": "@{concat('requiredcomponentobjectid eq ', items('P_Flows2'))}",
+                              "$top": 20
+                            },
+                            "authentication": "@parameters('$authentication')",
+                            "retryPolicy": {
+                              "type": "exponential",
+                              "count": 4,
+                              "interval": "PT15S"
+                            }
+                          },
+                          "runAfter": {
+                            "P_F2_andere_echt": [
+                              "Succeeded"
+                            ]
+                          }
+                        },
+                        "P_F2_pruef_halt": {
+                          "type": "SetVariable",
+                          "inputs": {
+                            "name": "Halt",
+                            "value": "@{concat('Prüfung von ', concat('Flow „', coalesce(body('P_F2_lesen')?['name'], items('P_Flows2')), '“'), ' fehlgeschlagen – nichts weiter gelöscht.')}"
+                          },
+                          "runAfter": {
+                            "P_F2_abh": [
+                              "Failed",
+                              "TimedOut",
+                              "Skipped"
+                            ]
+                          }
+                        },
+                        "P_F2_frei": {
+                          "type": "If",
+                          "runAfter": {
+                            "P_F2_abh": [
+                              "Succeeded"
+                            ]
+                          },
+                          "expression": {
+                            "and": [
+                              {
+                                "equals": [
+                                  "@length(body('P_F2_andere_echt'))",
+                                  0
+                                ]
+                              },
+                              {
+                                "equals": [
+                                  "@length(coalesce(body('P_F2_abh')?['value'], createArray()))",
+                                  0
+                                ]
+                              }
+                            ]
+                          },
+                          "actions": {
+                            "P_F2_loeschen": {
+                              "type": "OpenApiConnection",
+                              "inputs": {
+                                "host": {
+                                  "connectionName": "shared_commondataserviceforapps",
+                                  "operationId": "DeleteRecordWithOrganization",
+                                  "apiId": "/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps"
+                                },
+                                "parameters": {
+                                  "organization": "@triggerOutputs()?['body/EnvironmentId']",
+                                  "entityName": "workflows",
+                                  "recordId": "@items('P_Flows2')"
+                                },
+                                "authentication": "@parameters('$authentication')",
+                                "retryPolicy": {
+                                  "type": "exponential",
+                                  "count": 4,
+                                  "interval": "PT15S"
+                                }
+                              }
+                            },
+                            "P_F2_ok_id": {
+                              "type": "AppendToArrayVariable",
+                              "inputs": {
+                                "name": "GeloeschtIds",
+                                "value": "@items('P_Flows2')"
+                              },
+                              "runAfter": {
+                                "P_F2_loeschen": [
+                                  "Succeeded"
+                                ]
+                              }
+                            },
+                            "P_F2_ok_text": {
+                              "type": "AppendToArrayVariable",
+                              "inputs": {
+                                "name": "Geloescht",
+                                "value": "@concat('Flow „', coalesce(body('P_F2_lesen')?['name'], items('P_Flows2')), '“')"
+                              },
+                              "runAfter": {
+                                "P_F2_ok_id": [
+                                  "Succeeded"
+                                ]
+                              }
+                            },
+                            "P_F2_nachlesen": {
+                              "type": "OpenApiConnection",
+                              "inputs": {
+                                "host": {
+                                  "connectionName": "shared_commondataserviceforapps",
+                                  "operationId": "GetItemWithOrganization",
+                                  "apiId": "/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps"
+                                },
+                                "parameters": {
+                                  "organization": "@triggerOutputs()?['body/EnvironmentId']",
+                                  "entityName": "workflows",
+                                  "recordId": "@items('P_Flows2')",
+                                  "$select": "workflowid"
+                                },
+                                "authentication": "@parameters('$authentication')"
+                              },
+                              "runAfter": {
+                                "P_F2_loeschen": [
+                                  "Failed",
+                                  "TimedOut"
+                                ]
+                              }
+                            },
+                            "P_F2_nachlesen_weg": {
+                              "type": "If",
+                              "runAfter": {
+                                "P_F2_nachlesen": [
+                                  "Failed",
+                                  "TimedOut"
+                                ]
+                              },
+                              "expression": {
+                                "equals": [
+                                  "@outputs('P_F2_nachlesen')?['statusCode']",
+                                  404
+                                ]
+                              },
+                              "actions": {
+                                "P_F2_n_id": {
+                                  "type": "AppendToArrayVariable",
+                                  "inputs": {
+                                    "name": "GeloeschtIds",
+                                    "value": "@items('P_Flows2')"
+                                  }
+                                },
+                                "P_F2_n_text": {
+                                  "type": "AppendToArrayVariable",
+                                  "inputs": {
+                                    "name": "Geloescht",
+                                    "value": "@concat('Flow „', coalesce(body('P_F2_lesen')?['name'], items('P_Flows2')), '“')"
+                                  },
+                                  "runAfter": {
+                                    "P_F2_n_id": [
+                                      "Succeeded"
+                                    ]
+                                  }
+                                }
+                              },
+                              "else": {
+                                "actions": {
+                                  "P_F2_n_halt": {
+                                    "type": "SetVariable",
+                                    "inputs": {
+                                      "name": "Halt",
+                                      "value": "@{concat('Löschen von ', concat('Flow „', coalesce(body('P_F2_lesen')?['name'], items('P_Flows2')), '“'), ' fehlgeschlagen: ', coalesce(body('P_F2_loeschen')?['error']?['message'], body('P_F2_loeschen')?['message'], actions('P_F2_loeschen')?['error']?['message'], 'Aktion P_F2_loeschen ist fehlgeschlagen.'))}"
+                                    },
+                                    "runAfter": {}
+                                  }
+                                }
+                              }
+                            },
+                            "P_F2_noch_da": {
+                              "type": "SetVariable",
+                              "inputs": {
+                                "name": "Halt",
+                                "value": "@{concat('Löschen von ', concat('Flow „', coalesce(body('P_F2_lesen')?['name'], items('P_Flows2')), '“'), ' fehlgeschlagen: ', coalesce(body('P_F2_loeschen')?['error']?['message'], body('P_F2_loeschen')?['message'], actions('P_F2_loeschen')?['error']?['message'], 'Aktion P_F2_loeschen ist fehlgeschlagen.'))}"
+                              },
+                              "runAfter": {
+                                "P_F2_nachlesen": [
+                                  "Succeeded"
+                                ]
+                              }
+                            }
+                          },
+                          "else": {
+                            "actions": {
+                              "P_F2_bleibt": {
+                                "type": "AppendToArrayVariable",
+                                "inputs": {
+                                  "name": "Bleibt",
+                                  "value": "@concat(concat('Flow „', coalesce(body('P_F2_lesen')?['name'], items('P_Flows2')), '“'), ' (', if(greater(length(body('P_F2_andere_echt')), 0), concat('auch in Solution „', coalesce(first(body('P_F2_andere_echt'))?['solutionid']?['uniquename'], first(body('P_F2_andere_echt'))?['_solutionid_value']), '“'), 'wird noch verwendet'), ')')"
+                                }
+                              }
+                            }
+                          }
+                        }
+                      },
+                      "else": {
+                        "actions": {
+                          "P_F2_geaendert": {
+                            "type": "AppendToArrayVariable",
+                            "inputs": {
+                              "name": "Bleibt",
+                              "value": "@{concat(concat('Flow „', coalesce(body('P_F2_lesen')?['name'], items('P_Flows2')), '“'), ' (', if(not(equals(body('P_F2_lesen')?['category'], 5)), 'kein Cloud-Flow', if(not(equals(body('P_F2_lesen')?['type'], 1)), 'Vorlage', if(not(equals(body('P_F2_lesen')?['statecode'], 0)), 'eingeschaltet', if(equals(body('P_F2_lesen')?['ismanaged'], false), concat('in den letzten ', string(parameters('CoE Cockpit – Mindestalter für Bereinigung (Monate) (coeck_PurgeMonths)')), ' Monaten geändert'), 'verwaltet')))), ')')}"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  },
+                  "else": {
+                    "actions": {}
+                  }
+                }
+              },
+              "runAfter": {
+                "P_Flows1": [
+                  "Succeeded",
+                  "Failed",
+                  "TimedOut"
+                ]
+              },
+              "runtimeConfiguration": {
+                "concurrency": {
+                  "repetitions": 1
+                }
+              }
+            },
+            "P_Rest_frei": {
+              "type": "Compose",
+              "runAfter": {
+                "P_Flows2": [
+                  "Succeeded",
+                  "Failed",
+                  "TimedOut"
+                ]
+              },
+              "inputs": "@and(empty(variables('Halt')), variables('Bereit'), equals(variables('AndereN'), 0), equals(length(intersection(variables('FlowIDs'), variables('GeloeschtIds'))), length(variables('FlowIDs'))))"
+            },
+            "P_EV": {
+              "type": "Foreach",
+              "foreach": "@if(outputs('P_Rest_frei'), variables('EVIDs'), createArray())",
+              "actions": {
+                "P_E": {
+                  "type": "If",
+                  "expression": {
+                    "and": [
+                      {
+                        "equals": [
+                          "@empty(variables('Halt'))",
+                          true
+                        ]
+                      },
+                      {
+                        "equals": [
+                          "@contains(variables('GeloeschtIds'), items('P_EV'))",
+                          false
+                        ]
+                      }
+                    ]
+                  },
+                  "actions": {
+                    "P_E_lesen": {
+                      "type": "OpenApiConnection",
+                      "inputs": {
+                        "host": {
+                          "connectionName": "shared_commondataserviceforapps",
+                          "operationId": "GetItemWithOrganization",
+                          "apiId": "/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps"
+                        },
+                        "parameters": {
+                          "organization": "@triggerOutputs()?['body/EnvironmentId']",
+                          "entityName": "environmentvariabledefinitions",
+                          "recordId": "@items('P_EV')",
+                          "$select": "environmentvariabledefinitionid,schemaname,displayname,defaultvalue,type,ismanaged,modifiedon"
+                        },
+                        "authentication": "@parameters('$authentication')",
+                        "retryPolicy": {
+                          "type": "exponential",
+                          "count": 4,
+                          "interval": "PT15S"
+                        }
+                      }
+                    },
+                    "P_E_schon_weg": {
+                      "type": "If",
+                      "runAfter": {
+                        "P_E_lesen": [
+                          "Failed",
+                          "TimedOut"
+                        ]
+                      },
+                      "expression": {
+                        "equals": [
+                          "@outputs('P_E_lesen')?['statusCode']",
+                          404
+                        ]
+                      },
+                      "actions": {
+                        "P_E_weg_id": {
+                          "type": "AppendToArrayVariable",
+                          "inputs": {
+                            "name": "GeloeschtIds",
+                            "value": "@items('P_EV')"
+                          }
+                        },
+                        "P_E_weg_text": {
+                          "type": "AppendToArrayVariable",
+                          "inputs": {
+                            "name": "Geloescht",
+                            "value": "@{concat(concat('Umgebungsvariable „', coalesce(body('P_E_lesen')?['schemaname'], items('P_EV')), '“'), ' (war bereits gelöscht)')}"
+                          },
+                          "runAfter": {
+                            "P_E_weg_id": [
+                              "Succeeded"
+                            ]
+                          }
+                        }
+                      },
+                      "else": {
+                        "actions": {
+                          "P_E_lese_halt": {
+                            "type": "SetVariable",
+                            "inputs": {
+                              "name": "Halt",
+                              "value": "@{concat(concat('Umgebungsvariable „', coalesce(body('P_E_lesen')?['schemaname'], items('P_EV')), '“'), ' ließ sich nicht lesen: ', coalesce(body('P_E_lesen')?['error']?['message'], body('P_E_lesen')?['message'], actions('P_E_lesen')?['error']?['message'], 'Aktion P_E_lesen ist fehlgeschlagen.'))}"
+                            },
+                            "runAfter": {}
+                          }
+                        }
+                      }
+                    },
+                    "P_E_unveraendert": {
+                      "type": "If",
+                      "runAfter": {
+                        "P_E_lesen": [
+                          "Succeeded"
+                        ]
+                      },
+                      "expression": {
+                        "equals": [
+                          "@and(equals(body('P_E_lesen')?['ismanaged'], false), lessOrEquals(ticks(coalesce(body('P_E_lesen')?['modifiedon'], utcNow())), ticks(outputs('P_Grenze'))))",
+                          true
+                        ]
+                      },
+                      "actions": {
+                        "P_E_andere": {
+                          "type": "OpenApiConnection",
+                          "inputs": {
+                            "host": {
+                              "connectionName": "shared_commondataserviceforapps",
+                              "operationId": "ListRecordsWithOrganization",
+                              "apiId": "/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps"
+                            },
+                            "parameters": {
+                              "organization": "@triggerOutputs()?['body/EnvironmentId']",
+                              "entityName": "solutioncomponents",
+                              "$select": "objectid,_solutionid_value",
+                              "$filter": "@{concat('objectid eq ', items('P_EV'), ' and _solutionid_value ne ', triggerOutputs()?['body/ResourceId'])}",
+                              "$top": 50,
+                              "$expand": "solutionid($select=uniquename)"
+                            },
+                            "authentication": "@parameters('$authentication')",
+                            "retryPolicy": {
+                              "type": "exponential",
+                              "count": 4,
+                              "interval": "PT15S"
+                            }
+                          }
+                        },
+                        "P_E_andere_echt": {
+                          "type": "Query",
+                          "inputs": {
+                            "from": "@coalesce(body('P_E_andere')?['value'], createArray())",
+                            "where": "@not(or(contains(createArray('fd140aaf-4df4-11dd-bd17-0019b9312238','fd140aae-4df4-11dd-bd17-0019b9312238'), toLower(coalesce(item()?['_solutionid_value'], ''))), contains(createArray('default','active','basic'), toLower(coalesce(item()?['solutionid']?['uniquename'], '')))))"
+                          },
+                          "runAfter": {
+                            "P_E_andere": [
+                              "Succeeded"
+                            ]
+                          }
+                        },
+                        "P_E_werte": {
+                          "type": "OpenApiConnection",
+                          "inputs": {
+                            "host": {
+                              "connectionName": "shared_commondataserviceforapps",
+                              "operationId": "ListRecordsWithOrganization",
+                              "apiId": "/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps"
+                            },
+                            "parameters": {
+                              "organization": "@triggerOutputs()?['body/EnvironmentId']",
+                              "entityName": "environmentvariablevalues",
+                              "$select": "environmentvariablevalueid,value",
+                              "$filter": "@{concat('_environmentvariabledefinitionid_value eq ', items('P_EV'))}",
+                              "$top": 50
+                            },
+                            "authentication": "@parameters('$authentication')",
+                            "retryPolicy": {
+                              "type": "exponential",
+                              "count": 4,
+                              "interval": "PT15S"
+                            }
+                          },
+                          "runAfter": {
+                            "P_E_andere_echt": [
+                              "Succeeded"
+                            ]
+                          }
+                        },
+                        "P_E_werte_ids": {
+                          "type": "Select",
+                          "inputs": {
+                            "from": "@coalesce(body('P_E_werte')?['value'], createArray())",
+                            "select": "@concat('objectid eq ', item()?['environmentvariablevalueid'])"
+                          },
+                          "runAfter": {
+                            "P_E_werte": [
+                              "Succeeded"
+                            ]
+                          }
+                        },
+                        "P_E_werte_andere": {
+                          "type": "OpenApiConnection",
+                          "inputs": {
+                            "host": {
+                              "connectionName": "shared_commondataserviceforapps",
+                              "operationId": "ListRecordsWithOrganization",
+                              "apiId": "/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps"
+                            },
+                            "parameters": {
+                              "organization": "@triggerOutputs()?['body/EnvironmentId']",
+                              "entityName": "solutioncomponents",
+                              "$select": "objectid,_solutionid_value",
+                              "$filter": "@{concat('componenttype eq 381 and _solutionid_value ne ', triggerOutputs()?['body/ResourceId'], ' and (', if(empty(body('P_E_werte_ids')), 'objectid eq 00000000-0000-0000-0000-000000000000', join(body('P_E_werte_ids'), ' or ')), ')')}",
+                              "$top": 50,
+                              "$expand": "solutionid($select=uniquename)"
+                            },
+                            "authentication": "@parameters('$authentication')",
+                            "retryPolicy": {
+                              "type": "exponential",
+                              "count": 4,
+                              "interval": "PT15S"
+                            }
+                          },
+                          "runAfter": {
+                            "P_E_werte_ids": [
+                              "Succeeded"
+                            ]
+                          }
+                        },
+                        "P_E_werte_echt": {
+                          "type": "Query",
+                          "inputs": {
+                            "from": "@coalesce(body('P_E_werte_andere')?['value'], createArray())",
+                            "where": "@not(or(contains(createArray('fd140aaf-4df4-11dd-bd17-0019b9312238','fd140aae-4df4-11dd-bd17-0019b9312238'), toLower(coalesce(item()?['_solutionid_value'], ''))), contains(createArray('default','active','basic'), toLower(coalesce(item()?['solutionid']?['uniquename'], '')))))"
+                          },
+                          "runAfter": {
+                            "P_E_werte_andere": [
+                              "Succeeded"
+                            ]
+                          }
+                        },
+                        "P_E_werte_txt": {
+                          "type": "Select",
+                          "inputs": {
+                            "from": "@coalesce(body('P_E_werte')?['value'], createArray())",
+                            "select": "@coalesce(item()?['value'], '')"
+                          },
+                          "runAfter": {
+                            "P_E_werte_echt": [
+                              "Succeeded"
+                            ]
+                          }
+                        },
+                        "P_E_abh": {
+                          "type": "OpenApiConnection",
+                          "inputs": {
+                            "host": {
+                              "connectionName": "shared_commondataserviceforapps",
+                              "operationId": "ListRecordsWithOrganization",
+                              "apiId": "/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps"
+                            },
+                            "parameters": {
+                              "organization": "@triggerOutputs()?['body/EnvironmentId']",
+                              "entityName": "dependencies",
+                              "$select": "dependentcomponentobjectid,dependentcomponenttype",
+                              "$filter": "@{concat('requiredcomponentobjectid eq ', items('P_EV'), ' and dependentcomponenttype ne 381')}",
+                              "$top": 20
+                            },
+                            "authentication": "@parameters('$authentication')",
+                            "retryPolicy": {
+                              "type": "exponential",
+                              "count": 4,
+                              "interval": "PT15S"
+                            }
+                          },
+                          "runAfter": {
+                            "P_E_werte_txt": [
+                              "Succeeded"
+                            ]
+                          }
+                        },
+                        "P_E_pruef_halt": {
+                          "type": "SetVariable",
+                          "inputs": {
+                            "name": "Halt",
+                            "value": "@{concat('Prüfung von ', concat('Umgebungsvariable „', coalesce(body('P_E_lesen')?['schemaname'], items('P_EV')), '“'), ' fehlgeschlagen – nichts weiter gelöscht.')}"
+                          },
+                          "runAfter": {
+                            "P_E_abh": [
+                              "Failed",
+                              "TimedOut",
+                              "Skipped"
+                            ]
+                          }
+                        },
+                        "P_E_frei": {
+                          "type": "If",
+                          "runAfter": {
+                            "P_E_abh": [
+                              "Succeeded"
+                            ]
+                          },
+                          "expression": {
+                            "and": [
+                              {
+                                "equals": [
+                                  "@length(body('P_E_andere_echt'))",
+                                  0
+                                ]
+                              },
+                              {
+                                "equals": [
+                                  "@length(coalesce(body('P_E_abh')?['value'], createArray()))",
+                                  0
+                                ]
+                              },
+                              {
+                                "equals": [
+                                  "@length(body('P_E_werte_echt'))",
+                                  0
+                                ]
+                              }
+                            ]
+                          },
+                          "actions": {
+                            "P_E_sichern": {
+                              "type": "AppendToStringVariable",
+                              "inputs": {
+                                "name": "Sicherung",
+                                "value": "@{concat(body('P_E_lesen')?['schemaname'], ' – Standard: ', if(equals(body('P_E_lesen')?['type'], 100000005), '(Geheimnis)', coalesce(body('P_E_lesen')?['defaultvalue'], '–')), '; aktueller Wert: ', if(equals(body('P_E_lesen')?['type'], 100000005), '(Geheimnis)', if(empty(body('P_E_werte_txt')), '–', join(body('P_E_werte_txt'), ' | '))), ' ¦ ')}"
+                              },
+                              "runAfter": {}
+                            },
+                            "P_E_sicherung_schreiben": {
+                              "type": "OpenApiConnection",
+                              "inputs": {
+                                "host": {
+                                  "connectionName": "shared_sharepointonline",
+                                  "operationId": "HttpRequest",
+                                  "apiId": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline"
+                                },
+                                "parameters": {
+                                  "dataset": "@parameters('CoE Cockpit – SharePoint-Website (coeck_CockpitSiteUrl)')",
+                                  "parameters/method": "POST",
+                                  "parameters/uri": "_api/web/@{if(equals(length(trim(parameters('CoE Cockpit – Name der Aktionsliste (coeck_ActionListName)'))), 36), concat('lists(guid''', trim(parameters('CoE Cockpit – Name der Aktionsliste (coeck_ActionListName)')), ''')'), concat('lists/getbytitle(''', replace(trim(parameters('CoE Cockpit – Name der Aktionsliste (coeck_ActionListName)')), '''', ''''''), ''')'))}/items(@{triggerOutputs()?['body/ID']})",
+                                  "parameters/headers": {
+                                    "Accept": "application/json;odata=nometadata",
+                                    "Content-Type": "application/json;odata=nometadata",
+                                    "IF-MATCH": "*",
+                                    "X-HTTP-Method": "MERGE"
+                                  },
+                                  "parameters/body": "@{string(addProperty(json('{}'), 'Result', concat('In Arbeit – Sicherung der Umgebungsvariablen vor dem Löschen: ', variables('Sicherung'))))}"
+                                },
+                                "authentication": "@parameters('$authentication')",
+                                "retryPolicy": {
+                                  "type": "exponential",
+                                  "count": 4,
+                                  "interval": "PT15S"
+                                }
+                              },
+                              "runAfter": {
+                                "P_E_sichern": [
+                                  "Succeeded"
+                                ]
+                              }
+                            },
+                            "P_E_loeschen": {
+                              "type": "OpenApiConnection",
+                              "inputs": {
+                                "host": {
+                                  "connectionName": "shared_commondataserviceforapps",
+                                  "operationId": "DeleteRecordWithOrganization",
+                                  "apiId": "/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps"
+                                },
+                                "parameters": {
+                                  "organization": "@triggerOutputs()?['body/EnvironmentId']",
+                                  "entityName": "environmentvariabledefinitions",
+                                  "recordId": "@items('P_EV')"
+                                },
+                                "authentication": "@parameters('$authentication')",
+                                "retryPolicy": {
+                                  "type": "exponential",
+                                  "count": 4,
+                                  "interval": "PT15S"
+                                }
+                              },
+                              "runAfter": {
+                                "P_E_sicherung_schreiben": [
+                                  "Succeeded"
+                                ]
+                              }
+                            },
+                            "P_E_sicherung_halt": {
+                              "type": "SetVariable",
+                              "inputs": {
+                                "name": "Halt",
+                                "value": "@{concat('Sicherung vor dem Löschen von ', concat('Umgebungsvariable „', coalesce(body('P_E_lesen')?['schemaname'], items('P_EV')), '“'), ' ließ sich nicht schreiben.')}"
+                              },
+                              "runAfter": {
+                                "P_E_sicherung_schreiben": [
+                                  "Failed",
+                                  "TimedOut"
+                                ]
+                              }
+                            },
+                            "P_E_ok_id": {
+                              "type": "AppendToArrayVariable",
+                              "inputs": {
+                                "name": "GeloeschtIds",
+                                "value": "@items('P_EV')"
+                              },
+                              "runAfter": {
+                                "P_E_loeschen": [
+                                  "Succeeded"
+                                ]
+                              }
+                            },
+                            "P_E_ok_text": {
+                              "type": "AppendToArrayVariable",
+                              "inputs": {
+                                "name": "Geloescht",
+                                "value": "@concat('Umgebungsvariable „', coalesce(body('P_E_lesen')?['schemaname'], items('P_EV')), '“')"
+                              },
+                              "runAfter": {
+                                "P_E_ok_id": [
+                                  "Succeeded"
+                                ]
+                              }
+                            },
+                            "P_E_nachlesen": {
+                              "type": "OpenApiConnection",
+                              "inputs": {
+                                "host": {
+                                  "connectionName": "shared_commondataserviceforapps",
+                                  "operationId": "GetItemWithOrganization",
+                                  "apiId": "/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps"
+                                },
+                                "parameters": {
+                                  "organization": "@triggerOutputs()?['body/EnvironmentId']",
+                                  "entityName": "environmentvariabledefinitions",
+                                  "recordId": "@items('P_EV')",
+                                  "$select": "environmentvariabledefinitionid"
+                                },
+                                "authentication": "@parameters('$authentication')"
+                              },
+                              "runAfter": {
+                                "P_E_loeschen": [
+                                  "Failed",
+                                  "TimedOut"
+                                ]
+                              }
+                            },
+                            "P_E_nachlesen_weg": {
+                              "type": "If",
+                              "runAfter": {
+                                "P_E_nachlesen": [
+                                  "Failed",
+                                  "TimedOut"
+                                ]
+                              },
+                              "expression": {
+                                "equals": [
+                                  "@outputs('P_E_nachlesen')?['statusCode']",
+                                  404
+                                ]
+                              },
+                              "actions": {
+                                "P_E_n_id": {
+                                  "type": "AppendToArrayVariable",
+                                  "inputs": {
+                                    "name": "GeloeschtIds",
+                                    "value": "@items('P_EV')"
+                                  }
+                                },
+                                "P_E_n_text": {
+                                  "type": "AppendToArrayVariable",
+                                  "inputs": {
+                                    "name": "Geloescht",
+                                    "value": "@concat('Umgebungsvariable „', coalesce(body('P_E_lesen')?['schemaname'], items('P_EV')), '“')"
+                                  },
+                                  "runAfter": {
+                                    "P_E_n_id": [
+                                      "Succeeded"
+                                    ]
+                                  }
+                                }
+                              },
+                              "else": {
+                                "actions": {
+                                  "P_E_n_halt": {
+                                    "type": "SetVariable",
+                                    "inputs": {
+                                      "name": "Halt",
+                                      "value": "@{concat('Löschen von ', concat('Umgebungsvariable „', coalesce(body('P_E_lesen')?['schemaname'], items('P_EV')), '“'), ' fehlgeschlagen: ', coalesce(body('P_E_loeschen')?['error']?['message'], body('P_E_loeschen')?['message'], actions('P_E_loeschen')?['error']?['message'], 'Aktion P_E_loeschen ist fehlgeschlagen.'))}"
+                                    },
+                                    "runAfter": {}
+                                  }
+                                }
+                              }
+                            },
+                            "P_E_noch_da": {
+                              "type": "SetVariable",
+                              "inputs": {
+                                "name": "Halt",
+                                "value": "@{concat('Löschen von ', concat('Umgebungsvariable „', coalesce(body('P_E_lesen')?['schemaname'], items('P_EV')), '“'), ' fehlgeschlagen: ', coalesce(body('P_E_loeschen')?['error']?['message'], body('P_E_loeschen')?['message'], actions('P_E_loeschen')?['error']?['message'], 'Aktion P_E_loeschen ist fehlgeschlagen.'))}"
+                              },
+                              "runAfter": {
+                                "P_E_nachlesen": [
+                                  "Succeeded"
+                                ]
+                              }
+                            }
+                          },
+                          "else": {
+                            "actions": {
+                              "P_E_bleibt": {
+                                "type": "AppendToArrayVariable",
+                                "inputs": {
+                                  "name": "Bleibt",
+                                  "value": "@concat(concat('Umgebungsvariable „', coalesce(body('P_E_lesen')?['schemaname'], items('P_EV')), '“'), ' (', if(greater(length(body('P_E_andere_echt')), 0), concat('auch in Solution „', coalesce(first(body('P_E_andere_echt'))?['solutionid']?['uniquename'], first(body('P_E_andere_echt'))?['_solutionid_value']), '“'), 'wird noch verwendet'), ')')"
+                                }
+                              }
+                            }
+                          }
+                        }
+                      },
+                      "else": {
+                        "actions": {
+                          "P_E_geaendert": {
+                            "type": "AppendToArrayVariable",
+                            "inputs": {
+                              "name": "Bleibt",
+                              "value": "@{concat(concat('Umgebungsvariable „', coalesce(body('P_E_lesen')?['schemaname'], items('P_EV')), '“'), ' (', if(equals(body('P_E_lesen')?['ismanaged'], false), concat('in den letzten ', string(parameters('CoE Cockpit – Mindestalter für Bereinigung (Monate) (coeck_PurgeMonths)')), ' Monaten geändert'), 'verwaltet'), ')')}"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  },
+                  "else": {
+                    "actions": {}
+                  }
+                }
+              },
+              "runAfter": {
+                "P_Rest_frei": [
+                  "Succeeded"
+                ]
+              },
+              "runtimeConfiguration": {
+                "concurrency": {
+                  "repetitions": 1
+                }
+              }
+            },
+            "P_CR": {
+              "type": "Foreach",
+              "foreach": "@if(outputs('P_Rest_frei'), variables('CRIDs'), createArray())",
+              "actions": {
+                "P_C": {
+                  "type": "If",
+                  "expression": {
+                    "and": [
+                      {
+                        "equals": [
+                          "@empty(variables('Halt'))",
+                          true
+                        ]
+                      },
+                      {
+                        "equals": [
+                          "@contains(variables('GeloeschtIds'), items('P_CR'))",
+                          false
+                        ]
+                      }
+                    ]
+                  },
+                  "actions": {
+                    "P_C_lesen": {
+                      "type": "OpenApiConnection",
+                      "inputs": {
+                        "host": {
+                          "connectionName": "shared_commondataserviceforapps",
+                          "operationId": "GetItemWithOrganization",
+                          "apiId": "/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps"
+                        },
+                        "parameters": {
+                          "organization": "@triggerOutputs()?['body/EnvironmentId']",
+                          "entityName": "connectionreferences",
+                          "recordId": "@items('P_CR')",
+                          "$select": "connectionreferenceid,connectionreferencelogicalname,connectionreferencedisplayname,ismanaged,modifiedon"
+                        },
+                        "authentication": "@parameters('$authentication')",
+                        "retryPolicy": {
+                          "type": "exponential",
+                          "count": 4,
+                          "interval": "PT15S"
+                        }
+                      }
+                    },
+                    "P_C_schon_weg": {
+                      "type": "If",
+                      "runAfter": {
+                        "P_C_lesen": [
+                          "Failed",
+                          "TimedOut"
+                        ]
+                      },
+                      "expression": {
+                        "equals": [
+                          "@outputs('P_C_lesen')?['statusCode']",
+                          404
+                        ]
+                      },
+                      "actions": {
+                        "P_C_weg_id": {
+                          "type": "AppendToArrayVariable",
+                          "inputs": {
+                            "name": "GeloeschtIds",
+                            "value": "@items('P_CR')"
+                          }
+                        },
+                        "P_C_weg_text": {
+                          "type": "AppendToArrayVariable",
+                          "inputs": {
+                            "name": "Geloescht",
+                            "value": "@{concat(concat('Verbindungsreferenz „', coalesce(body('P_C_lesen')?['connectionreferencedisplayname'], body('P_C_lesen')?['connectionreferencelogicalname'], items('P_CR')), '“'), ' (war bereits gelöscht)')}"
+                          },
+                          "runAfter": {
+                            "P_C_weg_id": [
+                              "Succeeded"
+                            ]
+                          }
+                        }
+                      },
+                      "else": {
+                        "actions": {
+                          "P_C_lese_halt": {
+                            "type": "SetVariable",
+                            "inputs": {
+                              "name": "Halt",
+                              "value": "@{concat(concat('Verbindungsreferenz „', coalesce(body('P_C_lesen')?['connectionreferencedisplayname'], body('P_C_lesen')?['connectionreferencelogicalname'], items('P_CR')), '“'), ' ließ sich nicht lesen: ', coalesce(body('P_C_lesen')?['error']?['message'], body('P_C_lesen')?['message'], actions('P_C_lesen')?['error']?['message'], 'Aktion P_C_lesen ist fehlgeschlagen.'))}"
+                            },
+                            "runAfter": {}
+                          }
+                        }
+                      }
+                    },
+                    "P_C_unveraendert": {
+                      "type": "If",
+                      "runAfter": {
+                        "P_C_lesen": [
+                          "Succeeded"
+                        ]
+                      },
+                      "expression": {
+                        "equals": [
+                          "@and(equals(body('P_C_lesen')?['ismanaged'], false), lessOrEquals(ticks(coalesce(body('P_C_lesen')?['modifiedon'], utcNow())), ticks(outputs('P_Grenze'))))",
+                          true
+                        ]
+                      },
+                      "actions": {
+                        "P_C_andere": {
+                          "type": "OpenApiConnection",
+                          "inputs": {
+                            "host": {
+                              "connectionName": "shared_commondataserviceforapps",
+                              "operationId": "ListRecordsWithOrganization",
+                              "apiId": "/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps"
+                            },
+                            "parameters": {
+                              "organization": "@triggerOutputs()?['body/EnvironmentId']",
+                              "entityName": "solutioncomponents",
+                              "$select": "objectid,_solutionid_value",
+                              "$filter": "@{concat('objectid eq ', items('P_CR'), ' and _solutionid_value ne ', triggerOutputs()?['body/ResourceId'])}",
+                              "$top": 50,
+                              "$expand": "solutionid($select=uniquename)"
+                            },
+                            "authentication": "@parameters('$authentication')",
+                            "retryPolicy": {
+                              "type": "exponential",
+                              "count": 4,
+                              "interval": "PT15S"
+                            }
+                          }
+                        },
+                        "P_C_andere_echt": {
+                          "type": "Query",
+                          "inputs": {
+                            "from": "@coalesce(body('P_C_andere')?['value'], createArray())",
+                            "where": "@not(or(contains(createArray('fd140aaf-4df4-11dd-bd17-0019b9312238','fd140aae-4df4-11dd-bd17-0019b9312238'), toLower(coalesce(item()?['_solutionid_value'], ''))), contains(createArray('default','active','basic'), toLower(coalesce(item()?['solutionid']?['uniquename'], '')))))"
+                          },
+                          "runAfter": {
+                            "P_C_andere": [
+                              "Succeeded"
+                            ]
+                          }
+                        },
+                        "P_C_abh": {
+                          "type": "OpenApiConnection",
+                          "inputs": {
+                            "host": {
+                              "connectionName": "shared_commondataserviceforapps",
+                              "operationId": "ListRecordsWithOrganization",
+                              "apiId": "/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps"
+                            },
+                            "parameters": {
+                              "organization": "@triggerOutputs()?['body/EnvironmentId']",
+                              "entityName": "dependencies",
+                              "$select": "dependentcomponentobjectid,dependentcomponenttype",
+                              "$filter": "@{concat('requiredcomponentobjectid eq ', items('P_CR'))}",
+                              "$top": 20
+                            },
+                            "authentication": "@parameters('$authentication')",
+                            "retryPolicy": {
+                              "type": "exponential",
+                              "count": 4,
+                              "interval": "PT15S"
+                            }
+                          },
+                          "runAfter": {
+                            "P_C_andere_echt": [
+                              "Succeeded"
+                            ]
+                          }
+                        },
+                        "P_C_pruef_halt": {
+                          "type": "SetVariable",
+                          "inputs": {
+                            "name": "Halt",
+                            "value": "@{concat('Prüfung von ', concat('Verbindungsreferenz „', coalesce(body('P_C_lesen')?['connectionreferencedisplayname'], body('P_C_lesen')?['connectionreferencelogicalname'], items('P_CR')), '“'), ' fehlgeschlagen – nichts weiter gelöscht.')}"
+                          },
+                          "runAfter": {
+                            "P_C_abh": [
+                              "Failed",
+                              "TimedOut",
+                              "Skipped"
+                            ]
+                          }
+                        },
+                        "P_C_frei": {
+                          "type": "If",
+                          "runAfter": {
+                            "P_C_abh": [
+                              "Succeeded"
+                            ]
+                          },
+                          "expression": {
+                            "and": [
+                              {
+                                "equals": [
+                                  "@length(body('P_C_andere_echt'))",
+                                  0
+                                ]
+                              },
+                              {
+                                "equals": [
+                                  "@length(coalesce(body('P_C_abh')?['value'], createArray()))",
+                                  0
+                                ]
+                              }
+                            ]
+                          },
+                          "actions": {
+                            "P_C_loeschen": {
+                              "type": "OpenApiConnection",
+                              "inputs": {
+                                "host": {
+                                  "connectionName": "shared_commondataserviceforapps",
+                                  "operationId": "DeleteRecordWithOrganization",
+                                  "apiId": "/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps"
+                                },
+                                "parameters": {
+                                  "organization": "@triggerOutputs()?['body/EnvironmentId']",
+                                  "entityName": "connectionreferences",
+                                  "recordId": "@items('P_CR')"
+                                },
+                                "authentication": "@parameters('$authentication')",
+                                "retryPolicy": {
+                                  "type": "exponential",
+                                  "count": 4,
+                                  "interval": "PT15S"
+                                }
+                              }
+                            },
+                            "P_C_ok_id": {
+                              "type": "AppendToArrayVariable",
+                              "inputs": {
+                                "name": "GeloeschtIds",
+                                "value": "@items('P_CR')"
+                              },
+                              "runAfter": {
+                                "P_C_loeschen": [
+                                  "Succeeded"
+                                ]
+                              }
+                            },
+                            "P_C_ok_text": {
+                              "type": "AppendToArrayVariable",
+                              "inputs": {
+                                "name": "Geloescht",
+                                "value": "@concat('Verbindungsreferenz „', coalesce(body('P_C_lesen')?['connectionreferencedisplayname'], body('P_C_lesen')?['connectionreferencelogicalname'], items('P_CR')), '“')"
+                              },
+                              "runAfter": {
+                                "P_C_ok_id": [
+                                  "Succeeded"
+                                ]
+                              }
+                            },
+                            "P_C_nachlesen": {
+                              "type": "OpenApiConnection",
+                              "inputs": {
+                                "host": {
+                                  "connectionName": "shared_commondataserviceforapps",
+                                  "operationId": "GetItemWithOrganization",
+                                  "apiId": "/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps"
+                                },
+                                "parameters": {
+                                  "organization": "@triggerOutputs()?['body/EnvironmentId']",
+                                  "entityName": "connectionreferences",
+                                  "recordId": "@items('P_CR')",
+                                  "$select": "connectionreferenceid"
+                                },
+                                "authentication": "@parameters('$authentication')"
+                              },
+                              "runAfter": {
+                                "P_C_loeschen": [
+                                  "Failed",
+                                  "TimedOut"
+                                ]
+                              }
+                            },
+                            "P_C_nachlesen_weg": {
+                              "type": "If",
+                              "runAfter": {
+                                "P_C_nachlesen": [
+                                  "Failed",
+                                  "TimedOut"
+                                ]
+                              },
+                              "expression": {
+                                "equals": [
+                                  "@outputs('P_C_nachlesen')?['statusCode']",
+                                  404
+                                ]
+                              },
+                              "actions": {
+                                "P_C_n_id": {
+                                  "type": "AppendToArrayVariable",
+                                  "inputs": {
+                                    "name": "GeloeschtIds",
+                                    "value": "@items('P_CR')"
+                                  }
+                                },
+                                "P_C_n_text": {
+                                  "type": "AppendToArrayVariable",
+                                  "inputs": {
+                                    "name": "Geloescht",
+                                    "value": "@concat('Verbindungsreferenz „', coalesce(body('P_C_lesen')?['connectionreferencedisplayname'], body('P_C_lesen')?['connectionreferencelogicalname'], items('P_CR')), '“')"
+                                  },
+                                  "runAfter": {
+                                    "P_C_n_id": [
+                                      "Succeeded"
+                                    ]
+                                  }
+                                }
+                              },
+                              "else": {
+                                "actions": {
+                                  "P_C_n_halt": {
+                                    "type": "SetVariable",
+                                    "inputs": {
+                                      "name": "Halt",
+                                      "value": "@{concat('Löschen von ', concat('Verbindungsreferenz „', coalesce(body('P_C_lesen')?['connectionreferencedisplayname'], body('P_C_lesen')?['connectionreferencelogicalname'], items('P_CR')), '“'), ' fehlgeschlagen: ', coalesce(body('P_C_loeschen')?['error']?['message'], body('P_C_loeschen')?['message'], actions('P_C_loeschen')?['error']?['message'], 'Aktion P_C_loeschen ist fehlgeschlagen.'))}"
+                                    },
+                                    "runAfter": {}
+                                  }
+                                }
+                              }
+                            },
+                            "P_C_noch_da": {
+                              "type": "SetVariable",
+                              "inputs": {
+                                "name": "Halt",
+                                "value": "@{concat('Löschen von ', concat('Verbindungsreferenz „', coalesce(body('P_C_lesen')?['connectionreferencedisplayname'], body('P_C_lesen')?['connectionreferencelogicalname'], items('P_CR')), '“'), ' fehlgeschlagen: ', coalesce(body('P_C_loeschen')?['error']?['message'], body('P_C_loeschen')?['message'], actions('P_C_loeschen')?['error']?['message'], 'Aktion P_C_loeschen ist fehlgeschlagen.'))}"
+                              },
+                              "runAfter": {
+                                "P_C_nachlesen": [
+                                  "Succeeded"
+                                ]
+                              }
+                            }
+                          },
+                          "else": {
+                            "actions": {
+                              "P_C_bleibt": {
+                                "type": "AppendToArrayVariable",
+                                "inputs": {
+                                  "name": "Bleibt",
+                                  "value": "@concat(concat('Verbindungsreferenz „', coalesce(body('P_C_lesen')?['connectionreferencedisplayname'], body('P_C_lesen')?['connectionreferencelogicalname'], items('P_CR')), '“'), ' (', if(greater(length(body('P_C_andere_echt')), 0), concat('auch in Solution „', coalesce(first(body('P_C_andere_echt'))?['solutionid']?['uniquename'], first(body('P_C_andere_echt'))?['_solutionid_value']), '“'), 'wird noch verwendet'), ')')"
+                                }
+                              }
+                            }
+                          }
+                        }
+                      },
+                      "else": {
+                        "actions": {
+                          "P_C_geaendert": {
+                            "type": "AppendToArrayVariable",
+                            "inputs": {
+                              "name": "Bleibt",
+                              "value": "@{concat(concat('Verbindungsreferenz „', coalesce(body('P_C_lesen')?['connectionreferencedisplayname'], body('P_C_lesen')?['connectionreferencelogicalname'], items('P_CR')), '“'), ' (', if(equals(body('P_C_lesen')?['ismanaged'], false), concat('in den letzten ', string(parameters('CoE Cockpit – Mindestalter für Bereinigung (Monate) (coeck_PurgeMonths)')), ' Monaten geändert'), 'verwaltet'), ')')}"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  },
+                  "else": {
+                    "actions": {}
+                  }
+                }
+              },
+              "runAfter": {
+                "P_EV": [
+                  "Succeeded",
+                  "Failed",
+                  "TimedOut"
+                ]
+              },
+              "runtimeConfiguration": {
+                "concurrency": {
+                  "repetitions": 1
+                }
+              }
+            },
+            "P_Rest_bleibt": {
+              "type": "If",
+              "runAfter": {
+                "P_CR": [
+                  "Succeeded",
+                  "Failed",
+                  "TimedOut"
+                ]
+              },
+              "expression": {
+                "and": [
+                  {
+                    "equals": [
+                      "@outputs('P_Rest_frei')",
+                      false
+                    ]
+                  },
+                  {
+                    "equals": [
+                      "@variables('Bereit')",
+                      true
+                    ]
+                  },
+                  {
+                    "greater": [
+                      "@add(length(variables('EVIDs')), length(variables('CRIDs')))",
+                      0
+                    ]
+                  }
+                ]
+              },
+              "actions": {
+                "P_Rest_bleibt_text": {
+                  "type": "AppendToArrayVariable",
+                  "inputs": {
+                    "name": "Bleibt",
+                    "value": "@{concat(string(length(variables('EVIDs'))), ' Umgebungsvariable(n) und ', string(length(variables('CRIDs'))), ' Verbindungsreferenz(en) (in der Solution bleiben Flows, Apps oder anderer Code, die sie nutzen könnten)')}"
+                  }
+                }
+              },
+              "else": {
+                "actions": {}
+              }
+            },
+            "P_Container": {
+              "type": "If",
+              "runAfter": {
+                "P_Rest_bleibt": [
+                  "Succeeded",
+                  "Failed",
+                  "TimedOut"
+                ]
+              },
+              "expression": {
+                "and": [
+                  {
+                    "equals": [
+                      "@variables('Bereit')",
+                      true
+                    ]
+                  },
+                  {
+                    "equals": [
+                      "@empty(variables('Halt'))",
+                      true
+                    ]
+                  }
+                ]
+              },
+              "actions": {
+                "P_Sol_nochmal": {
+                  "type": "OpenApiConnection",
+                  "inputs": {
+                    "host": {
+                      "connectionName": "shared_commondataserviceforapps",
+                      "operationId": "GetItemWithOrganization",
+                      "apiId": "/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps"
+                    },
+                    "parameters": {
+                      "organization": "@triggerOutputs()?['body/EnvironmentId']",
+                      "entityName": "solutions",
+                      "recordId": "@triggerOutputs()?['body/ResourceId']",
+                      "$select": "solutionid,ismanaged,_parentsolutionid_value"
+                    },
+                    "authentication": "@parameters('$authentication')",
+                    "retryPolicy": {
+                      "type": "exponential",
+                      "count": 4,
+                      "interval": "PT15S"
+                    }
+                  },
+                  "runAfter": {}
+                },
+                "P_Sol_nochmal_halt": {
+                  "type": "SetVariable",
+                  "inputs": {
+                    "name": "Halt",
+                    "value": "@{concat('Die Solution ließ sich vor dem Löschen nicht erneut lesen: ', coalesce(body('P_Sol_nochmal')?['error']?['message'], body('P_Sol_nochmal')?['message'], actions('P_Sol_nochmal')?['error']?['message'], 'Aktion P_Sol_nochmal ist fehlgeschlagen.'))}"
+                  },
+                  "runAfter": {
+                    "P_Sol_nochmal": [
+                      "Failed",
+                      "TimedOut"
+                    ]
+                  }
+                },
+                "P_Sol_noch_ok": {
+                  "type": "If",
+                  "runAfter": {
+                    "P_Sol_nochmal": [
+                      "Succeeded"
+                    ]
+                  },
+                  "expression": {
+                    "and": [
+                      {
+                        "equals": [
+                          "@body('P_Sol_nochmal')?['ismanaged']",
+                          false
+                        ]
+                      },
+                      {
+                        "equals": [
+                          "@empty(body('P_Sol_nochmal')?['_parentsolutionid_value'])",
+                          true
+                        ]
+                      }
+                    ]
+                  },
+                  "actions": {
+                    "P_Sol_loeschen": {
+                      "type": "OpenApiConnection",
+                      "inputs": {
+                        "host": {
+                          "connectionName": "shared_commondataserviceforapps",
+                          "operationId": "DeleteRecordWithOrganization",
+                          "apiId": "/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps"
+                        },
+                        "parameters": {
+                          "organization": "@triggerOutputs()?['body/EnvironmentId']",
+                          "entityName": "solutions",
+                          "recordId": "@triggerOutputs()?['body/ResourceId']"
+                        },
+                        "authentication": "@parameters('$authentication')",
+                        "retryPolicy": {
+                          "type": "exponential",
+                          "count": 4,
+                          "interval": "PT15S"
+                        }
+                      }
+                    },
+                    "P_Sol_loeschen_halt": {
+                      "type": "SetVariable",
+                      "inputs": {
+                        "name": "Halt",
+                        "value": "@{concat('Die Solution selbst ließ sich nicht löschen: ', coalesce(body('P_Sol_loeschen')?['error']?['message'], body('P_Sol_loeschen')?['message'], actions('P_Sol_loeschen')?['error']?['message'], 'Aktion P_Sol_loeschen ist fehlgeschlagen.'))}"
+                      },
+                      "runAfter": {
+                        "P_Sol_loeschen": [
+                          "Failed",
+                          "TimedOut"
+                        ]
+                      }
+                    },
+                    "P_Ergebnis": {
+                      "type": "SetVariable",
+                      "inputs": {
+                        "name": "Ergebnis",
+                        "value": "@{concat('Die Solution wurde gelöscht.', concat(' Gelöscht: ', if(empty(variables('Geloescht')), 'keine Komponenten', join(variables('Geloescht'), '; ')), '. Bleibt: ', if(empty(variables('Bleibt')), 'nichts', join(variables('Bleibt'), '; ')), '.', if(empty(variables('Sicherung')), '', concat(' Sicherung der Umgebungsvariablen: ', variables('Sicherung')))), ' Verbindungen (Connections) selbst bleiben bestehen.')}"
+                      },
+                      "runAfter": {
+                        "P_Sol_loeschen": [
+                          "Succeeded"
+                        ]
+                      }
+                    },
+                    "P_CoE": {
+                      "type": "OpenApiConnection",
+                      "inputs": {
+                        "host": {
+                          "connectionName": "shared_commondataserviceforapps",
+                          "operationId": "UpdateRecord",
+                          "apiId": "/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps"
+                        },
+                        "parameters": {
+                          "entityName": "admin_solutions",
+                          "recordId": "@triggerOutputs()?['body/CoeRecordId']",
+                          "item/admin_solutiondeleted": true,
+                          "item/admin_solutiondeletedon": "@utcNow()"
+                        },
+                        "authentication": "@parameters('$authentication')"
+                      },
+                      "runAfter": {
+                        "P_Ergebnis": [
+                          "Succeeded"
+                        ]
+                      }
+                    },
+                    "P_CoE_Hinweis": {
+                      "type": "AppendToStringVariable",
+                      "inputs": {
+                        "name": "Hinweis",
+                        "value": " (CoE-Inventar nicht aktualisiert: @{coalesce(body('P_CoE')?['error']?['message'], body('P_CoE')?['message'], actions('P_CoE')?['error']?['message'], 'Aktion P_CoE ist fehlgeschlagen.')})"
+                      },
+                      "runAfter": {
+                        "P_CoE": [
+                          "Failed",
+                          "TimedOut"
+                        ]
+                      }
+                    }
+                  },
+                  "else": {
+                    "actions": {
+                      "P_Sol_geaendert": {
+                        "type": "SetVariable",
+                        "inputs": {
+                          "name": "Halt",
+                          "value": "@{'Die Solution ist inzwischen verwaltet bzw. ein Patch.'}"
+                        },
+                        "runAfter": {}
+                      }
+                    }
+                  }
+                }
+              },
+              "else": {
+                "actions": {}
+              }
+            },
+            "P_Abschluss": {
+              "type": "If",
+              "runAfter": {
+                "P_Container": [
+                  "Succeeded",
+                  "Failed",
+                  "TimedOut"
+                ]
+              },
+              "expression": {
+                "equals": [
+                  "@empty(variables('Halt'))",
+                  false
+                ]
+              },
+              "actions": {
+                "P_Fehlertext": {
+                  "type": "SetVariable",
+                  "inputs": {
+                    "name": "Fehler",
+                    "value": "@{concat('Teilweise bereinigt – angehalten: ', variables('Halt'), concat(' Gelöscht: ', if(empty(variables('Geloescht')), 'keine Komponenten', join(variables('Geloescht'), '; ')), '. Bleibt: ', if(empty(variables('Bleibt')), 'nichts', join(variables('Bleibt'), '; ')), '.', if(empty(variables('Sicherung')), '', concat(' Sicherung der Umgebungsvariablen: ', variables('Sicherung')))), ' Die Solution selbst wurde nicht gelöscht – der Auftrag kann neu angefordert werden (geprüft wird dann der aktuelle Stand).')}}"
+                  }
+                }
+              },
+              "else": {
+                "actions": {}
+              }
+            }
+          },
+          "else": {
+            "actions": {}
+          }
+        },
         "Status_zurueckschreiben": {
           "type": "OpenApiConnection",
           "inputs": {
@@ -1219,7 +3670,7 @@
             "authentication": "@parameters('$authentication')"
           },
           "runAfter": {
-            "Ausfuehrung": [
+            "Bereinigung": [
               "Succeeded",
               "Failed",
               "TimedOut"
@@ -1239,8 +3690,8 @@
             "and": [
               {
                 "equals": [
-                  "@triggerOutputs()?['body/Action']",
-                  "soldelete"
+                  "@contains(createArray('soldelete'), triggerOutputs()?['body/Action'])",
+                  true
                 ]
               },
               {
@@ -1311,7 +3762,7 @@
             "actions": {}
           }
         },
-        "Lauf_pruefen": {
+        "Mail_Bereinigung": {
           "type": "If",
           "runAfter": {
             "Mail_Ergebnis": [
@@ -1321,7 +3772,96 @@
             ]
           },
           "expression": {
+            "and": [
+              {
+                "equals": [
+                  "@triggerOutputs()?['body/Action']",
+                  "solpurgeflow"
+                ]
+              },
+              {
+                "equals": [
+                  "@empty(triggerOutputs()?['body/Author/Email'])",
+                  false
+                ]
+              }
+            ]
+          },
+          "actions": {
+            "Mail_Bereinigung_senden": {
+              "type": "OpenApiConnection",
+              "inputs": {
+                "host": {
+                  "connectionName": "shared_office365",
+                  "operationId": "SendEmailV2",
+                  "apiId": "/providers/Microsoft.PowerApps/apis/shared_office365"
+                },
+                "parameters": {
+                  "emailMessage/To": "@triggerOutputs()?['body/Author/Email']",
+                  "emailMessage/Subject": "@{concat('CoE Cockpit: Solution „', triggerOutputs()?['body/ResourceName'], '“ – ', if(equals(if(not(empty(variables('Abgelehnt'))), 'Abgelehnt', if(not(empty(variables('Fehler'))), 'Fehler', if(empty(variables('Ergebnis')), 'Fehler', 'Erledigt'))), 'Erledigt'), 'gelöscht', if(equals(if(not(empty(variables('Abgelehnt'))), 'Abgelehnt', if(not(empty(variables('Fehler'))), 'Fehler', if(empty(variables('Ergebnis')), 'Fehler', 'Erledigt'))), 'Abgelehnt'), 'nicht gelöscht', 'teilweise bereinigt')))}",
+                  "emailMessage/Body": "<div style=\"font-family:Segoe UI,Arial,sans-serif;font-size:14px\"><p>Hallo @{replace(replace(replace(replace(coalesce(triggerOutputs()?['body/Author/DisplayName'], ''), '&', '&amp;'), '<', '&lt;'), '>', '&gt;'), decodeUriComponent('%0A'), '<br>')},</p><p>dein Auftrag <b>„Solution samt ungenutzten Komponenten löschen“</b>: Die Solution <b>„@{replace(replace(replace(replace(coalesce(triggerOutputs()?['body/ResourceName'], ''), '&', '&amp;'), '<', '&lt;'), '>', '&gt;'), decodeUriComponent('%0A'), '<br>')}“</b> @{if(equals(if(not(empty(variables('Abgelehnt'))), 'Abgelehnt', if(not(empty(variables('Fehler'))), 'Fehler', if(empty(variables('Ergebnis')), 'Fehler', 'Erledigt'))), 'Erledigt'), 'wurde gelöscht', if(equals(if(not(empty(variables('Abgelehnt'))), 'Abgelehnt', if(not(empty(variables('Fehler'))), 'Fehler', if(empty(variables('Ergebnis')), 'Fehler', 'Erledigt'))), 'Abgelehnt'), 'wurde nicht gelöscht', 'wurde nur teilweise bereinigt – die Solution selbst besteht noch'))}.</p><p><b>Status:</b> @{if(not(empty(variables('Abgelehnt'))), 'Abgelehnt', if(not(empty(variables('Fehler'))), 'Fehler', if(empty(variables('Ergebnis')), 'Fehler', 'Erledigt')))}<br><b>Ergebnis:</b> @{replace(replace(replace(replace(coalesce(if(not(empty(variables('Abgelehnt'))), variables('Abgelehnt'), if(not(empty(variables('Fehler'))), variables('Fehler'), if(empty(variables('Ergebnis')), 'Unerwarteter Fehler im Flow – Details im Ausführungsverlauf von „CoE Cockpit | Aktion ausführen“.', concat(variables('Ergebnis'), variables('Hinweis'))))), ''), '&', '&amp;'), '<', '&lt;'), '>', '&gt;'), decodeUriComponent('%0A'), '<br>')}</p><p><b>Environment:</b> @{replace(replace(replace(replace(coalesce(triggerOutputs()?['body/EnvironmentId'], ''), '&', '&amp;'), '<', '&lt;'), '>', '&gt;'), decodeUriComponent('%0A'), '<br>')}<br><b>Auftrag vom:</b> @{convertFromUtc(triggerOutputs()?['body/Created'], 'W. Europe Standard Time', 'dd.MM.yyyy HH:mm')}<br><b>Begründung:</b> @{replace(replace(replace(replace(coalesce(triggerOutputs()?['body/Reason'], ''), '&', '&amp;'), '<', '&lt;'), '>', '&gt;'), decodeUriComponent('%0A'), '<br>')}</p><p style=\"color:#605e5c;font-size:12px\">Automatische Nachricht des Flows „CoE Cockpit | Aktion ausführen“ (Liste „CoE Cockpit Aktionen“, Eintrag @{triggerOutputs()?['body/ID']}).</p></div>",
+                  "emailMessage/Importance": "Normal"
+                },
+                "authentication": "@parameters('$authentication')"
+              }
+            },
+            "Mail_Bereinigung_Fehler_vermerken": {
+              "type": "OpenApiConnection",
+              "inputs": {
+                "host": {
+                  "connectionName": "shared_sharepointonline",
+                  "operationId": "HttpRequest",
+                  "apiId": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline"
+                },
+                "parameters": {
+                  "dataset": "@parameters('CoE Cockpit – SharePoint-Website (coeck_CockpitSiteUrl)')",
+                  "parameters/method": "POST",
+                  "parameters/uri": "_api/web/@{if(equals(length(trim(parameters('CoE Cockpit – Name der Aktionsliste (coeck_ActionListName)'))), 36), concat('lists(guid''', trim(parameters('CoE Cockpit – Name der Aktionsliste (coeck_ActionListName)')), ''')'), concat('lists/getbytitle(''', replace(trim(parameters('CoE Cockpit – Name der Aktionsliste (coeck_ActionListName)')), '''', ''''''), ''')'))}/items(@{triggerOutputs()?['body/ID']})",
+                  "parameters/headers": {
+                    "Accept": "application/json;odata=nometadata",
+                    "Content-Type": "application/json;odata=nometadata",
+                    "IF-MATCH": "*",
+                    "X-HTTP-Method": "MERGE"
+                  },
+                  "parameters/body": "@string(addProperty(json('{}'), 'Result', concat(if(not(empty(variables('Abgelehnt'))), variables('Abgelehnt'), if(not(empty(variables('Fehler'))), variables('Fehler'), if(empty(variables('Ergebnis')), 'Unerwarteter Fehler im Flow – Details im Ausführungsverlauf von „CoE Cockpit | Aktion ausführen“.', concat(variables('Ergebnis'), variables('Hinweis'))))), ' (E-Mail an ', triggerOutputs()?['body/Author/Email'], ' nicht gesendet: ', coalesce(body('Mail_Bereinigung_senden')?['error']?['message'], body('Mail_Bereinigung_senden')?['message'], actions('Mail_Bereinigung_senden')?['error']?['message'], 'Aktion Mail_Bereinigung_senden ist fehlgeschlagen.'), ')')))"
+                },
+                "authentication": "@parameters('$authentication')"
+              },
+              "runAfter": {
+                "Mail_Bereinigung_senden": [
+                  "Failed",
+                  "TimedOut"
+                ]
+              }
+            }
+          },
+          "else": {
+            "actions": {}
+          }
+        },
+        "Lauf_pruefen": {
+          "type": "If",
+          "runAfter": {
+            "Mail_Bereinigung": [
+              "Succeeded",
+              "Failed",
+              "TimedOut"
+            ]
+          },
+          "expression": {
             "or": [
+              {
+                "equals": [
+                  "@actions('Mail_Bereinigung')?['status']",
+                  "Failed"
+                ]
+              },
+              {
+                "equals": [
+                  "@actions('Mail_Bereinigung')?['status']",
+                  "TimedOut"
+                ]
+              },
               {
                 "equals": [
                   "@actions('Status_zurueckschreiben')?['status']",
