@@ -165,6 +165,8 @@ export interface ICoeCockpitProps {
   actionsGroup: string;
   /** Löschen erst, wenn die App in Quarantäne bzw. der Flow ausgeschaltet ist. */
   deleteRequiresStop: boolean;
+  /** Flow „CoE Cockpit | Aktion ausführen“ ab 1.5.0.0 installiert: „Solution samt ungenutzten Komponenten löschen“ anbieten */
+  purgeFlow?: boolean;
   /** Ändert sich nach dem Einrichten von Gruppe/Liste in den Eigenschaften (Stand neu prüfen). */
   actionsVersion?: number;
   onTablesChanged: (tables: ITableConfig[]) => void;
@@ -1193,7 +1195,7 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
   // ---------- Sammel-Aktionen (mehrere Datensätze der Tabelle) ----------
   const bulkIdField = state && state.meta ? state.meta.primaryId : '';
   const bulkType = activeTable && !activeTable.environmentUrl ? (resourceOf(activeTable.logicalName, {}) || { type: undefined }).type : undefined;
-  const bulkCodes = bulkType ? BULK_CODES[bulkType] || [] : [];
+  const bulkCodes = (bulkType ? BULK_CODES[bulkType] || [] : []).filter(c => c !== 'solpurgeflow' || !!props.purgeFlow);
   const bulkEnabled = canAct && !!bulkIdField && bulkCodes.length > 0;
   const bulkKey = (r: IRecord): string => String(r[bulkIdField] || '');
   // nur sichtbare (gefilterte) Einträge – was ein Filter ausblendet, bleibt ausgewählt, wird aber nicht bearbeitet
@@ -1828,6 +1830,7 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
         onOpen={(logical, id) => openRelated(logical, id)}
         onActionsChanged={refreshActions}
         deleteRequiresStop={props.deleteRequiresStop}
+            purgeFlow={props.purgeFlow}
         openActions={actionItems}
       />
     )
@@ -2416,7 +2419,7 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
       // dieselbe Environment-Aktion 60 Minuten nach „Erledigt“ nicht noch einmal anbieten (gemeinsame Regel mit den Sammel-Aktionen)
       const recentEnv = (code: ActionCode): IActionItem | undefined => (res.type === 'environment' ? recentEnvAction(actionItems, res.id, code) : undefined);
       const fmtTime = (iso: string): string => new Intl.DateTimeFormat('de-AT', { hour: '2-digit', minute: '2-digit' }).format(new Date(iso));
-      actionsFor(res.type, rec, props.deleteRequiresStop, env ? { id: res.id, ctx: env.ctx } : undefined).forEach(a => {
+      actionsFor(res.type, rec, props.deleteRequiresStop, env ? { id: res.id, ctx: env.ctx } : undefined, props.purgeFlow).forEach(a => {
         const recent = recentEnv(a.code);
         out.push({
           key: a.code,
@@ -3010,6 +3013,7 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
             total={bulk.total}
             actionItems={actionItems}
             deleteRequiresStop={props.deleteRequiresStop}
+            purgeFlow={props.purgeFlow}
             coeHost={envValid ? hostOf(props.environmentUrl).toLowerCase() : undefined}
             actions={actionService}
             direct={directActions}

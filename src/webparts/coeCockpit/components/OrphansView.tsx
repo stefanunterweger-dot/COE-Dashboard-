@@ -39,6 +39,8 @@ export interface IOrphansViewProps {
   onActionsChanged: () => void;
   /** Einstellung „Löschen erst nach Quarantäne bzw. Ausschalten“ */
   deleteRequiresStop?: boolean;
+  /** Flow ab 1.5.0.0: Solutions samt ungenutzten Komponenten löschen statt nur die Solution */
+  purgeFlow?: boolean;
   /** Aktionsprotokoll (für die Sperre gegen doppelte Aufträge) */
   openActions?: IActionItem[];
 }
@@ -358,6 +360,7 @@ export const OrphansView: React.FC<IOrphansViewProps> = props => {
           direct={props.direct}
           requestedBy={props.requestedBy}
           deleteRequiresStop={!!props.deleteRequiresStop}
+          purgeFlow={!!props.purgeFlow}
           openActions={props.openActions}
           onResult={(r, patch) => {
             setDone(prev => ({ ...prev, [r.key]: r }));
@@ -383,7 +386,7 @@ export const OrphansView: React.FC<IOrphansViewProps> = props => {
 };
 
 /** Was je Eintrag zu tun ist – oder warum er übersprungen wird. */
-function planFor(mode: BulkMode, item: IOrphan, deleteRequiresStop: boolean, open?: IActionItem[]): { code?: ActionCode; skip?: string; viaFlow?: boolean } {
+function planFor(mode: BulkMode, item: IOrphan, deleteRequiresStop: boolean, open?: IActionItem[], purgeFlow?: boolean): { code?: ActionCode; skip?: string; viaFlow?: boolean } {
   const r = item.record;
   const res = resourceOf(item.logicalName, r);
   if (res && hasOpenRequest(open, res.id)) {
@@ -403,7 +406,7 @@ function planFor(mode: BulkMode, item: IOrphan, deleteRequiresStop: boolean, ope
   }
   if (item.type === 'solution') {
     const why = solutionDeleteBlocked(r);
-    return why ? { skip: why } : { code: 'soldelete', viaFlow: true };
+    return why ? { skip: why } : { code: purgeFlow ? 'solpurgeflow' : 'soldelete', viaFlow: true };
   }
   const why = deleteBlocked(item.type, r, deleteRequiresStop);
   return why ? { skip: why } : { code: 'delete' };
@@ -414,7 +417,7 @@ const BULK_TITLE: { [m in BulkMode]: string } = { setowner: 'Neuen Besitzer zuwe
 /** Sammel-Aktion (zuweisen, deaktivieren, löschen) mit Begründung, Fortschritt und Ergebnisliste. */
 const BulkDialog: React.FC<{
   mode: BulkMode; items: IOrphan[]; total: number; dataverse: DataverseService; actions: ActionService; direct: DirectActionService; requestedBy: string;
-  deleteRequiresStop: boolean; openActions?: IActionItem[]; onResult: (r: IRunResult, patch?: { [field: string]: unknown }) => void; onClose: (changed: boolean) => void;
+  deleteRequiresStop: boolean; purgeFlow?: boolean; openActions?: IActionItem[]; onResult: (r: IRunResult, patch?: { [field: string]: unknown }) => void; onClose: (changed: boolean) => void;
 }> = props => {
   const { mode } = props;
   const [person, setPerson] = React.useState<IPickedPerson | undefined>(undefined);
@@ -427,7 +430,7 @@ const BulkDialog: React.FC<{
   const stopRef = React.useRef<boolean>(false);
 
   // Plan beim Öffnen festhalten (das Protokoll ändert sich während des Durchlaufs)
-  const [plans] = React.useState(() => props.items.map(i => ({ item: i, plan: planFor(mode, i, props.deleteRequiresStop, props.openActions) })));
+  const [plans] = React.useState(() => props.items.map(i => ({ item: i, plan: planFor(mode, i, props.deleteRequiresStop, props.openActions, props.purgeFlow) })));
   const todo = plans.filter(p => !!p.plan.code);
   const skipped = plans.filter(p => !p.plan.code);
   const count = (t: string): number => todo.filter(p => p.item.type === t).length;
@@ -461,7 +464,7 @@ const BulkDialog: React.FC<{
         // „Solution löschen“ braucht Rechte im Environment – Auftrag an den Flow (wie die Einzel-Aktion)
         try {
           const id = await props.actions.add(req, props.requestedBy);
-          push(item, true, `Auftrag #${id} angelegt – der Flow „CoE Cockpit | Aktion ausführen“ löscht die Solution (Stand im Aktionsprotokoll).`, { queued: true });
+          push(item, true, `Auftrag #${id} angelegt – der Flow „CoE Cockpit | Aktion ausführen“ löscht die Solution${plan.code === 'solpurgeflow' ? ' samt ungenutzten Komponenten' : ''} (Stand im Aktionsprotokoll).`, { queued: true });
         } catch (e) {
           push(item, false, `Auftrag konnte nicht angelegt werden: ${e instanceof Error ? e.message : String(e)}`);
         }

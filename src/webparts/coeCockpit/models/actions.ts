@@ -17,7 +17,7 @@ export type ActionCode = 'quarantine' | 'unquarantine' | 'delete' | 'setowner' |
   | 'envmanaged' | 'envunmanaged' | 'envdisable' | 'envenable' | 'envdelete' | 'envtoprod' | 'envtosandbox'
   | 'envadminon' | 'envadminoff' | 'envselfadmin' | 'envsecgroup' | 'envrename' | 'envsharing' | 'envchecker'
   | 'appunshare' | 'appbypasson' | 'appbypassoff' | 'flowrestore' | 'tenantsetting'
-  | 'soldelete' | 'solpurge' | 'conndelete' | 'dlpupdate' | 'dlpcreate' | 'dlpdelete'
+  | 'soldelete' | 'solpurge' | 'solpurgeflow' | 'conndelete' | 'dlpupdate' | 'dlpcreate' | 'dlpdelete'
   /** Copilot-Credits: manuelle Zuweisung eines Environments ändern (Power Platform API, nur aus der Ansicht „Copilot-Credits“) */
   | 'creditalloc'
   /** E-Mail an die Person, die den Eintrag anlegt (der Flow ab 1.4.0.0 sendet sie) – keine Aktion an einer Ressource */
@@ -55,6 +55,7 @@ export const ACTION_LABEL: { [c in ActionCode]: string } = {
   tenantsetting: 'Tenant-Einstellung ändern',
   soldelete: 'Solution löschen',
   solpurge: 'Solution gesamt löschen (inkl. Inhalt)',
+  solpurgeflow: 'Solution samt ungenutzten Komponenten löschen',
   conndelete: 'Verbindung löschen',
   dlpupdate: 'DLP-Richtlinie ändern',
   dlpcreate: 'DLP-Richtlinie anlegen',
@@ -67,7 +68,7 @@ export const ACTION_ICON: { [c in ActionCode]: string } = {
   quarantine: 'Blocked2', unquarantine: 'Unlock', delete: 'Delete', setowner: 'Contact',
   addviewer: 'AddFriend', addeditor: 'AddFriend', removeuser: 'UserRemove', flowoff: 'Pause', flowon: 'Play',
   envmanaged: 'Shield', envunmanaged: 'ShieldAlert', envdisable: 'Blocked2', envenable: 'Play', envdelete: 'Delete',
-  envtoprod: 'Rocket', envtosandbox: 'TestBeaker', soldelete: 'Delete', solpurge: 'DeleteRows', conndelete: 'PlugDisconnected',
+  envtoprod: 'Rocket', envtosandbox: 'TestBeaker', soldelete: 'Delete', solpurge: 'DeleteRows', solpurgeflow: 'RecycleBin', conndelete: 'PlugDisconnected',
   envadminon: 'Lock', envadminoff: 'Unlock', envselfadmin: 'AddFriend', envsecgroup: 'Group', envrename: 'Rename',
   envsharing: 'Share', envchecker: 'CheckList', appunshare: 'UserRemove', appbypasson: 'SkypeCheck', appbypassoff: 'Cancel',
   flowrestore: 'Undo', tenantsetting: 'Settings',
@@ -94,7 +95,7 @@ export const ACTION_GROUP: { [c in ActionCode]: string } = {
   envmanaged: GROUP_GOVERNANCE, envunmanaged: GROUP_GOVERNANCE, envtoprod: GROUP_GOVERNANCE, envtosandbox: GROUP_GOVERNANCE,
   envrename: GROUP_GOVERNANCE, envsharing: GROUP_GOVERNANCE, envchecker: GROUP_GOVERNANCE, appbypasson: GROUP_GOVERNANCE, appbypassoff: GROUP_GOVERNANCE,
   dlpupdate: GROUP_GOVERNANCE, dlpcreate: GROUP_GOVERNANCE, tenantsetting: GROUP_GOVERNANCE,
-  delete: GROUP_DELETE, envdelete: GROUP_DELETE, soldelete: GROUP_DELETE, solpurge: GROUP_DELETE, conndelete: GROUP_DELETE,
+  delete: GROUP_DELETE, envdelete: GROUP_DELETE, soldelete: GROUP_DELETE, solpurge: GROUP_DELETE, solpurgeflow: GROUP_DELETE, conndelete: GROUP_DELETE,
   dlpdelete: GROUP_DELETE, flowrestore: GROUP_DELETE, mailnotice: GROUP_COMMUNICATION, creditalloc: GROUP_GOVERNANCE
 };
 
@@ -104,13 +105,13 @@ export const BULK_CODES: { [t in ResourceType]?: ActionCode[] } = {
   flow: ['flowoff', 'flowon', 'setowner', 'addeditor', 'delete', 'flowrestore'],
   environment: ['envdisable', 'envenable', 'envadminon', 'envadminoff', 'envselfadmin', 'envsecgroup', 'envmanaged', 'envunmanaged',
     'envsharing', 'envchecker', 'envtoprod', 'envtosandbox', 'envdelete'],
-  solution: ['soldelete'],
+  solution: ['soldelete', 'solpurgeflow'],
   connection: ['conndelete']
 };
 /** Sammel-Aktionen mit Zielperson (für alle Einträge dieselbe) */
 export const BULK_PERSON_CODES: ActionCode[] = ['setowner', 'addviewer', 'addeditor'];
 /** Sammel-Aktionen, die mit „LÖSCHEN“ bestätigt werden müssen */
-export const BULK_CONFIRM_CODES: ActionCode[] = ['delete', 'envdelete', 'soldelete', 'solpurge', 'conndelete'];
+export const BULK_CONFIRM_CODES: ActionCode[] = ['delete', 'envdelete', 'soldelete', 'solpurge', 'solpurgeflow', 'conndelete'];
 
 /** Eingaben, die eine Aktion braucht (Einzel- und Sammel-Dialog). */
 export type ActionParamKind = 'text' | 'group' | 'sharing' | 'checker';
@@ -175,6 +176,12 @@ export const ACTION_HINT: { [c in ActionCode]: string } = {
     + 'Verbindungen der Solution werden anschließend nur gelöscht, wenn sie nirgends sonst verwendet werden (Flows, Apps, Solutions). '
     + 'Unmittelbar vorher prüft das Cockpit alles noch einmal live. Das lässt sich nicht rückgängig machen. Wurde eine Solution nicht gelöscht oder '
     + 'blieben Komponenten erhalten (z. B. auch in anderen Solutions), bekommst du danach eine E-Mail mit allen Gründen (Flow ab Version 1.4.0.0).',
+  solpurgeflow: 'Der Flow „CoE Cockpit | Aktion ausführen“ (Dienstkonto, ab Version 1.5.0.0) löscht die Solution mit allem, was nur sie verwendet: '
+    + 'ausgeschaltete Cloud-Flows, Umgebungsvariablen (Werte werden vorher im Aktionsprotokoll gesichert) und Verbindungsreferenzen – jeweils nur, wenn '
+    + 'sie in keiner anderen Solution stecken, von nichts abhängen und seit der eingestellten Frist (mind. 3 Monate) nicht geändert wurden. Danach die '
+    + 'Solution selbst. Nur für nicht verwaltete Solutions, deren Ersteller im Environment deaktiviert ist, höchstens 300 Komponenten. Enthält die '
+    + 'Solution andere Komponenten (Apps, Tabellen …), bleibt sie bestehen und du erfährst, was übrig ist. Bei jedem Ergebnis bekommst du eine E-Mail. '
+    + 'Das lässt sich nicht rückgängig machen.',
   conndelete: 'Die Verbindung wird im Environment gelöscht. Unmittelbar vorher prüft das Cockpit live, dass sie in keinem Flow, keiner App und '
     + 'keiner Solution (Verbindungsreferenz) mehr verwendet wird. Die Besitzerin bzw. der Besitzer müsste sie bei Bedarf neu anlegen. '
     + 'Das lässt sich nicht rückgängig machen.',
@@ -386,7 +393,7 @@ export const ENV_CONFIRMED = 'Microsoft bestätigt:';
 export const COE_WRITTEN = 'Im CoE-Inventar sofort nachgezogen.';
 
 /** Aktionen, die der Flow „CoE Cockpit | Aktion ausführen“ ausführt (Auftrag „Angefordert“ → Flow setzt „In Arbeit“) */
-const FLOW_CODES: ActionCode[] = ['soldelete', 'mailnotice'];
+const FLOW_CODES: ActionCode[] = ['soldelete', 'solpurgeflow', 'mailnotice'];
 /**
  * Offener Auftrag zu dieser Ressource? „Angefordert“ bis 30 Minuten (so alte führt der Flow nicht mehr aus); „In Arbeit“ bis 15 Minuten bzw.
  * bei Aufträgen an den Flow bis 90 Minuten ab Anlage (er übernimmt sie bis zur 30. Minute, Ausführung samt Wiederholungen dauert) – danach gilt
@@ -591,9 +598,11 @@ function typeActions(sku: string, coe: boolean): { code: ActionCode; disabled?: 
 }
 
 /** Verfügbare Aktionen je Ressource und Zustand. */
-export function actionsFor(type: ResourceType, r: IRecord, deleteRequiresStop: boolean, env?: { id: string; ctx: IEnvActionContext }): { code: ActionCode; disabled?: string }[] {
+export function actionsFor(type: ResourceType, r: IRecord, deleteRequiresStop: boolean, env?: { id: string; ctx: IEnvActionContext }, purgeFlow?: boolean): { code: ActionCode; disabled?: string }[] {
   if (type === 'solution') {
-    return [{ code: 'soldelete', disabled: solutionDeleteBlocked(r) || undefined }];
+    const blocked = solutionDeleteBlocked(r) || undefined;
+    // „samt ungenutzten Komponenten“ nur, wenn der Flow ab 1.5.0.0 installiert ist (Einstellung) – ältere Flows lehnen die Aktion ab
+    return purgeFlow ? [{ code: 'soldelete', disabled: blocked }, { code: 'solpurgeflow', disabled: blocked }] : [{ code: 'soldelete', disabled: blocked }];
   }
   if (type === 'environment') {
     const ctx: IEnvActionContext = env ? env.ctx : {};

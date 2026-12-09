@@ -371,6 +371,9 @@ export const SettingsPanel: React.FC<ISettingsPanelProps> = props => {
               <Row label="Löschen erst nach Quarantäne bzw. Ausschalten" description="Apps müssen in Quarantäne, Flows ausgeschaltet sein, bevor sie gelöscht werden können.">
                 <Toggle checked={v.deleteRequiresStop} disabled={!v.showActions} onChange={(_e, c) => set({ deleteRequiresStop: !!c })} />
               </Row>
+              <Row label="Flow ab 1.5.0.0 installiert" description="Bietet bei Solutions „Solution samt ungenutzten Komponenten löschen“ an (Flow „CoE Cockpit | Aktion ausführen“, Dienstkonto). Erst einschalten, wenn CoECockpitAktionen_1_5_0_0.zip importiert ist – ältere Flows lehnen die Aktion ab.">
+                <Toggle checked={v.purgeFlow} disabled={!v.showActions} onChange={(_e, c) => set({ purgeFlow: !!c })} />
+              </Row>
             </div>
             <div className={styles.setCard}>
               <div className={styles.setCardTitle}>Einrichtung</div>

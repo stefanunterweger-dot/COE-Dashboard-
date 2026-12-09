@@ -72,6 +72,12 @@ function flowMail(subject: string, body: string): void {
 }
 /** „Solution löschen“ nicht erledigt → E-Mail an die anfragende Person (wie Flow 1.4.0.0); scheitert sie, steht das im Ergebnis. Bei „Erledigt“ keine. */
 function solFailMail(item: Record<string, unknown>): void {
+  if (item.Action === 'solpurgeflow') {
+    // 1.5.0.0: E-Mail bei jedem Ergebnis
+    flowMail(`CoE Cockpit: Solution „${String(item.ResourceName || '')}“ – ${item.Status === 'Erledigt' ? 'gelöscht' : item.Status === 'Abgelehnt' ? 'nicht gelöscht' : 'teilweise bereinigt'}`,
+      `Status: ${String(item.Status)}\nErgebnis: ${String(item.Result || '')}`);
+    return;
+  }
   if (item.Action === 'soldelete' && item.Status !== 'Erledigt') {
     if (w.__flowMailFail) {
       item.Result = `${String(item.Result || '')} (E-Mail-Benachrichtigung an ${AUTHOR_MAIL} nicht gesendet: Die Verbindung „CoE Cockpit – Office 365 Outlook“ `
@@ -122,7 +128,7 @@ function simulateFlow(item: Record<string, unknown>): void {
         item.CompletedAt = new Date().toISOString();
         return;
       }
-      if (item.Action === 'soldelete' && !sol) {
+      if ((item.Action === 'soldelete' || item.Action === 'solpurgeflow') && !sol) {
         item.Status = 'Fehler';
         item.Result = 'Solution im Environment nicht gefunden (404) – Vorschau – simulierter Flow.';
         item.CompletedAt = new Date().toISOString();
@@ -143,6 +149,25 @@ function simulateFlow(item: Record<string, unknown>): void {
             return;
           }
           break;
+        case 'solpurgeflow':
+          // Flow 1.4.0.0 (Vorschau-Schalter window.__coeFlowVersion = '1.4') kennt die Aktion nicht
+          if (String((w as unknown as { __coeFlowVersion?: string }).__coeFlowVersion || '') === '1.4') {
+            item.Status = 'Abgelehnt';
+            item.Result = `Die Aktion „${item.Action}“ führt das CoE Cockpit (ab Version 1.14) direkt aus, nicht dieser Flow. Bitte das Webpart aktualisieren.`;
+            item.CompletedAt = new Date().toISOString();
+            return;
+          }
+          if (sol && sol.admin_solutionismanaged === false) {
+            sol.admin_solutiondeleted = true;
+            result = 'Gelöscht: 2 Flows, 1 Umgebungsvariable (Wert gesichert), 1 Verbindungsreferenz und die Solution selbst (Vorschau – simulierter Flow).';
+          } else {
+            item.Status = 'Abgelehnt';
+            item.Result = 'Nicht gelöscht: Die Solution ist verwaltet (managed) – Deinstallation nur über das Admin Center bzw. ALM.';
+            item.CompletedAt = new Date().toISOString();
+            solFailMail(item);
+            return;
+          }
+          break;
         default:
           item.Status = 'Abgelehnt';
           item.Result = `Die Aktion „${item.Action}“ führt das CoE Cockpit (ab Version 1.14) direkt aus, nicht dieser Flow. Bitte das Webpart aktualisieren.`;
@@ -152,6 +177,7 @@ function simulateFlow(item: Record<string, unknown>): void {
       item.Status = 'Erledigt';
       item.Result = result;
       item.CompletedAt = new Date().toISOString();
+      solFailMail(item);
     }, delay);
   }, delay);
 }

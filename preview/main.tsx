@@ -145,6 +145,8 @@ const App: React.FC = () => {
     showActions: true,
     actionsGroup: 'CoE Cockpit Admins',
     deleteRequiresStop: true,
+    // ?ohneFlow15=1: Flow 1.5.0.0 nicht installiert (Aktion „samt ungenutzten Komponenten“ nicht angeboten)
+    purgeFlow: !/[?&]ohneFlow15=1/.test(window.location.search),
     showUserLicenses: true,
     hideAppBar: true,
     showOrphans: true,
@@ -307,6 +309,7 @@ const App: React.FC = () => {
           showActions={p.showActions}
           actionsGroup={p.actionsGroup}
           deleteRequiresStop={p.deleteRequiresStop}
+          purgeFlow={p.purgeFlow}
           settings={editMode ? settings : undefined}
           onTablesChanged={t => setTables(t)}
           onConfigure={() => setPaneOpen(true)}

@@ -72,7 +72,7 @@ export function dangerButtonStyles(themeVars: React.CSSProperties): IButtonStyle
 }
 
 /** Löschen ist zerstörend (Hauptschaltfläche rot); Quarantäne, Ausschalten usw. sind umkehrbar und bleiben in der Bedienfarbe. */
-export const DESTRUCTIVE: ActionCode[] = ['delete', 'envdelete', 'soldelete', 'solpurge', 'conndelete'];
+export const DESTRUCTIVE: ActionCode[] = ['delete', 'envdelete', 'soldelete', 'solpurge', 'solpurgeflow', 'conndelete'];
 
 /**
  * Dialog für eine Cockpit-Aktion: Zusammenfassung, Pflicht-Begründung, bei Besitzer/Freigaben die
@@ -110,7 +110,7 @@ export const ACTION_TIMING = { pollMs: 5000, maxMs: 5 * 60000 };
 
 interface IPrincipal { id: string; name: string; sub: string; isGroup: boolean }
 
-const DANGER: ActionCode[] = ['delete', 'quarantine', 'flowoff', 'envdisable', 'envmanaged', 'envunmanaged', 'envdelete', 'envtoprod', 'envtosandbox', 'soldelete', 'solpurge', 'conndelete'];
+const DANGER: ActionCode[] = ['delete', 'quarantine', 'flowoff', 'envdisable', 'envmanaged', 'envunmanaged', 'envdelete', 'envtoprod', 'envtosandbox', 'soldelete', 'solpurge', 'solpurgeflow', 'conndelete'];
 
 export const ActionDialog: React.FC<IActionDialogProps> = props => {
   const { target } = props;

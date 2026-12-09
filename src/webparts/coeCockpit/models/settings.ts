@@ -51,6 +51,8 @@ export interface ISettingsValues {
   showActions: boolean;
   actionsGroup: string;
   deleteRequiresStop: boolean;
+  /** Flow ab 1.5.0.0 installiert: „Solution samt ungenutzten Komponenten löschen“ anbieten */
+  purgeFlow: boolean;
   /** Design (Vorlage, Farben, Logo, Hintergründe, Form) */
   design: IDesignSettings;
 }

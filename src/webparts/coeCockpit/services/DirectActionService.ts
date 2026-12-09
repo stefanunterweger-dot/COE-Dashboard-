@@ -49,7 +49,7 @@ interface ILiveEnvironment {
 }
 
 /** Aktionen, die weiter der Flow ausführt (brauchen Rechte im Environment, die die Admin-Rolle nicht hat). */
-export const FLOW_ACTIONS: ActionCode[] = ['soldelete', 'mailnotice'];
+export const FLOW_ACTIONS: ActionCode[] = ['soldelete', 'solpurgeflow', 'mailnotice'];
 
 export function runsDirect(code: ActionCode): boolean {
   return FLOW_ACTIONS.indexOf(code) < 0;

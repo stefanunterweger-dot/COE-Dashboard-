@@ -100,6 +100,8 @@ export interface ICoeCockpitWebPartProps {
   actionsGroup: string;
   /** Löschen erst nach Quarantäne (Apps) bzw. Ausschalten (Flows). */
   deleteRequiresStop: boolean;
+  /** Flow „CoE Cockpit | Aktion ausführen“ ab 1.5.0.0 installiert (Standard: aus) */
+  purgeFlow?: boolean;
 }
 
 export default class CoeCockpitWebPart extends BaseClientSideWebPart<ICoeCockpitWebPartProps> {
@@ -189,6 +191,7 @@ export default class CoeCockpitWebPart extends BaseClientSideWebPart<ICoeCockpit
       showActions: this.properties.showActions !== false,
       actionsGroup: (this.properties.actionsGroup || DEFAULT_ACTION_GROUP).trim(),
       deleteRequiresStop: this.properties.deleteRequiresStop !== false,
+      purgeFlow: this.properties.purgeFlow === true,
       actionsVersion: this._actionsVersion,
       theme: this._theme,
       isEditMode: this.displayMode === DisplayMode.Edit,
@@ -274,6 +277,7 @@ export default class CoeCockpitWebPart extends BaseClientSideWebPart<ICoeCockpit
         showActions: p.showActions !== false,
         actionsGroup: this._groupName,
         deleteRequiresStop: p.deleteRequiresStop !== false,
+        purgeFlow: p.purgeFlow === true,
         design: normalizeDesign(p.design)
       },
       envOptions: this._environmentDropdownOptions().map(o => ({ key: o.key, text: o.text })),
@@ -716,6 +720,11 @@ export default class CoeCockpitWebPart extends BaseClientSideWebPart<ICoeCockpit
                 PropertyPaneToggle('deleteRequiresStop', {
                   label: 'Löschen erst nach Quarantäne (Apps) bzw. Ausschalten (Flows)',
                   checked: this.properties.deleteRequiresStop !== false,
+                  disabled: this.properties.showActions === false
+                }),
+                PropertyPaneToggle('purgeFlow', {
+                  label: 'Flow ab 1.5.0.0 installiert („Solution samt ungenutzten Komponenten löschen“)',
+                  checked: this.properties.purgeFlow === true,
                   disabled: this.properties.showActions === false
                 }),
                 PropertyPaneLabel('actionInfo', {

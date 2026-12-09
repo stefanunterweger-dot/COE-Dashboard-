@@ -430,6 +430,25 @@ anfragende Person (ab 1.4.0.0). `mailnotice`: E-Mail mit Betreff aus „Resource
    `Ensure-CoeCockpitLists.ps1` die Gruppe an, ist das schon so eingestellt; das Skript prüft und korrigiert es auch bei einer bestehenden Gruppe.
 5. Flow einschalten (falls er nach dem Import aus ist) und mit einer Test-Solution prüfen.
 
+**Neu in 1.5.0.0 – „Solution samt ungenutzten Komponenten löschen“** (Auftrag `solpurgeflow`, ZIP
+[`flow/CoECockpitAktionen_1_5_0_0.zip`](flow/CoECockpitAktionen_1_5_0_0.zip)). Das Webpart bietet die Aktion erst an, wenn in den
+Webpart-Einstellungen (Aktionen) **„Flow ab 1.5.0.0 installiert“** eingeschaltet ist (Standard: aus – ältere Flows lehnen `solpurgeflow` ab, es wird
+nichts gelöscht). Dann erscheint sie im Panel einer Solution neben „Solution löschen“, als Sammel-Aktion in der Solutions-Tabelle und ersetzt in
+„Verwaiste Ressourcen“ das reine „Solution löschen“. Der Flow löscht mit dem Dienstkonto:
+- **Voraussetzungen** (sonst „Abgelehnt“ mit allen Gründen): nicht verwaltet, kein Patch, keine System-/Microsoft-Solution, **Ersteller im Environment
+  deaktiviert**, Solution seit der Frist unverändert (neue Umgebungsvariable **„CoE Cockpit – Mindestalter für Bereinigung (Monate)“**
+  `coeck_PurgeMonths`, Standard 8, mindestens 3), höchstens 300 Komponenten.
+- **Gelöscht wird nur, was ausschließlich diese Solution nutzt:** ausgeschaltete Cloud-Flows, Umgebungsvariablen (Standard- und aktueller Wert werden
+  vorher im Ergebnis des Auftrags gesichert, Geheimnisse nur als „(Geheimnis)“) und Verbindungsreferenzen – jeweils nur, wenn sie in keiner anderen
+  Solution stecken, nichts von ihnen abhängt und sie seit der Frist unverändert sind. Danach die Solution selbst, sofern sie keine anderen
+  Komponenten (Apps, Tabellen …) mehr enthält – sonst bleibt sie stehen und das Ergebnis nennt, was übrig ist.
+- **Anhalten statt raten:** Scheitert eine Prüfung oder ein Löschen, hält der Flow an („Fehler – Teilweise bereinigt – angehalten: …“) und löscht
+  nichts weiter.
+- **E-Mail bei jedem Ergebnis** an die anfragende Person (gelöscht, nicht gelöscht, teilweise bereinigt).
+
+**Update auf 1.5.0.0:** ZIP importieren, beim Import den Wert für `coeck_PurgeMonths` prüfen (Standard 8), danach im Webpart „Flow ab 1.5.0.0
+installiert“ einschalten. Zurück auf 1.4.0.0: Einstellung wieder ausschalten.
+
 **Update von Version 1.3.0.0 bzw. 1.2.0.0:** Die neue ZIP erneut importieren – der Import fragt nach der **neuen Verbindung Office 365 Outlook**
 (Dienstkonto mit Postfach); SharePoint, Dataverse und die Umgebungsvariablen bleiben. Danach prüfen, dass der Flow eingeschaltet ist. Erst ab
 1.3.0.0 ist sicher, dass ein zurückgezogener oder über 30 Minuten alter Auftrag nicht mehr ausgeführt wird; erst ab 1.4.0.0 gibt es die E-Mails

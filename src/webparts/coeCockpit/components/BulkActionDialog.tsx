@@ -14,7 +14,7 @@ import {
 } from '../models/actions';
 import { ActionService } from '../services/ActionService';
 import { DataverseService } from '../services/DataverseService';
-import { DirectActionService } from '../services/DirectActionService';
+import { DirectActionService, runsDirect } from '../services/DirectActionService';
 import { refreshActionTokens, runLoggedAction, runPool } from '../services/actionRunner';
 import { AadTokenProviderFactory, MSGraphClientFactory } from '@microsoft/sp-http';
 import { ActionParamFields, defaultParams, hasParams, ParamValues, paramsSummary, paramsValid } from './ActionParamFields';
@@ -35,6 +35,8 @@ export interface IBulkActionDialogProps {
   total: number;
   actionItems: IActionItem[] | undefined;
   deleteRequiresStop: boolean;
+  /** Flow ab 1.5.0.0 installiert: „Solution samt ungenutzten Komponenten löschen“ anbieten */
+  purgeFlow?: boolean;
   coeHost?: string;
   actions: ActionService;
   direct: DirectActionService | undefined;
@@ -111,7 +113,7 @@ export const BulkActionDialog: React.FC<IBulkActionDialogProps> = props => {
         }
         // „Mitbesitzer“ ist bei Apps eine Variante von „Freigabe hinzufügen“ (wie im Einzel-Dialog)
         const offerCode: ActionCode = res.type === 'app' && code === 'addeditor' ? 'addviewer' : code;
-        const offer = actionsFor(res.type, eff, props.deleteRequiresStop, env).filter(a => a.code === offerCode)[0];
+        const offer = actionsFor(res.type, eff, props.deleteRequiresStop, env, props.purgeFlow).filter(a => a.code === offerCode)[0];
         if (!offer) {
           out.push({ record: rec, name, skip: `„${ACTION_LABEL[code]}“ passt nicht zum aktuellen Zustand.` });
           continue;
@@ -141,7 +143,7 @@ export const BulkActionDialog: React.FC<IBulkActionDialogProps> = props => {
   const needsConfirm = BULK_CONFIRM_CODES.indexOf(code) >= 0;
   const confirmOk = !needsConfirm || confirm.trim().toUpperCase() === 'LÖSCHEN';
   const paramOk = paramsValid(code, params);
-  const canRun = phase === 'edit' && !!plans && todo.length > 0 && reason.trim().length >= 5 && (!needsPerson || !!person) && confirmOk && paramOk && (!!props.direct || code === 'soldelete');
+  const canRun = phase === 'edit' && !!plans && todo.length > 0 && reason.trim().length >= 5 && (!needsPerson || !!person) && confirmOk && paramOk && (!!props.direct || !runsDirect(code));
 
   const run = async (): Promise<void> => {
     setPhase('running');
