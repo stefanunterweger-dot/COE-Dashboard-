@@ -1683,6 +1683,11 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
     : !isGroupMember ? `Zuweisungen ändern dürfen Mitglieder der SharePoint-Gruppe „${props.actionsGroup}“ mit aktiver Rolle „Power Platform Administrator“.`
       : !adminRoleActive ? 'Ändern ist gesperrt, weil die Rolle „Power Platform Administrator“ gerade nicht aktiv ist (PIM).'
         : 'Die Aktionsliste ist noch nicht eingerichtet (Webpart-Einstellungen → Aktionen).';
+  /** Warum „Mich als Systemadministrator hinzufügen“ nicht geht (leer = geht). */
+  const selfAdminActHint = canAct ? '' : !props.showActions ? 'Aktionen sind in den Webpart-Einstellungen ausgeschaltet.'
+    : !isGroupMember ? `Rollen zuweisen dürfen Mitglieder der SharePoint-Gruppe „${props.actionsGroup}“ mit aktiver Rolle „Power Platform Administrator“.`
+      : !adminRoleActive ? 'Gesperrt, weil die Rolle „Power Platform Administrator“ gerade nicht aktiv ist (PIM).'
+        : 'Die Aktionsliste ist noch nicht eingerichtet (Webpart-Einstellungen → Aktionen).';
   /** Pipelines aller Hosts – für die Februar-Auswertung (Pipeline-Ziele müssen Managed bleiben) */
   const loadPipelines = React.useCallback(
     () => (service ? loadPipelineIndex(props.aadHttpClientFactory, service, props.pipelinesHostUrl || '', undefined, props.platformHostUrl || '')
@@ -1793,7 +1798,20 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
       />
     )
     : inStorage && service
-    ? <StorageView service={service} ppApi={ppApi} reloadKey={String(reloadTick)} onOpenEnvironment={id => openRelated('admin_environment', id)} />
+    ? (
+      <StorageView
+        service={service}
+        ppApi={ppApi}
+        reloadKey={String(reloadTick)}
+        onOpenEnvironment={id => openRelated('admin_environment', id)}
+        factory={props.aadHttpClientFactory}
+        themeVars={themeVars}
+        act={props.showActions ? {
+          canAct, actHint: selfAdminActHint, actions: actionService, direct: directActions, requestedBy: props.currentUser.displayName,
+          tokenFactory: props.aadTokenProviderFactory, onActionsChanged: refreshActions
+        } : undefined}
+      />
+    )
     : inLicenseOpt && service
     ? <LicenseOptimizationView service={service} graphFactory={props.msGraphClientFactory} reloadKey={String(refreshTick)} />
     : inOrphans && service

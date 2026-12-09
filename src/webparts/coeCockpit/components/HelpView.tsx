@@ -89,7 +89,7 @@ const AREA_TEXT: { [title: string]: string } = {
   'Abrechnungspläne': 'Pay-as-you-go-Abrechnungspläne (Verrechnung über ein Azure-Abonnement) und welche Environments daran hängen.',
   'Lizenzen je Benutzer': 'Lizenzen aller Benutzer live aus Microsoft: filtern nach Lizenz, Personen ohne Lizenz, deaktivierte Konten mit Lizenz, Gäste – mit Export.',
   'Lizenz-Optimierung': 'Premium-Lizenzen ohne erkennbare Nutzung (keine App geöffnet, kein Flow aktiv) – Kandidaten zum Einsparen.',
-  'Dataverse-Speicher': 'Speicherkontingent des Tenants (Datenbank, Datei, Log) und Verbrauch je Environment, mit Ampel ab 80 % und 100 %.',
+  'Dataverse-Speicher': 'Speicherkontingent des Tenants (Datenbank, Datei, Log) und Verbrauch je Environment, mit Ampel ab 80 % und 100 %. „Analysieren“ zeigt live im Environment, welche Tabellen (nach Datensätzen), Dateianhänge und Protokolle den Platz belegen – mit Aufräum-Hinweisen. Braucht dort die Rolle „Systemadministrator“; fehlt sie, kannst du dich direkt hinzufügen.',
   'Pipelines-Hosts': 'Findet die Environments, in denen Power Platform Pipelines eingerichtet sind (Hosts). Darunter Pipelines, Stufen und Bereitstellungen.',
   'Pipelines': 'Bereitstellungs-Pipelines (ALM): über welche Stufen eine Solution von Entwicklung über Test nach Produktion gebracht wird.',
   'Bereitstellungen': 'Einzelne Bereitstellungen einer Pipeline: wann, von wem, mit welchem Ergebnis.',
@@ -104,7 +104,8 @@ const ACTION_WHERE: { [c in ActionCode]?: string } = {
   flowoff: 'Flows', flowon: 'Flows', flowrestore: 'Gelöschte Flows',
   soldelete: 'Solutions', solpurge: 'Solutions → „Ohne gültigen Besitzer“', conndelete: 'Verbindungen', tenantsetting: 'Tenant-Einstellungen',
   dlpupdate: 'DLP-Auswirkungsanalyse', dlpcreate: 'DLP-Auswirkungsanalyse', dlpdelete: 'DLP-Auswirkungsanalyse',
-  mailnotice: 'automatisch nach „Solution gesamt löschen“', creditalloc: 'Copilot-Credits'
+  mailnotice: 'automatisch nach „Solution gesamt löschen“', creditalloc: 'Copilot-Credits',
+  envselfadmin: 'Environments, Dataverse-Speicher → „Analysieren“, Solutions → „Ohne gültigen Besitzer“'
 };
 
 /** Rückgängig machen? (nur für die wichtigsten, zur schnellen Einschätzung) */

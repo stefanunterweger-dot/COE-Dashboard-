@@ -2,11 +2,13 @@ import * as React from 'react';
 import { Icon } from '@fluentui/react/lib/Icon';
 import { SearchBox } from '@fluentui/react/lib/SearchBox';
 import { DefaultButton } from '@fluentui/react/lib/Button';
+import { AadHttpClientFactory } from '@microsoft/sp-http';
 import styles from './CoeCockpit.module.scss';
 import { IColumn, SortTable } from './CopilotCreditsView';
 import { gb, IEnvStorage, IStorageData, loadStorage, STORAGE_LABEL, STORAGE_TYPES, StorageType } from '../models/storage';
 import { DataverseService } from '../services/DataverseService';
 import { PIM_URL, PowerPlatformApiService } from '../services/PowerPlatformApiService';
+import { IStorageActContext, StorageAnalysisPanel } from './StorageAnalysisPanel';
 import { downloadText, formatDate, formatNumber } from '../utils/format';
 
 /**
@@ -18,6 +20,11 @@ export interface IStorageViewProps {
   ppApi: PowerPlatformApiService | undefined;
   reloadKey: string;
   onOpenEnvironment: (id: string) => void;
+  /** Für die Analyse je Environment (live im Dataverse des Environments) */
+  factory?: AadHttpClientFactory;
+  /** Für „Mich als Systemadministrator hinzufügen“ (fehlt = Aktionen ausgeschaltet) */
+  act?: IStorageActContext;
+  themeVars?: React.CSSProperties;
 }
 
 const ICON: { [t in StorageType]: string } = { Database: 'Database', File: 'Page', Log: 'History' };
@@ -28,6 +35,7 @@ export const StorageView: React.FC<IStorageViewProps> = props => {
   const [search, setSearch] = React.useState<string>('');
   const [q, setQ] = React.useState<string>('');
   const [type, setType] = React.useState<string>('');
+  const [analyze, setAnalyze] = React.useState<IEnvStorage | undefined>(undefined);
   const mounted = React.useRef<boolean>(true);
   React.useEffect(() => () => { mounted.current = false; }, []);
 
@@ -89,6 +97,14 @@ export const StorageView: React.FC<IStorageViewProps> = props => {
       render: e => (tenantDb && tenantDb.total ? `${formatNumber(Math.round((e.db / tenantDb.total) * 1000) / 10)} %` : <span className={styles.muted}>–</span>)
     }
   ];
+  if (props.factory) {
+    cols.push({
+      key: 'analyze', label: 'Was verbraucht?', sort: e => (e.url ? 0 : 1),
+      render: e => (e.url
+        ? <DefaultButton className={styles.ccEdit} text="Analysieren" iconProps={{ iconName: 'BarChartVerticalFilter' }} onClick={() => setAnalyze(e)} data-storage-analyze={e.id} title="Datensätze je Tabelle, Dateien und Überwachung live in diesem Environment ermitteln" />
+        : <span className={styles.muted} title="Ohne Dataverse – nichts zu analysieren">–</span>)
+    });
+  }
 
   return (
     <div className={styles.ov}>
@@ -169,9 +185,15 @@ export const StorageView: React.FC<IStorageViewProps> = props => {
               initial={{ key: 'sum', desc: true }}
               empty={envs.length ? 'Keine Environments für diesen Filter.' : 'Keine Kapazitätsdaten im CoE.'}
             />
-            <div className={styles.ccFoot}>Verbrauch je Environment laut CoE (letzter Sync); das Kontingent des Tenants live aus der Power Platform API.</div>
+            <div className={styles.ccFoot}>
+              Verbrauch je Environment laut CoE (letzter Sync); das Kontingent des Tenants live aus der Power Platform API.
+              {props.factory && ' „Analysieren“ zeigt live im Environment, welche Tabellen, Dateien und Protokolle den Platz belegen (braucht dort die Rolle „Systemadministrator“).'}
+            </div>
           </section>
         </>
+      )}
+      {analyze && props.factory && (
+        <StorageAnalysisPanel env={analyze} factory={props.factory} act={props.act} themeVars={props.themeVars} onDismiss={() => setAnalyze(undefined)} />
       )}
     </div>
   );

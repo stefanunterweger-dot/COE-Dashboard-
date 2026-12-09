@@ -24,6 +24,10 @@ export interface ITenantStorage {
 export interface IEnvStorage {
   id: string;
   name: string;
+  /** Power-Platform-ID des Environments (admin_environmentname) */
+  envId: string;
+  /** Dataverse-Adresse (leer = ohne Dataverse) */
+  url: string;
   type: string;
   db: number;
   file: number;
@@ -133,7 +137,9 @@ async function loadNow(service: DataverseService, ppApi: PowerPlatformApiService
       columns: [
         { field: 'admin_displayname', label: 'Name', type: 'text' },
         { field: 'admin_environmentsku', label: 'Typ', type: 'text' },
-        { field: 'admin_environmentdeleted', label: 'Gelöscht', type: 'boolean' }
+        { field: 'admin_environmentdeleted', label: 'Gelöscht', type: 'boolean' },
+        { field: 'admin_environmentname', label: 'Environment-ID', type: 'text' },
+        { field: 'admin_environmentcdsinstanceurl', label: 'Dataverse', type: 'text' }
       ]
     }, 100000)
   ]).then(([capRes, envRes]) => {
@@ -142,6 +148,8 @@ async function loadNow(service: DataverseService, ppApi: PowerPlatformApiService
       const id = String(e.admin_environmentid || '').toLowerCase();
       byId[id] = {
         id, name: String(e.admin_displayname || id),
+        envId: String(e.admin_environmentname || ''),
+        url: /^https:\/\/[a-z0-9.-]+\.dynamics\.com\/?$/i.test(String(e.admin_environmentcdsinstanceurl || '')) ? String(e.admin_environmentcdsinstanceurl).replace(/\/+$/, '') : '',
         type: String(e['admin_environmentsku@OData.Community.Display.V1.FormattedValue'] || e.admin_environmentsku || ''), db: 0, file: 0, log: 0
       };
     });

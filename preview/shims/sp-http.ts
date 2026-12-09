@@ -9,6 +9,7 @@ import { mockPpApiGet, mockPpApiPatch, ppApiConsentError } from '../mock/ppapi';
 import { mockConnDataverse } from '../mock/connections';
 import { mockConnHost } from '../mock/adminapi'; // Verbindungen (1.24.0): regionale Admin-Hosts, Dataverse-Status (BAP)
 import { mockSolPurge } from '../mock/solpurge';
+import { mockStorageAnalysis } from '../mock/storage';
 
 export type HttpClientResponse = IMockResponse;
 
@@ -26,6 +27,12 @@ export class AadHttpClient {
       return connDv;
     }
     // --- Ende Verbindungen ---
+    // --- Speicheranalyse je Environment (1.26.0) ---
+    const storage = mockStorageAnalysis('GET', url);
+    if (storage) {
+      return storage;
+    }
+    // --- Ende Speicheranalyse ---
     // --- Solution gesamt löschen (1.24.0): Funktionen und Metadaten im Ziel-Environment ---
     const solPurge = mockSolPurge('GET', url);
     if (solPurge) {
@@ -64,6 +71,10 @@ export class AadHttpClient {
     if (/^https:\/\/api\.bap\.microsoft\.com\//i.test(url)) {
       const consent = adminConsentError(this.resource);
       return consent ? Promise.reject(consent) : mockBapCall(method, url, options && options.body);
+    }
+    const storageFetch = mockStorageAnalysis(method, url);
+    if (storageFetch) {
+      return storageFetch;
     }
     // --- Solution gesamt löschen (1.24.0): Deinstallation, Metadaten-DELETEs, Funktionen ---
     const solPurge = mockSolPurge(method, url, options && options.body);

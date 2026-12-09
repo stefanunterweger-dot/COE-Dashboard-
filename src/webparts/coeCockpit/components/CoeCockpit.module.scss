@@ -5355,3 +5355,97 @@ a.ovHeroChip {
 @import './overview';
 @import './panel';
 @import './settings';
+
+// Dataverse-Speicher: Analyse je Environment (Panel)
+.saBody {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-bottom: 24px;
+}
+
+.saSection {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--coe-border-soft);
+}
+
+.saHeading {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--coe-text);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.saSub {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--coe-text-2);
+  margin-top: 4px;
+}
+
+.saTable {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+
+  th {
+    text-align: left;
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--coe-text-2);
+    padding: 4px 6px;
+    border-bottom: 1px solid var(--coe-border-soft);
+  }
+
+  td {
+    padding: 6px;
+    vertical-align: top;
+    border-bottom: 1px solid var(--coe-border-soft);
+    overflow-wrap: anywhere;
+  }
+}
+
+.saNum {
+  text-align: right !important;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.saName {
+  font-weight: 600;
+}
+
+.saTag {
+  margin-left: 6px;
+  padding: 0 6px;
+  font-size: 10px;
+  font-weight: 600;
+  border-radius: 8px;
+  background: var(--coe-border-soft);
+  color: var(--coe-text-2);
+}
+
+.saLogical {
+  font-size: 11px;
+  color: var(--coe-text-2);
+}
+
+.saHint {
+  font-size: 12px;
+  color: var(--coe-text-2);
+  margin-top: 2px;
+}
+
+.saActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+}
