@@ -912,6 +912,9 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
       return;
     }
     setKpis(prev => ({ ...prev, [t.key]: { status: 'loading', loadKey: lk } }));
+    // Nur schreiben, solange der Eintrag noch zu dieser Anfrage gehört (z. B. nach „Microsoft-Apps ein-/ausblenden“
+    // darf eine langsamere, ältere Zählung die neue nicht überschreiben)
+    const mine = (prev: { [key: string]: IKpiState }): boolean => !prev[t.key] || prev[t.key].loadKey === lk;
     const highlightFilter = t.kpi && t.kpi.highlightFilter ? t.kpi.highlightFilter : undefined;
     const svc = serviceFor(t) || service; // Tabellen mit eigener Umgebungs-URL dort zählen
     const totalP = svc.getCountWithBase(t);
@@ -924,7 +927,7 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
     Promise.all([totalP, highlightP]).then(
       ([total, highlight]) => {
         if (!isCancelled()) {
-          setKpis(prev => ({
+          setKpis(prev => (!mine(prev) ? prev : {
             ...prev,
             [t.key]: {
               status: 'ready', loadKey: lk,
@@ -936,7 +939,7 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
       },
       () => {
         if (!isCancelled()) {
-          setKpis(prev => ({ ...prev, [t.key]: { status: 'error', loadKey: lk } }));
+          setKpis(prev => (!mine(prev) ? prev : { ...prev, [t.key]: { status: 'error', loadKey: lk } }));
         }
       }
     );
@@ -1001,7 +1004,7 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
       return;
     }
     const k = kpis[activeTable.key];
-    if (k && k.loadKey.indexOf(mainKey) === 0) {
+    if (k && k.loadKey === keyFor(activeTable)) {
       return;
     }
     const t = activeTable;
@@ -1103,7 +1106,7 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
   const partial = !!state && state.status === 'loading' && !!state.partial;
   /** Exakte Gesamtzahl laut Dataverse (falls bekannt) – für Fortschritt und Hinweis bei Begrenzung. */
   const activeKpi = activeTable ? kpis[activeTable.key] : undefined;
-  const serverTotal = activeKpi && activeKpi.status === 'ready' && activeKpi.loadKey.indexOf(mainKey) === 0 ? activeKpi : undefined;
+  const serverTotal = activeKpi && activeKpi.status === 'ready' && activeTable && activeKpi.loadKey === keyFor(activeTable) ? activeKpi : undefined;
 
   const hiddenSet = React.useMemo(() => {
     const set: { [f: string]: boolean } = {};
@@ -1321,7 +1324,7 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
 
   const countFor = (t: ITableConfig): string | undefined => {
     const k = kpis[t.key];
-    if (k && k.status === 'ready' && k.total !== undefined) {
+    if (k && k.status === 'ready' && k.total !== undefined && k.loadKey === keyFor(t)) {
       return formatCount(k.total, k.totalAtLeast);
     }
     const d = data[t.key];

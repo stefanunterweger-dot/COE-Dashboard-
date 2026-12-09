@@ -54,7 +54,7 @@ function notifySoon(): void {
  * Nach „Copilot-Credits zuweisen“: Zeile und Summen im Zwischenspeicher sofort anpassen (ohne alles neu zu laden).
  * „Zugewiesen“ zeigt manuell + automatisch; „Noch zuweisbar“ sinkt bzw. steigt um die Differenz.
  */
-export function applyAllocation(envId: string, allocated: number, autoAllocated: number, tenantPool: boolean | undefined, liveBefore?: number): void {
+export function applyAllocation(envId: string, allocated: number, autoAllocated: number, tenantPool: boolean | undefined): void {
   [shared.data, shared.partial].forEach(d => {
     if (!d) {
       return;
@@ -63,8 +63,9 @@ export function applyAllocation(envId: string, allocated: number, autoAllocated:
     if (!row) {
       return;
     }
-    // Vorher-Wert live aus dem Dialog (die Tabelle kann bis zu 15 Minuten alt sein)
-    const before = liveBefore !== undefined ? liveBefore : row.allocated || 0;
+    // Vorher-Wert aus demselben Ladestand wie die Summen – sonst passen Zeilen und Summen nicht mehr zusammen,
+    // wenn jemand anderes das Environment inzwischen geändert hat (die Tabelle kann bis zu 15 Minuten alt sein)
+    const before = row.allocated || 0;
     const now = allocated + autoAllocated;
     const diff = now - before;
     d.rows = d.rows.map(r => (r.environmentId === envId

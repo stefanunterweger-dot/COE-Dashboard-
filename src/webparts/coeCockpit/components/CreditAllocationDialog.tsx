@@ -34,7 +34,7 @@ export interface ICreditAllocationDialogProps {
   ctx: ICreditEditContext;
   onClose: () => void;
   /** Nach erfolgreicher Änderung: neue Werte für die Tabelle */
-  onSaved: (envId: string, allocated: number, autoAllocated: number, tenantPool: boolean | undefined, liveBefore?: number) => void;
+  onSaved: (envId: string, allocated: number, autoAllocated: number, tenantPool: boolean | undefined) => void;
 }
 
 /** Ganzzahl aus der Eingabe (Tausenderpunkte/Leerzeichen erlaubt); NaN = ungültig */
@@ -103,7 +103,7 @@ export const CreditAllocationDialog: React.FC<ICreditAllocationDialogProps> = pr
       const o = await runLoggedAction(req, { actions: ctx.actions, direct: ctx.direct, requestedBy: ctx.requestedBy, tokenFactory: ctx.tokenFactory });
       setOutcome(o);
       if (o.status === 'Erledigt') {
-        props.onSaved(row.environmentId, target, live.autoAllocated, poolChanged ? pool : live.tenantPool, live.allocated + live.autoAllocated);
+        props.onSaved(row.environmentId, target, live.autoAllocated, poolChanged ? pool : live.tenantPool);
       }
       ctx.onActionsChanged();
     } catch (e) {
