@@ -1211,6 +1211,17 @@ export function scanIsFresh(scan: IConnScan): boolean {
   return freshAt[cacheKey(scan.env.envId)] === scan.at;
 }
 
+/** Hat ein Prüflauf dieser Sitzung inzwischen ein neueres Ergebnis geliefert (der gelesene Zwischenspeicher-Stand ist überholt)? */
+export function scanSuperseded(scan: IConnScan): boolean {
+  return (freshAt[cacheKey(scan.env.envId)] || 0) > scan.at;
+}
+
+/** Nur Modulspeicher, ohne IndexedDB (synchron): Ergebnisse, die ein Prüflauf fertig hat, während die Ansicht noch den Browser-Speicher las. */
+export function memScanNow(envId: string): IConnScan | undefined {
+  const mem = memCache[cacheKey(envId)];
+  return mem && mem.rules === SCAN_RULES && Date.now() - mem.at < MODULE_TTL ? mem : undefined;
+}
+
 /** Gemerkter Fehler eines Environments (jünger als CONN_FAILURE_TTL), sonst undefined. */
 export function connScanFailure(envId: string): string | undefined {
   const f = failures[cacheKey(envId)];

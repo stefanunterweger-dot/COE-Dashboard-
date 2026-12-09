@@ -47,7 +47,7 @@ import { USER_LICENSES_KEY } from '../models/userLicenses';
 import { UserLicensesView } from './UserLicensesView';
 import { ORPHANS_KEY } from '../models/orphans';
 import { OrphansView } from './OrphansView';
-import { CONNECTIONS_KEY } from '../models/connections';
+import { CONNECTIONS_KEY, noteConnRole, stopConnJob } from '../models/connections';
 import { ConnectionsView } from './ConnectionsView';
 import { SolutionCleanupView } from './SolutionCleanupView';
 import { inactiveMonthsOf } from '../models/settings';
@@ -589,6 +589,14 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
   }, [checkRole]);
   /** Rolle „Power Platform Administrator“ bzw. „Globaler Administrator“ gerade aktiv? */
   const adminRoleActive = !!roleStatus && roleStatus.state === 'active';
+  // Der Verbindungs-Prüflauf gehört dem Modul und läuft auch, wenn „Verbindungen“ nicht offen ist: Rollenwechsel deshalb hier melden
+  // (gemerkte Fehler verfallen) und ohne aktive Rolle anhalten (die Admin-Schnittstellen würden ohnehin ablehnen)
+  React.useEffect(() => {
+    noteConnRole(adminRoleActive);
+    if (!adminRoleActive) {
+      stopConnJob();
+    }
+  }, [adminRoleActive]);
   // Zugang fehlte und die Admin-Rolle ist jetzt aktiv (z. B. gerade per PIM aktiviert): Zugang gleich neu prüfen
   const coeAccessRef = React.useRef<string>(coeAccess.status);
   coeAccessRef.current = coeAccess.status;

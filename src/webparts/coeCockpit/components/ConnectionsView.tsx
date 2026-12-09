@@ -15,7 +15,7 @@ import { hasOpenRequest, IActionItem, logResourceId } from '../models/actions';
 import {
   cachedScan, clearConnFailures, connectionDeleteRequest, connectorLabels, connJobRunning, connJobState, connScanFailure, ConnScanStopped, ConnUsage,
   dropConnectionCache, IConnEnvRef, IConnRow, IConnScan, IConnVerdict, IScanControl, loadConnEnvs, noteConnRole, reclassify, scanIsFresh, scanOutdated,
-  connScopePaused, pauseConnScope, startConnJob, stoppable, stopConnJob, verifyConnections, watchConnJob
+  connScopePaused, memScanNow, pauseConnScope, scanSuperseded, startConnJob, stoppable, stopConnJob, verifyConnections, watchConnJob
 } from '../models/connections';
 import { ActionService } from '../services/ActionService';
 import { DataverseService } from '../services/DataverseService';
@@ -180,7 +180,7 @@ export const ConnectionsView: React.FC<IConnectionsViewProps> = props => {
   // Ansicht wieder an (nichts wird doppelt abgefragt, halb geprüfte Environments gehen nicht verloren).
   React.useEffect(() => {
     syncBusy();
-    return watchConnJob(ev => {
+    const off = watchConnJob(ev => {
       const j = connJobState();
       if (ev.envId && j && j.scope === scopeRef.current) {
         const id = ev.envId;
@@ -196,6 +196,8 @@ export const ConnectionsView: React.FC<IConnectionsViewProps> = props => {
       }
       syncBusy();
     });
+    // eine beim Verlassen noch laufende Ladung des Zwischenspeichers darf danach nichts mehr starten oder setzen
+    return () => { loadSeq.current++; off(); };
   }, []);
 
   const targetsOf = (s: string, list: IConnEnvRef[] | undefined): IConnEnvRef[] =>
@@ -232,7 +234,16 @@ export const ConnectionsView: React.FC<IConnectionsViewProps> = props => {
       const failed: { [envId: string]: string } = {};
       const need: IConnEnvRef[] = [];
       targets.forEach((e, i) => {
-        const c = cached[i];
+        // während des Lesens vom Prüflauf fertig geworden: Ergebnis aus dem Modulspeicher (synchron)
+        let c = cached[i] || (fresh ? undefined : memScanNow(e.envId));
+        // ein Prüflauf dieser Sitzung hat inzwischen ein neueres Ergebnis geliefert: das neuere nehmen (Modulspeicher), nie das ältere
+        // darüberschreiben; ist es nicht (mehr) im Modulspeicher, steht es schon in der Ansicht – dann nichts tun, nicht neu prüfen
+        if (c && scanSuperseded(c)) {
+          c = memScanNow(e.envId);
+          if (!c || scanSuperseded(c)) {
+            return;
+          }
+        }
         const f = fresh ? undefined : connScanFailure(e.envId);
         if (c && !scanOutdated(c)) {
           hit[e.envId] = c;
@@ -274,7 +285,6 @@ export const ConnectionsView: React.FC<IConnectionsViewProps> = props => {
   React.useEffect(() => { setLimit(PAGE); }, [filter, search, scope]);
 
   const cancel = (): void => {
-    loadSeq.current++;
     pauseConnScope(scope, true);
     stopConnJob();
     setBusy(undefined);
