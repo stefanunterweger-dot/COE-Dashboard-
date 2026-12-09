@@ -13,13 +13,14 @@ import { Pill } from './Cells';
 import { IColumn, SortTable, Tile } from './CopilotCreditsView';
 import { hasOpenRequest, IActionItem, logResourceId } from '../models/actions';
 import {
-  cachedScan, CONN_LIMITS, connectionDeleteRequest, connectorLabels, ConnScanStopped, ConnUsage, dropConnectionCache, IConnEnvRef, IConnRow, IConnScan,
-  IConnVerdict, IScanControl, loadConnEnvs, reclassify, scanAndCache, stoppable, verifyConnections
+  cachedScan, clearConnFailures, connectionDeleteRequest, connectorLabels, connJobRunning, connJobState, connScanFailure, ConnScanStopped, ConnUsage,
+  dropConnectionCache, IConnEnvRef, IConnRow, IConnScan, IConnVerdict, IScanControl, loadConnEnvs, noteConnRole, reclassify, scanIsFresh, scanOutdated,
+  connScopePaused, pauseConnScope, startConnJob, stoppable, stopConnJob, verifyConnections, watchConnJob
 } from '../models/connections';
 import { ActionService } from '../services/ActionService';
 import { DataverseService } from '../services/DataverseService';
 import { DirectActionService } from '../services/DirectActionService';
-import { refreshActionTokens, runLoggedAction, runPool } from '../services/actionRunner';
+import { refreshActionTokens, runLoggedAction } from '../services/actionRunner';
 import { PPAPI_RESOURCE } from '../services/PowerPlatformApiService';
 import { checkAdminRole } from '../services/RoleCheckService';
 import { downloadText, formatDate, formatNumber } from '../utils/format';
@@ -137,12 +138,8 @@ export const ConnectionsView: React.FC<IConnectionsViewProps> = props => {
   const [done, setDone] = React.useState<{ [key: string]: IRunResult }>({});
   const [limit, setLimit] = React.useState<number>(PAGE);
   const [batch, setBatch] = React.useState<{ items: IConnRow[]; total: number } | undefined>(undefined);
-  /** Laufende Prüfung: neue Läufe halten die alte an, Ergebnisse alter Läufe werden verworfen */
-  const runRef = React.useRef<{ gen: number; ctl: IScanControl }>({ gen: 0, ctl: { stop: false } });
-  /** Zeitpunkt der letzten Löschung je Environment: ältere (vorher begonnene) Prüfungen überschreiben die Anzeige nicht mehr */
-  const deletedAt = React.useRef<{ [envId: string]: number }>({});
-  /** Ergebnis vor der letzten Löschung in diesem Environment begonnen (veraltet)? */
-  const outdated = (scan: IConnScan): boolean => (deletedAt.current[scan.env.envId] || 0) > scan.at;
+  /** Neueste Ladung des Zwischenspeichers (start): ältere Antworten werden verworfen */
+  const loadSeq = React.useRef<number>(0);
 
   // Schnellfilter aus „Connectors“ („Nicht mehr genutzte Verbindungen“)
   React.useEffect(() => {
@@ -167,66 +164,105 @@ export const ConnectionsView: React.FC<IConnectionsViewProps> = props => {
     return () => { alive = false; };
   }, [props.service, props.reloadKey]);
 
-  // Beim Verlassen: laufende Prüfungen anhalten
-  React.useEffect(() => () => {
-    runRef.current.ctl.stop = true;
-    runRef.current = { gen: runRef.current.gen + 1, ctl: { stop: true } };
+  /** Umfang, zu dem Ereignisse des Prüflaufs gehören (aktueller Stand für das Abo) */
+  const scopeRef = React.useRef<string>(scope);
+  scopeRef.current = scope;
+
+  /** Fortschrittsanzeige aus dem Prüflauf des Moduls (nur für den gewählten Umfang) */
+  const syncBusy = (): void => {
+    const j = connJobState();
+    setBusy(j && j.running && j.scope === scopeRef.current
+      ? { done: j.done, total: j.total, text: j.text }
+      : undefined);
+  };
+
+  // Prüflauf abonnieren. Beim Verlassen nur abmelden – der Lauf geht im Hintergrund weiter, beim Zurückkommen hängt sich die
+  // Ansicht wieder an (nichts wird doppelt abgefragt, halb geprüfte Environments gehen nicht verloren).
+  React.useEffect(() => {
+    syncBusy();
+    return watchConnJob(ev => {
+      const j = connJobState();
+      if (ev.envId && j && j.scope === scopeRef.current) {
+        const id = ev.envId;
+        if (ev.scan) {
+          const scan = ev.scan;
+          setScans(prev => ({ ...prev, [id]: scan }));
+          setFromCache(prev => { if (!prev[id]) { return prev; } const n = { ...prev }; delete n[id]; return n; });
+          setEnvErrors(prev => { if (!prev[id]) { return prev; } const n = { ...prev }; delete n[id]; return n; });
+        } else if (ev.error) {
+          const text = ev.error;
+          setEnvErrors(prev => ({ ...prev, [id]: text }));
+        }
+      }
+      syncBusy();
+    });
   }, []);
 
   const targetsOf = (s: string, list: IConnEnvRef[] | undefined): IConnEnvRef[] =>
     !s || !list ? [] : s === ALL ? list : list.filter(e => e.envId === s);
 
-  /** Prüfen: zuerst Zwischenspeicher zeigen (außer fresh), dann fehlende Environments live prüfen (nur mit aktiver Rolle). */
+  /**
+   * Prüfen: zuerst Zwischenspeicher zeigen (außer fresh), dann fehlende Environments live prüfen (nur mit aktiver Rolle). Läuft für
+   * diesen Umfang schon ein Prüflauf, wird er nur angezeigt, nicht neu gestartet. Environments, deren Prüfung vor Kurzem
+   * fehlschlug, werden nicht automatisch wiederholt (nur über „Aktualisieren“).
+   */
   const start = (s: string, list: IConnEnvRef[] | undefined, fresh: boolean): void => {
-    runRef.current.ctl.stop = true;
-    const ctl: IScanControl = { stop: false };
-    const gen = runRef.current.gen + 1;
-    runRef.current = { gen, ctl };
-    const live = (): boolean => runRef.current.gen === gen;
-    setBusy(undefined);
-    setEnvErrors({});
+    const seq = ++loadSeq.current;
+    noteConnRole(props.roleActive);
     const targets = targetsOf(s, list);
+    // anderer Umfang, keine Rolle oder ausdrücklich neu: laufende Prüfung anhalten
+    if (fresh || !props.roleActive || !connJobRunning(s)) {
+      stopConnJob();
+    }
+    if (fresh) {
+      clearConnFailures(targets.map(e => e.envId));
+      pauseConnScope(s, false);
+    }
+    setEnvErrors({});
+    syncBusy();
     if (!targets.length) {
       return;
     }
-    const single = targets.length === 1;
     Promise.all(targets.map(e => (fresh ? Promise.resolve(undefined) : cachedScan(e.envId).catch(() => undefined)))).then(cached => {
-      if (!live()) {
+      if (seq !== loadSeq.current) {
         return;
       }
       const hit: { [envId: string]: IConnScan } = {};
+      const old: { [envId: string]: true } = {};
+      const failed: { [envId: string]: string } = {};
       const need: IConnEnvRef[] = [];
-      targets.forEach((e, i) => { const c = cached[i]; if (c && !outdated(c)) { hit[e.envId] = c; } else { need.push(e); } });
+      targets.forEach((e, i) => {
+        const c = cached[i];
+        const f = fresh ? undefined : connScanFailure(e.envId);
+        if (c && !scanOutdated(c)) {
+          hit[e.envId] = c;
+          if (!scanIsFresh(c)) {
+            old[e.envId] = true;
+          }
+        } else if (f) {
+          failed[e.envId] = f;
+        } else {
+          need.push(e);
+        }
+      });
       if (Object.keys(hit).length) {
         setScans(prev => ({ ...prev, ...hit }));
-        setFromCache(prev => { const n = { ...prev }; Object.keys(hit).forEach(id => { n[id] = true; }); return n; });
+        setFromCache(prev => {
+          const n = { ...prev };
+          Object.keys(hit).forEach(id => { if (old[id]) { n[id] = true; } else { delete n[id]; } });
+          return n;
+        });
       }
-      if (!need.length || !props.roleActive) {
+      if (Object.keys(failed).length) {
+        setEnvErrors(prev => ({ ...prev, ...failed }));
+      }
+      // abgebrochener Umfang: nur anzeigen, nicht von selbst weiterprüfen
+      if (!props.roleActive || connJobRunning(s) || connScopePaused(s)) {
+        syncBusy();
         return;
       }
-      setBusy({ done: 0, total: need.length, text: single ? 'Verbindungen werden gelesen …' : '' });
-      runPool(need, CONN_LIMITS.envParallel, async e => {
-        try {
-          const scan = await scanAndCache(props.factory, props.service, e, months, {
-            ctl,
-            onProgress: single ? t => { if (live()) { setBusy(b => (b ? { ...b, text: t } : b)); } } : undefined
-          });
-          // vor einer Löschung begonnene Prüfung: verwerfen (die Zeilen wurden inzwischen lokal entfernt bzw. frisch geprüft)
-          if (live() && !outdated(scan)) {
-            setScans(prev => ({ ...prev, [e.envId]: scan }));
-            setFromCache(prev => { if (!prev[e.envId]) { return prev; } const n = { ...prev }; delete n[e.envId]; return n; });
-            setEnvErrors(prev => { if (!prev[e.envId]) { return prev; } const n = { ...prev }; delete n[e.envId]; return n; });
-          }
-        } catch (err) {
-          if (live() && !(err instanceof ConnScanStopped) && !ctl.stop) {
-            setEnvErrors(prev => ({ ...prev, [e.envId]: errText(err) }));
-          }
-        } finally {
-          if (live()) {
-            setBusy(b => (b ? { ...b, done: b.done + 1 } : b));
-          }
-        }
-      }, () => ctl.stop).then(() => { if (live()) { setBusy(undefined); } }, () => { if (live()) { setBusy(undefined); } });
+      startConnJob(props.factory, props.service, s, need, months);
+      syncBusy();
     }, () => undefined);
   };
 
@@ -238,9 +274,17 @@ export const ConnectionsView: React.FC<IConnectionsViewProps> = props => {
   React.useEffect(() => { setLimit(PAGE); }, [filter, search, scope]);
 
   const cancel = (): void => {
-    runRef.current.ctl.stop = true;
-    runRef.current = { gen: runRef.current.gen + 1, ctl: { stop: true } };
+    loadSeq.current++;
+    pauseConnScope(scope, true);
+    stopConnJob();
     setBusy(undefined);
+  };
+
+  /** Nur noch nicht bzw. fehlerhaft geprüfte Environments prüfen (fertige bleiben aus dem Zwischenspeicher) */
+  const resume = (): void => {
+    clearConnFailures(targetsOf(scope, envs).map(e => e.envId));
+    pauseConnScope(scope, false);
+    start(scope, envs, false);
   };
 
   const changeScope = (v: string): void => {
@@ -283,6 +327,9 @@ export const ConnectionsView: React.FC<IConnectionsViewProps> = props => {
   const stamp = shownScans.length ? shownScans.reduce((m, s) => Math.min(m, s.at), Number.MAX_VALUE) : 0;
   const cachedShown = shownScans.some(s => !!fromCache[s.env.envId]);
   const missingEnvs = targets.filter(e => !scans[e.envId]).length;
+  const pausedScope = !!scope && connScopePaused(scope);
+  /** Hinweis mit „Offene prüfen“: noch nicht bzw. fehlerhaft geprüfte Environments (z. B. nach „Abbrechen“ oder Fehlern) */
+  const showResume = !!envs && !busy && missingEnvs > 0 && props.roleActive && (shownScans.length > 0 || failures.length > 0 || pausedScope);
   // Anzahl gelesener Flows (Hinweis: zeigt, dass auch große Environments vollständig gelesen wurden)
   const flowScans = shownScans.filter(s => typeof s.flowsRead === 'number');
   const flowsRead = flowScans.reduce((n, s) => n + (s.flowsRead || 0), 0);
@@ -453,15 +500,20 @@ export const ConnectionsView: React.FC<IConnectionsViewProps> = props => {
               <DefaultButton text="Abbrechen" iconProps={{ iconName: 'Cancel' }} onClick={cancel} />
             </div>
           )}
-          {(notes.length > 0 || failures.length > 0 || !!flowInfo || (scope === ALL && !busy && missingEnvs > 0 && props.roleActive && shownScans.length > 0)) && (
+          {(notes.length > 0 || failures.length > 0 || !!flowInfo || showResume) && (
             <div className={styles.ccWarnings} data-conn-notes="1">
               {failures.slice(0, 10).map((f, i) => <div key={`f${i}`} className={styles.muted}><Icon iconName="Warning" /> Nicht geprüft – {f}</div>)}
               {failures.length > 10 && <div className={styles.muted}>… und {formatNumber(failures.length - 10)} weitere Environments nicht geprüft</div>}
               {notes.slice(0, 10).map((n, i) => <div key={`n${i}`} className={styles.muted}><Icon iconName="Info" /> {n}</div>)}
               {notes.length > 10 && <div className={styles.muted}>… und {formatNumber(notes.length - 10)} weitere Hinweise</div>}
               {flowInfo && <div className={styles.muted} data-conn-flows="1"><Icon iconName="Flow" /> {flowInfo}</div>}
-              {scope === ALL && !busy && missingEnvs > 0 && props.roleActive && shownScans.length > 0 && (
-                <div className={styles.muted}><Icon iconName="Info" /> {formatNumber(missingEnvs)} Environments noch nicht geprüft – „Aktualisieren“ prüft alle.</div>
+              {showResume && (
+                <div className={styles.muted} data-conn-resume="1">
+                  <Icon iconName="Info" /> {missingEnvs === 1 ? '1 Environment' : `${formatNumber(missingEnvs)} Environments`} noch nicht geprüft
+                  {pausedScope ? ' (Prüfung abgebrochen)' : ''} –{' '}
+                  <button type="button" className={styles.linkButton} onClick={resume} data-conn-resume-btn="1">Offene prüfen</button>
+                  {' '}(fertige Environments werden nicht erneut abgefragt); „Aktualisieren“ prüft alle neu.
+                </div>
               )}
             </div>
           )}
@@ -541,7 +593,9 @@ export const ConnectionsView: React.FC<IConnectionsViewProps> = props => {
               eines verwendeten Connectors gilt deshalb als verwendet) und keiner Verbindungsreferenz verwendet und seit mehr als {months} Monaten
               nicht geändert. Unvollständige Listen, fehlende organisationsweite Leserechte im Dataverse des Environments (Verbindungsreferenzen,
               Copilot-Agenten) oder nicht lesbare Flows und Apps (auch „nicht gefunden“ direkt nach dem Auflisten) machen die betroffenen
-              Verbindungen „nicht prüfbar“ – die lassen sich nie löschen. Ergebnisse bleiben 15 Minuten (im Browser bis 6 Stunden) zwischengespeichert;
+              Verbindungen „nicht prüfbar“ – die lassen sich nie löschen. Ergebnisse bleiben 15 Minuten (im Browser bis 6 Stunden) zwischengespeichert
+              und werden beim erneuten Öffnen nicht noch einmal abgefragt; eine laufende Prüfung geht weiter, wenn du die Ansicht verlässt
+              (anhalten mit „Abbrechen“). Fehlgeschlagene Environments wiederholt das Cockpit erst nach 15 Minuten oder über „Offene prüfen“.
               Löschen prüft immer frisch.
             </div>
           </section>
@@ -580,8 +634,7 @@ export const ConnectionsView: React.FC<IConnectionsViewProps> = props => {
             });
             // gelöschte Zeilen lokal entfernen, frische Prüfergebnisse übernehmen, Zwischenspeicher der Environments verwerfen;
             // noch laufende, vorher begonnene Prüfungen dieser Environments dürfen die Anzeige danach nicht überschreiben
-            const now = Date.now();
-            Object.keys(touched).forEach(id => { dropConnectionCache(id); deletedAt.current[id] = now; });
+            Object.keys(touched).forEach(id => { dropConnectionCache(id); });
             setScans(prev => {
               const n = { ...prev };
               Object.keys(touched).forEach(id => {

@@ -1063,9 +1063,18 @@ let epochs: { [key: string]: number } = {};
 const cacheKey = (envId: string): string => `conn:${normEnv(envId)}`;
 
 export function resetConnectionsCache(): void {
+  if (job) {
+    job.ctl.stop = true;
+  }
+  job = undefined;
   memCache = {};
   running = {};
   epochs = {};
+  droppedAt = {};
+  failures = {};
+  freshAt = {};
+  paused = {};
+  lastRole = undefined;
   labelCache = undefined;
 }
 
@@ -1113,11 +1122,187 @@ export function scanAndCache(factory: AadHttpClientFactory, coe: DataverseServic
   return current.p;
 }
 
-/** Zwischenspeicher eines Environments verwerfen (nach dem Löschen). */
+/** Zwischenspeicher eines Environments verwerfen (nach dem Löschen). Vorher begonnene Prüfungen gelten danach als veraltet. */
 export function dropConnectionCache(envId: string): void {
   const key = cacheKey(envId);
   epochs[key] = (epochs[key] || 0) + 1;
+  droppedAt[key] = Date.now();
   delete memCache[key];
   delete running[key];
+  delete failures[key];
   browserCacheSet(key, null).catch(() => undefined);
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Prüflauf eines Umfangs (ein Environment oder alle). Er gehört dem Modul, nicht der Ansicht: Wer „Verbindungen“ verlässt und
+// zurückkommt, hängt sich an den laufenden Prüflauf an – nichts wird doppelt abgefragt, halb geprüfte Environments gehen nicht
+// verloren. Anhalten nur über „Abbrechen“, „Aktualisieren“, einen anderen Umfang oder ohne aktive Admin-Rolle.
+// ---------------------------------------------------------------------------------------------------------------
+
+/** Fehlgeschlagene Prüfung eines Environments: wird so lange nicht automatisch wiederholt („Aktualisieren“ versucht es sofort) */
+export const CONN_FAILURE_TTL = 15 * 60000;
+/** Zeitpunkt der letzten Löschung je Environment */
+let droppedAt: { [key: string]: number } = {};
+/** Letzter Fehler je Environment (nur automatische Wiederholung bremsen) */
+let failures: { [key: string]: { at: number; text: string } } = {};
+/** In dieser Sitzung von einem Prüflauf frisch geprüfte Ergebnisse (Zeitpunkt) – gelten in der Anzeige nicht als „zwischengespeichert“ */
+let freshAt: { [key: string]: number } = {};
+/** Admin-Rolle beim letzten Start – ein Wechsel lässt gemerkte Fehler verfallen (sie kamen oft von der fehlenden Rolle) */
+let lastRole: boolean | undefined;
+/** Umfänge, deren Prüfung die Person abgebrochen hat: beim nächsten Öffnen nicht von selbst weiterprüfen (bis „Offene prüfen“/„Aktualisieren“) */
+let paused: { [scope: string]: true } = {};
+
+/** Abbruch durch die Person für diesen Umfang merken bzw. aufheben. */
+export function pauseConnScope(scope: string, on: boolean): void {
+  if (on) {
+    paused[scope] = true;
+  } else {
+    delete paused[scope];
+  }
+}
+
+/** Hat die Person die Prüfung dieses Umfangs abgebrochen? */
+export function connScopePaused(scope: string): boolean {
+  return !!paused[scope];
+}
+
+export interface IConnJobState {
+  /** Umfang (Environment-ID oder „alle“) */
+  scope: string;
+  /** Environments, die dieser Lauf live prüft, und davon fertig */
+  total: number;
+  done: number;
+  /** Fortschritt bei nur einem Environment */
+  text: string;
+  running: boolean;
+}
+
+/** Ereignis eines Prüflaufs: Ergebnis bzw. Fehler eines Environments; ohne envId nur Fortschritt */
+export interface IConnJobEvent {
+  envId?: string;
+  scan?: IConnScan;
+  error?: string;
+}
+
+interface IConnJob extends IConnJobState {
+  ctl: IScanControl;
+}
+
+let job: IConnJob | undefined;
+let listeners: Array<(ev: IConnJobEvent) => void> = [];
+
+function emit(ev: IConnJobEvent): void {
+  listeners.slice().forEach(l => {
+    try {
+      l(ev);
+    } catch {
+      // eine fehlerhafte Ansicht stoppt den Prüflauf nicht
+    }
+  });
+}
+
+/** Ergebnis vor der letzten Löschung in seinem Environment begonnen (veraltet)? */
+export function scanOutdated(scan: IConnScan): boolean {
+  return (droppedAt[cacheKey(scan.env.envId)] || 0) > scan.at;
+}
+
+/** Ergebnis stammt aus einem Prüflauf dieser Sitzung (nicht aus dem Zwischenspeicher eines früheren Besuchs)? */
+export function scanIsFresh(scan: IConnScan): boolean {
+  return freshAt[cacheKey(scan.env.envId)] === scan.at;
+}
+
+/** Gemerkter Fehler eines Environments (jünger als CONN_FAILURE_TTL), sonst undefined. */
+export function connScanFailure(envId: string): string | undefined {
+  const f = failures[cacheKey(envId)];
+  return f && Date.now() - f.at < CONN_FAILURE_TTL ? f.text : undefined;
+}
+
+/** Gemerkte Fehler verwerfen (alle bzw. die genannten Environments). */
+export function clearConnFailures(envIds?: string[]): void {
+  if (!envIds) {
+    failures = {};
+    return;
+  }
+  envIds.forEach(id => { delete failures[cacheKey(id)]; });
+}
+
+/** Admin-Rolle melden: ändert sie sich, verfallen gemerkte Fehler. */
+export function noteConnRole(active: boolean): void {
+  if (lastRole !== undefined && lastRole !== active) {
+    failures = {};
+  }
+  lastRole = active;
+}
+
+/** Stand des aktuellen Prüflaufs (auch eines beendeten) – undefined, wenn es keinen gibt. */
+export function connJobState(): IConnJobState | undefined {
+  return job ? { scope: job.scope, total: job.total, done: job.done, text: job.text, running: job.running } : undefined;
+}
+
+/** Läuft gerade ein Prüflauf für diesen Umfang? */
+export function connJobRunning(scope: string): boolean {
+  return !!job && job.running && job.scope === scope;
+}
+
+/** Prüflauf anhalten (Ergebnisse fertiger Environments bleiben im Zwischenspeicher). */
+export function stopConnJob(): void {
+  if (job && job.running) {
+    job.ctl.stop = true;
+    job.running = false;
+    emit({});
+  }
+}
+
+/** Ereignisse der Prüfläufe abonnieren; Rückgabe meldet ab (hält den Lauf nicht an). */
+export function watchConnJob(fn: (ev: IConnJobEvent) => void): () => void {
+  listeners.push(fn);
+  return () => { listeners = listeners.filter(l => l !== fn); };
+}
+
+/** Neuen Prüflauf starten (ein laufender wird angehalten). Fertige Environments landen im Zwischenspeicher und als Ereignis. */
+export function startConnJob(factory: AadHttpClientFactory, coe: DataverseService, scope: string, need: IConnEnvRef[], inactiveMonths: number): void {
+  if (job) {
+    job.ctl.stop = true;
+    job.running = false;
+  }
+  const ctl: IScanControl = { stop: false };
+  const mine: IConnJob = { scope, total: need.length, done: 0, text: need.length === 1 ? 'Verbindungen werden gelesen …' : '', running: need.length > 0, ctl };
+  job = mine;
+  const current = (): boolean => job === mine && !ctl.stop;
+  emit({});
+  if (!need.length) {
+    return;
+  }
+  const single = need.length === 1;
+  pool(need, CONN_LIMITS.envParallel, async e => {
+    const key = cacheKey(e.envId);
+    try {
+      const scan = await scanAndCache(factory, coe, e, inactiveMonths, {
+        ctl,
+        onProgress: single ? t => { if (current()) { mine.text = t; emit({}); } } : undefined
+      });
+      // vor einer Löschung begonnene Prüfung: verwerfen (die Zeilen wurden inzwischen lokal entfernt bzw. frisch geprüft)
+      if (current() && !scanOutdated(scan)) {
+        delete failures[key];
+        freshAt[key] = scan.at;
+        emit({ envId: e.envId, scan });
+      }
+    } catch (err) {
+      if (current() && !(err instanceof ConnScanStopped)) {
+        const text = err instanceof Error && err.message ? err.message : String(err);
+        failures[key] = { at: Date.now(), text };
+        emit({ envId: e.envId, error: text });
+      }
+    } finally {
+      if (current()) {
+        mine.done++;
+        emit({});
+      }
+    }
+  }, ctl).then(() => undefined, () => undefined).then(() => {
+    if (job === mine && mine.running) {
+      mine.running = false;
+      emit({});
+    }
+  });
 }

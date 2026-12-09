@@ -114,7 +114,11 @@ Ausgelegt und getestet für etwa 600 Environments und 60.000 Benutzer:
 - **Verbindungen:** Standard ist **ein** Environment; „Alle Environments (dauert länger)“ ist eine eigene Wahl – 4 Environments gleichzeitig,
   Fortschritt, Abbrechen, Teilergebnisse sofort. Flows werden je Environment einzeln gelesen (4 gleichzeitig); ab 300 Flows wählt das
   CoE-Inventar vor, welche Flows einzeln gelesen werden müssen (höchstens 2.000 je Environment, sonst „nicht prüfbar“). Ergebnisse 15 Minuten
-  im Webpart und 6 Stunden im Browser der jeweiligen Person; **Löschen prüft immer frisch**.
+  im Webpart und 6 Stunden im Browser der jeweiligen Person – beim erneuten Öffnen wird nichts Fertiges noch einmal abgefragt. Ab 1.25.1
+  läuft eine Prüfung beim Verlassen der Ansicht **im Hintergrund weiter** (die Ansicht hängt sich beim Zurückkommen an, statt neu zu starten);
+  „Abbrechen“ bleibt gemerkt (danach nur über **„Offene prüfen“**), fehlgeschlagene Environments werden erst nach 15 Minuten oder über
+  „Offene prüfen“ wiederholt. Die Abfragen gehen an die Admin-Schnittstellen von Power Apps/Power Automate und das Dataverse der
+  Environments, nicht an Microsoft Graph. **Löschen prüft immer frisch**.
 - **Solutions ohne gültigen Besitzer:** Kandidaten kommen aus dem CoE-Dataverse (seitenweise, keine Abfrage je Environment); live geprüft
   werden nur die ausgewählten Solutions (max. 25 je Lauf, über 300 Komponenten → gesperrt).
 - **Lizenzen je Benutzer, Copilot-Credits, Dataverse-Speicher:** gespeicherter Stand bzw. Lizenzübersicht sofort, Rest im Hintergrund;
