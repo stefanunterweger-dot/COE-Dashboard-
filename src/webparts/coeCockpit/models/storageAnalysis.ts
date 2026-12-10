@@ -156,15 +156,53 @@ async function countBatch(svc: DataverseService, names: string[]): Promise<{ [lo
   return out;
 }
 
+/** Rolle „Systemadministrator“ (Vorlagen-ID, in jedem Environment gleich) */
+const SYSADMIN_TEMPLATE = '627090ff-40a3-4053-8790-584edc5be201';
+
+interface IRoleRow { _roletemplateid_value?: string }
+
 /**
- * Datensätze je Tabelle. Lehnt Dataverse eine Gruppe ab (z. B. eine Tabelle ohne Zählung), wird sie halbiert, bis die
- * fehlerhafte Tabelle allein steht – die übrigen werden trotzdem gezählt.
+ * Hat die angemeldete Person im Environment die Rolle „Systemadministrator“ (direkt oder über ein Team)?
+ * undefined = nicht feststellbar (z. B. Rollen nicht lesbar).
+ */
+export async function isSystemAdministrator(svc: DataverseService): Promise<boolean | undefined> {
+  try {
+    const me = await svc.raw<{ UserId?: string }>('WhoAmI');
+    const id = String(me.UserId || '');
+    if (!/^[0-9a-f-]{36}$/i.test(id)) {
+      return undefined;
+    }
+    const hasSa = (rows: IRoleRow[] | undefined): boolean => (rows || []).some(r => String(r._roletemplateid_value || '').toLowerCase() === SYSADMIN_TEMPLATE);
+    const direct = await svc.raw<{ value?: IRoleRow[] }>(`systemusers(${id})/systemuserroles_association?$select=_roletemplateid_value`);
+    if (hasSa(direct.value)) {
+      return true;
+    }
+    const teams = await svc.raw<{ value?: { teamroles_association?: IRoleRow[] }[] }>(
+      `teams?$select=teamid&$filter=${encodeURIComponent(`teammembership_association/any(u:u/systemuserid eq ${id})`)}`
+      + '&$expand=teamroles_association($select=_roletemplateid_value)');
+    return (teams.value || []).some(t => hasSa(t.teamroles_association));
+  } catch (e) {
+    return undefined;
+  }
+}
+
+/** Ergebnis der Zählung */
+interface ICountAllResult { counts: { [logical: string]: number }; admin?: boolean }
+
+/**
+ * Datensätze je Tabelle, in zwei Durchgängen:
+ * 1) Gruppen zu 40 zählen. Lehnt Dataverse eine Gruppe ab, weil eine Tabelle nicht zählbar ist (400/404), wird sie halbiert, bis
+ *    die fehlerhafte Tabelle allein steht. Gruppen mit fehlendem Leserecht (401/403) werden zunächst nur gemerkt.
+ * 2) Gab es solche Gruppen: Ist die Person Systemadministrator (auch diesen fehlt auf einzelne Systemtabellen das Leserecht),
+ *    werden die Gruppen halbiert, bis die gesperrte Tabelle allein steht – die übrigen werden gezählt. Fehlt die Rolle, gilt
+ *    „kein Zugriff“ (mit „Mich als Systemadministrator hinzufügen“), ebenso wenn die Rolle nicht feststellbar und mehr als die
+ *    Hälfte der Tabellen gesperrt ist.
  */
 async function countAll(svc: DataverseService, names: string[], unknown: string[], denied: string[],
-  onProgress?: (done: number, total: number) => void): Promise<{ [logical: string]: number }> {
+  onProgress?: (done: number, total: number) => void): Promise<ICountAllResult> {
   const out: { [logical: string]: number } = {};
-  // Probe: Wer nicht einmal die Benutzertabelle zählen darf, hat im Environment keine Rolle – dann sofort „kein Zugriff“
-  // (statt Hunderte Tabellen einzeln abzulehnen). Andere Fehler hier ignorieren – die Gruppen unten zählen sie mit.
+  // Probe: Wer nicht einmal die Benutzertabelle zählen darf, hat im Environment keine Rolle – dann sofort „kein Zugriff“.
+  // Andere Fehler hier ignorieren – die Gruppen unten zählen sie mit.
   try {
     await countBatch(svc, ['systemuser']);
   } catch (e) {
@@ -172,33 +210,42 @@ async function countAll(svc: DataverseService, names: string[], unknown: string[
       throw e;
     }
   }
-  /** Aufteilungen wegen fehlender Leserechte – begrenzt, damit ein Benutzer mit wenig Rechten keine Abfrageflut auslöst */
-  let deniedSplits = 0;
-  let firstDenied: unknown;
   const batches: string[][] = [];
   for (let i = 0; i < names.length; i += COUNT_BATCH) {
     batches.push(names.slice(i, i + COUNT_BATCH));
   }
+  const deniedBatches: string[][] = [];
+  let firstDenied: unknown;
   let done = 0;
-  const run = async (batch: string[]): Promise<void> => {
+  /** Aufteilungen wegen fehlender Leserechte (Durchgang 2) – begrenzt */
+  let deniedSplits = 0;
+  const MAX_DENIED_SPLITS = 120;
+  const run = async (batch: string[], splitDenied: boolean): Promise<void> => {
     try {
       const r = await countBatch(svc, batch);
       Object.keys(r).forEach(k => { out[k] = r[k]; });
     } catch (e) {
       if (isAccessError(e)) {
-        // Eine einzige Tabelle ohne Leserecht lässt die ganze Gruppe scheitern (Systemadministratoren fehlt das Recht
-        // auf manche Systemtabellen) – halbieren, bis die Tabelle allein steht; die übrigen werden gezählt
         if (firstDenied === undefined) {
           firstDenied = e;
         }
-        if (batch.length === 1 || deniedSplits >= 200) {
-          batch.forEach(n => denied.push(n));
+        if (!splitDenied) {
+          deniedBatches.push(batch);
+          return;
+        }
+        if (batch.length === 1) {
+          denied.push(batch[0]);
+          return;
+        }
+        if (deniedSplits >= MAX_DENIED_SPLITS) {
+          // nicht weiter geprüft – nicht als „gesperrt“ behaupten
+          batch.forEach(n => unknown.push(n));
           return;
         }
         deniedSplits++;
         const h = Math.ceil(batch.length / 2);
-        await run(batch.slice(0, h));
-        await run(batch.slice(h));
+        await run(batch.slice(0, h), true);
+        await run(batch.slice(h), true);
         return;
       }
       // Nur eine abgelehnte Anfrage (400/404: eine Tabelle ohne Zählung) lohnt das Aufteilen – bei Server- oder Netzfehlern
@@ -209,22 +256,27 @@ async function countAll(svc: DataverseService, names: string[], unknown: string[
         return;
       }
       const half = Math.ceil(batch.length / 2);
-      await run(batch.slice(0, half));
-      await run(batch.slice(half));
+      await run(batch.slice(0, half), splitDenied);
+      await run(batch.slice(half), splitDenied);
     }
   };
   await pool(batches, PARALLEL, async b => {
-    await run(b);
+    await run(b, false);
     done += b.length;
     if (onProgress) {
       onProgress(Math.min(done, names.length), names.length);
     }
   });
-  // Gar nichts zählbar, aber Rechte fehlen → wirklich kein Zugriff
-  if (Object.keys(out).length === 0 && firstDenied !== undefined) {
+  if (!deniedBatches.length) {
+    return { counts: out };
+  }
+  const admin = await isSystemAdministrator(svc);
+  const deniedTables = deniedBatches.reduce((n, b) => n + b.length, 0);
+  if (admin === false || Object.keys(out).length === 0 || (admin === undefined && deniedTables > names.length / 2)) {
     throw firstDenied;
   }
-  return out;
+  await pool(deniedBatches, PARALLEL, b => run(b, true));
+  return { counts: out, admin };
 }
 
 /** Summe der Dateigrößen per Aggregat (Dataverse rechnet nur bis 50.000 Einträge) */
@@ -326,8 +378,11 @@ export async function analyzeEnvironmentStorage(svc: DataverseService, onProgres
   const names = Object.keys(byLogical).concat(Object.keys(LOG_TABLES).filter(l => !byLogical[l])).sort();
 
   let counts: { [logical: string]: number };
+  let admin: boolean | undefined;
   try {
-    counts = await countAll(svc, names, out.unknown, out.denied, onProgress);
+    const res = await countAll(svc, names, out.unknown, out.denied, onProgress);
+    counts = res.counts;
+    admin = res.admin;
   } catch (e) {
     if (isAccessError(e)) {
       throw new StorageAccessError('Kein Zugriff auf die Tabellen dieses Environments. Für die Analyse brauchst du dort die Rolle „Systemadministrator“.', errText(e));
@@ -366,8 +421,9 @@ export async function analyzeEnvironmentStorage(svc: DataverseService, onProgres
   const missing = out.unknown.filter(l => !(l === 'audit' && out.audit));
   if (out.denied.length) {
     const d = out.denied.slice().sort();
-    out.problems.push(`${d.length} ${d.length === 1 ? 'Tabelle darfst' : 'Tabellen darfst'} du nicht lesen – auch Systemadministratoren fehlt auf manche `
-      + `Systemtabellen das Leserecht; sie fehlen in der Summe (${d.slice(0, 5).join(', ')}${d.length > 5 ? ' …' : ''}).`);
+    out.problems.push(`${d.length} ${d.length === 1 ? 'Tabelle darfst' : 'Tabellen darfst'} du nicht lesen`
+      + (admin ? ' – auch Systemadministratoren fehlt auf manche Systemtabellen das Leserecht' : ' (fehlendes Leserecht)')
+      + `; sie fehlen in der Summe (${d.slice(0, 5).join(', ')}${d.length > 5 ? ' …' : ''}).`);
   }
   if (missing.length) {
     out.problems.push(`${missing.length} ${missing.length === 1 ? 'Tabelle ließ' : 'Tabellen ließen'} sich nicht zählen (${missing.slice(0, 5).join(', ')}${missing.length > 5 ? ' …' : ''}).`);

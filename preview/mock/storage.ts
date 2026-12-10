@@ -6,12 +6,15 @@
    - In allen Environments: eine Tabelle ohne Zählung („msdyn_brokencount“) – die Gruppe wird halbiert, die übrigen werden gezählt;
      eine virtuelle Tabelle (darf nicht gezählt werden) und eine elastische (wird gezählt); eine Systemtabelle ohne Leserecht auch
      für Systemadministratoren („msdyn_kein_leserecht“, 403 „missing prvRead…“) – die übrigen werden trotzdem gezählt.
-   Testhilfe: window.__coeStorageMock = { calls: string[], deny?: string[] (Hosts zusätzlich ohne Rolle), failCount?: boolean (jede Zählung 500) } */
+   Rollenprüfung (WhoAmI, systemuserroles_association, Team-Rollen): Standard „Systemadministrator“; per Testhilfe role[host]
+   = 'basic' (nur Basic User → „Kein Zugriff“) oder 'unknown' (Rollen nicht lesbar).
+   Testhilfe: window.__coeStorageMock = { calls: string[], deny?: string[] (Hosts zusätzlich ohne Rolle), failCount?: boolean (jede Zählung 500),
+   role?: { [host]: 'basic' | 'unknown' } } */
 import { COE_HOST, DATABASES } from './data';
 import type { IMockResponse } from './odata';
 
 interface IStorageMockWindow {
-  __coeStorageMock?: { calls: string[]; deny?: string[]; failCount?: boolean };
+  __coeStorageMock?: { calls: string[]; deny?: string[]; failCount?: boolean; role?: { [host: string]: 'basic' | 'unknown' } };
   __coeAdminCalls?: { method: string; url: string }[];
 }
 const w = window as unknown as IStorageMockWindow;
@@ -118,6 +121,25 @@ export function mockStorageAnalysis(method: string, url: string): Promise<IMockR
   const select = u.searchParams.get('$select') || '';
   const apply = u.searchParams.get('$apply') || '';
   const isDefs = path === 'EntityDefinitions' && /TableType/.test(select);
+  const isRoles = scanned[host] && (path === 'WhoAmI' || /^systemusers\([^)]+\)\/systemuserroles_association$/.test(path)
+    || (path === 'teams' && /teamroles_association/.test(u.searchParams.get('$expand') || '')));
+  if (isRoles) {
+    if (w.__coeStorageMock) {
+      w.__coeStorageMock.calls.push(`${host} ${path}`);
+    }
+    const role = w.__coeStorageMock && w.__coeStorageMock.role ? w.__coeStorageMock.role[host] : undefined;
+    if (path === 'WhoAmI') {
+      return later(respond(200, { UserId: '5d7e2c1a-9b3f-4e8d-a6c2-1f0e9d8c7b6a', BusinessUnitId: '1b2c3d4e-0000-0000-0000-000000000001' }));
+    }
+    if (role === 'unknown') {
+      return later(respond(403, { error: { code: '0x80040220', message: 'Principal user is missing prvReadRole privilege.' } }));
+    }
+    if (path === 'teams') {
+      return later(respond(200, { value: [] }));
+    }
+    const tpl = role === 'basic' ? 'd58407f2-48d5-e711-a82c-000d3a37c848' : '627090ff-40a3-4053-8790-584edc5be201';
+    return later(respond(200, { value: [{ _roletemplateid_value: tpl }] }));
+  }
   const isAnalysis = isDefs || (scanned[host] && (/^RetrieveTotalRecordCount\(/i.test(path) || (/^(annotations|activitymimeattachments|fileattachments)$/.test(path) && (!!apply || /filesize/.test(select)))
     || path === 'audits'));
   if (!isAnalysis) {

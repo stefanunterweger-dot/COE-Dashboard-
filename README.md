@@ -822,9 +822,11 @@ Environments** (mit den Rechten der angemeldeten Person), was den Speicher beleg
 - **Rechte:** Die Analyse braucht im Environment Leserechte auf alle Tabellen – praktisch die Rolle „Systemadministrator“. Fehlt sie, bietet
   das Panel **„Mich als Systemadministrator hinzufügen“** an (Aktion `envselfadmin`, protokolliert, nur für Gruppenmitglieder mit aktiver
   Rolle „Power Platform Administrator“) und startet die Analyse danach neu.
-  **Ab 1.26.1:** Auch Systemadministratoren fehlt auf einzelne Systemtabellen das Leserecht. Solche Tabellen werden einzeln abgetrennt und
-  als „darfst du nicht lesen“ genannt; die übrigen werden gezählt. „Kein Zugriff“ erscheint nur noch, wenn gar keine Tabelle zählbar ist
-  (bzw. schon die Benutzertabelle abgelehnt wird) – mit der Meldung von Dataverse.
+  **Ab 1.26.1:** Auch Systemadministratoren fehlt auf einzelne Systemtabellen das Leserecht – das ließ früher die ganze 40er-Gruppe und damit
+  die Analyse scheitern. Jetzt werden gesperrte Gruppen erst gemerkt; dann prüft das Cockpit die eigene Rolle (`WhoAmI`, eigene Rollen und
+  Team-Rollen, Vorlage „Systemadministrator“). Mit der Rolle werden die Gruppen halbiert, bis die gesperrte Tabelle allein steht
+  („darfst du nicht lesen“), die übrigen werden gezählt. Ohne die Rolle – oder wenn sie nicht feststellbar und mehr als die Hälfte gesperrt
+  ist – bleibt es bei „Kein Zugriff“ mit „Mich als Systemadministrator hinzufügen“, jetzt mit der Meldung von Dataverse.
 - **Ergebnis** bleibt bis zum Neuladen der Seite erhalten („Erneut analysieren“ fragt neu ab); „Tabellen als CSV“ exportiert alle Tabellen.
 - Keine neue Berechtigung nötig (Dataverse-Zugriff „user_impersonation“ ist schon genehmigt).
 
