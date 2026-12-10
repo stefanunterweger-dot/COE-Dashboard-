@@ -450,6 +450,8 @@ nichts gelöscht). Dann erscheint sie im Panel einer Solution neben „Solution 
 
 **Update auf 1.5.0.0:** ZIP importieren, beim Import den Wert für `coeck_PurgeMonths` prüfen (Standard 8), danach im Webpart „Flow ab 1.5.0.0
 installiert“ einschalten. Zurück auf 1.4.0.0: Einstellung wieder ausschalten.
+*Import-Knopf bleibt grau („4 updates needed“)?* Der neue Import-Dialog zählt angezeigte Standardwerte nicht als eingetragen: in jedes
+Feld klicken, das letzte Zeichen löschen und neu eingeben – sobald der Zähler auf 0 steht, wird „Import“ aktiv.
 
 **Update von Version 1.3.0.0 bzw. 1.2.0.0:** Die neue ZIP erneut importieren – der Import fragt nach der **neuen Verbindung Office 365 Outlook**
 (Dienstkonto mit Postfach); SharePoint, Dataverse und die Umgebungsvariablen bleiben. Danach prüfen, dass der Flow eingeschaltet ist. Erst ab
