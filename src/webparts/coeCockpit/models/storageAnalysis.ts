@@ -45,6 +45,8 @@ export interface IStorageAnalysis {
   totalRows: number;
   /** Tabellen, deren Anzahl nicht ermittelbar war */
   unknown: string[];
+  /** Tabellen ohne Leserecht für dich (auch Systemadministratoren fehlt auf manche Systemtabellen das Recht) */
+  denied: string[];
   files: IFileUsage[];
   bigFiles: IBigFile[];
   /** Überwachung (Audit) – Anzahl gesamt (undefined = nicht ermittelbar), atLeast = Zählgrenze erreicht */
@@ -158,8 +160,21 @@ async function countBatch(svc: DataverseService, names: string[]): Promise<{ [lo
  * Datensätze je Tabelle. Lehnt Dataverse eine Gruppe ab (z. B. eine Tabelle ohne Zählung), wird sie halbiert, bis die
  * fehlerhafte Tabelle allein steht – die übrigen werden trotzdem gezählt.
  */
-async function countAll(svc: DataverseService, names: string[], unknown: string[], onProgress?: (done: number, total: number) => void): Promise<{ [logical: string]: number }> {
+async function countAll(svc: DataverseService, names: string[], unknown: string[], denied: string[],
+  onProgress?: (done: number, total: number) => void): Promise<{ [logical: string]: number }> {
   const out: { [logical: string]: number } = {};
+  // Probe: Wer nicht einmal die Benutzertabelle zählen darf, hat im Environment keine Rolle – dann sofort „kein Zugriff“
+  // (statt Hunderte Tabellen einzeln abzulehnen). Andere Fehler hier ignorieren – die Gruppen unten zählen sie mit.
+  try {
+    await countBatch(svc, ['systemuser']);
+  } catch (e) {
+    if (isAccessError(e)) {
+      throw e;
+    }
+  }
+  /** Aufteilungen wegen fehlender Leserechte – begrenzt, damit ein Benutzer mit wenig Rechten keine Abfrageflut auslöst */
+  let deniedSplits = 0;
+  let firstDenied: unknown;
   const batches: string[][] = [];
   for (let i = 0; i < names.length; i += COUNT_BATCH) {
     batches.push(names.slice(i, i + COUNT_BATCH));
@@ -171,7 +186,20 @@ async function countAll(svc: DataverseService, names: string[], unknown: string[
       Object.keys(r).forEach(k => { out[k] = r[k]; });
     } catch (e) {
       if (isAccessError(e)) {
-        throw e;
+        // Eine einzige Tabelle ohne Leserecht lässt die ganze Gruppe scheitern (Systemadministratoren fehlt das Recht
+        // auf manche Systemtabellen) – halbieren, bis die Tabelle allein steht; die übrigen werden gezählt
+        if (firstDenied === undefined) {
+          firstDenied = e;
+        }
+        if (batch.length === 1 || deniedSplits >= 200) {
+          batch.forEach(n => denied.push(n));
+          return;
+        }
+        deniedSplits++;
+        const h = Math.ceil(batch.length / 2);
+        await run(batch.slice(0, h));
+        await run(batch.slice(h));
+        return;
       }
       // Nur eine abgelehnte Anfrage (400/404: eine Tabelle ohne Zählung) lohnt das Aufteilen – bei Server- oder Netzfehlern
       // (bereits wiederholt) wären es bei Hunderten Tabellen Tausende weitere Abfragen
@@ -192,6 +220,10 @@ async function countAll(svc: DataverseService, names: string[], unknown: string[
       onProgress(Math.min(done, names.length), names.length);
     }
   });
+  // Gar nichts zählbar, aber Rechte fehlen → wirklich kein Zugriff
+  if (Object.keys(out).length === 0 && firstDenied !== undefined) {
+    throw firstDenied;
+  }
   return out;
 }
 
@@ -267,7 +299,7 @@ async function auditUsage(svc: DataverseService, counted: number | undefined, ou
 
 /** Analyse eines Environments. Wirft StorageAccessError, wenn die angemeldete Person dort nicht lesen darf. */
 export async function analyzeEnvironmentStorage(svc: DataverseService, onProgress?: (done: number, total: number) => void): Promise<IStorageAnalysis> {
-  const out: IStorageAnalysis = { tables: [], totalRows: 0, unknown: [], files: [], bigFiles: [], auditByTable: [], problems: [], checkedAt: new Date() };
+  const out: IStorageAnalysis = { tables: [], totalRows: 0, unknown: [], denied: [], files: [], bigFiles: [], auditByTable: [], problems: [], checkedAt: new Date() };
   let defs: IEntityDef[];
   const readDefs = (fields: string): Promise<IEntityDef[]> => svc.raw<{ value?: IEntityDef[] }>(
     `EntityDefinitions?$select=${fields}&$filter=${encodeURIComponent('IsPrivate eq false')}`).then(r => r.value || []);
@@ -295,7 +327,7 @@ export async function analyzeEnvironmentStorage(svc: DataverseService, onProgres
 
   let counts: { [logical: string]: number };
   try {
-    counts = await countAll(svc, names, out.unknown, onProgress);
+    counts = await countAll(svc, names, out.unknown, out.denied, onProgress);
   } catch (e) {
     if (isAccessError(e)) {
       throw new StorageAccessError('Kein Zugriff auf die Tabellen dieses Environments. Für die Analyse brauchst du dort die Rolle „Systemadministrator“.', errText(e));
@@ -332,6 +364,11 @@ export async function analyzeEnvironmentStorage(svc: DataverseService, onProgres
   ]);
   // Audit wird notfalls direkt gezählt – dann kein Problem
   const missing = out.unknown.filter(l => !(l === 'audit' && out.audit));
+  if (out.denied.length) {
+    const d = out.denied.slice().sort();
+    out.problems.push(`${d.length} ${d.length === 1 ? 'Tabelle darfst' : 'Tabellen darfst'} du nicht lesen – auch Systemadministratoren fehlt auf manche `
+      + `Systemtabellen das Leserecht; sie fehlen in der Summe (${d.slice(0, 5).join(', ')}${d.length > 5 ? ' …' : ''}).`);
+  }
   if (missing.length) {
     out.problems.push(`${missing.length} ${missing.length === 1 ? 'Tabelle ließ' : 'Tabellen ließen'} sich nicht zählen (${missing.slice(0, 5).join(', ')}${missing.length > 5 ? ' …' : ''}).`);
   }

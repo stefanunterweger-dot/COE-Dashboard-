@@ -100,7 +100,7 @@ export const StorageAnalysisPanel: React.FC<IStorageAnalysisPanelProps> = props 
       }
       setRunning(false);
       if (e instanceof StorageAccessError) {
-        setAccessDenied(e.message);
+        setAccessDenied(e.message + (e.detail ? ` Meldung von Dataverse: ${e.detail.length > 300 ? `${e.detail.slice(0, 300)} …` : e.detail}` : ''));
       } else {
         setError(e instanceof Error ? e.message : String(e));
       }

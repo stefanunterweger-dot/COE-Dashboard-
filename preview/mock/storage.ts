@@ -4,7 +4,8 @@
    - „Marketing Kampagnen“ (contoso-mkt): ohne Rolle (403), bis „Mich als Systemadministrator hinzufügen“ (applyAdminRole) gelaufen ist.
    - „Vertrieb Produktion“ (contoso-sales): mehr als 50.000 E-Mail-Anhänge (Aggregat scheitert) und mehr als 50.000 Überwachungseinträge.
    - In allen Environments: eine Tabelle ohne Zählung („msdyn_brokencount“) – die Gruppe wird halbiert, die übrigen werden gezählt;
-     eine virtuelle Tabelle (darf nicht gezählt werden) und eine elastische (wird gezählt).
+     eine virtuelle Tabelle (darf nicht gezählt werden) und eine elastische (wird gezählt); eine Systemtabelle ohne Leserecht auch
+     für Systemadministratoren („msdyn_kein_leserecht“, 403 „missing prvRead…“) – die übrigen werden trotzdem gezählt.
    Testhilfe: window.__coeStorageMock = { calls: string[], deny?: string[] (Hosts zusätzlich ohne Rolle), failCount?: boolean (jede Zählung 500) } */
 import { COE_HOST, DATABASES } from './data';
 import type { IMockResponse } from './odata';
@@ -18,6 +19,7 @@ const w = window as unknown as IStorageMockWindow;
 const DENIED_HOST = 'contoso-mkt.crm4.dynamics.com';
 const BIG_HOST = 'contoso-sales.crm4.dynamics.com';
 const BROKEN = 'msdyn_brokencount';
+const NO_READ = 'msdyn_kein_leserecht';
 
 /** Systemtabellen mit festen Grundmengen (je Environment skaliert) */
 const SYSTEM: { logical: string; set: string; label: string; base: number; custom?: boolean; type?: string }[] = [
@@ -40,6 +42,7 @@ const SYSTEM: { logical: string; set: string; label: string; base: number; custo
   { logical: 'cr7a1_messwert', set: 'cr7a1_messwerts', label: 'Messwert', base: 71000, custom: true },
   { logical: 'emptytable', set: 'emptytables', label: 'Leere Tabelle', base: 0 },
   { logical: BROKEN, set: 'msdyn_brokencounts', label: 'Ohne Zählung', base: 10 },
+  { logical: NO_READ, set: 'msdyn_kein_leserechts', label: 'Ohne Leserecht', base: 10 },
   { logical: 'cr7a1_extern', set: 'cr7a1_externs', label: 'Externe Daten (virtuell)', base: 999999, custom: true, type: 'Virtual' },
   { logical: 'cr7a1_telemetrie', set: 'cr7a1_telemetries', label: 'Telemetrie (elastisch)', base: 52000, custom: true, type: 'Elastic' }
 ];
@@ -142,6 +145,9 @@ export function mockStorageAnalysis(method: string, url: string): Promise<IMockR
     const names = ((u.searchParams.get('@p1') || '').match(/'([^']+)'/g) || []).map(x => x.replace(/'/g, '').toLowerCase());
     if (w.__coeStorageMock && w.__coeStorageMock.failCount) {
       return later(respond(500, { error: { code: '0x80040216', message: 'Simulierter Serverfehler (Vorschau-Test)' } }));
+    }
+    if (names.some(n => n === NO_READ)) {
+      return later(respond(403, { error: { code: '0x80040220', message: `Principal user (Id=…, type=8, roleCount=1) is missing prvReadmsdyn_kein_leserecht privilege (Id=…) on OTC=10999 for entity 'msdyn_kein_leserecht'.` } }));
     }
     if (names.some(n => n === BROKEN || n === 'cr7a1_extern')) {
       return later(respond(400, { error: { code: '0x80040203', message: `RetrieveTotalRecordCount is not supported for one of the entities.` } }));
