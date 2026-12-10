@@ -161,33 +161,33 @@ const SYSADMIN_TEMPLATE = '627090ff-40a3-4053-8790-584edc5be201';
 
 interface IRoleRow { _roletemplateid_value?: string }
 
-/**
- * Hat die angemeldete Person im Environment die Rolle „Systemadministrator“ (direkt oder über ein Team)?
- * undefined = nicht feststellbar (z. B. Rollen nicht lesbar).
- */
-export async function isSystemAdministrator(svc: DataverseService): Promise<boolean | undefined> {
+/** Ergebnis der Rollenprüfung: ja / nein / Rollen nicht lesbar (fehlendes Recht) / Abfrage gescheitert (Drosselung, Zeitüberschreitung …) */
+export type AdminCheck = 'yes' | 'no' | 'denied' | 'error';
+
+/** Hat die angemeldete Person im Environment die Rolle „Systemadministrator“ (direkt oder über ein Team)? */
+export async function isSystemAdministrator(svc: DataverseService): Promise<AdminCheck> {
   try {
     const me = await svc.raw<{ UserId?: string }>('WhoAmI');
     const id = String(me.UserId || '');
     if (!/^[0-9a-f-]{36}$/i.test(id)) {
-      return undefined;
+      return 'error';
     }
     const hasSa = (rows: IRoleRow[] | undefined): boolean => (rows || []).some(r => String(r._roletemplateid_value || '').toLowerCase() === SYSADMIN_TEMPLATE);
     const direct = await svc.raw<{ value?: IRoleRow[] }>(`systemusers(${id})/systemuserroles_association?$select=_roletemplateid_value`);
     if (hasSa(direct.value)) {
-      return true;
+      return 'yes';
     }
     const teams = await svc.raw<{ value?: { teamroles_association?: IRoleRow[] }[] }>(
       `teams?$select=teamid&$filter=${encodeURIComponent(`teammembership_association/any(u:u/systemuserid eq ${id})`)}`
       + '&$expand=teamroles_association($select=_roletemplateid_value)');
-    return (teams.value || []).some(t => hasSa(t.teamroles_association));
+    return (teams.value || []).some(t => hasSa(t.teamroles_association)) ? 'yes' : 'no';
   } catch (e) {
-    return undefined;
+    return isAccessError(e) ? 'denied' : 'error';
   }
 }
 
 /** Ergebnis der Zählung */
-interface ICountAllResult { counts: { [logical: string]: number }; admin?: boolean }
+interface ICountAllResult { counts: { [logical: string]: number }; admin?: AdminCheck }
 
 /**
  * Datensätze je Tabelle, in zwei Durchgängen:
@@ -195,8 +195,9 @@ interface ICountAllResult { counts: { [logical: string]: number }; admin?: boole
  *    die fehlerhafte Tabelle allein steht. Gruppen mit fehlendem Leserecht (401/403) werden zunächst nur gemerkt.
  * 2) Gab es solche Gruppen: Ist die Person Systemadministrator (auch diesen fehlt auf einzelne Systemtabellen das Leserecht),
  *    werden die Gruppen halbiert, bis die gesperrte Tabelle allein steht – die übrigen werden gezählt. Fehlt die Rolle, gilt
- *    „kein Zugriff“ (mit „Mich als Systemadministrator hinzufügen“), ebenso wenn die Rolle nicht feststellbar und mehr als die
- *    Hälfte der Tabellen gesperrt ist.
+ *    „kein Zugriff“ (mit „Mich als Systemadministrator hinzufügen“). Sind die eigenen Rollen nicht lesbar (fehlendes Recht – ein
+ *    Systemadministrator darf sie lesen), gilt „kein Zugriff“, wenn mehr als die Hälfte der Gruppen gesperrt ist oder nichts zählbar
+ *    war; sonst wird halbiert. Scheitert die Rollenabfrage aus anderem Grund (Drosselung …), wird ebenfalls halbiert.
  */
 async function countAll(svc: DataverseService, names: string[], unknown: string[], denied: string[],
   onProgress?: (done: number, total: number) => void): Promise<ICountAllResult> {
@@ -260,22 +261,36 @@ async function countAll(svc: DataverseService, names: string[], unknown: string[
       await run(batch.slice(half), splitDenied);
     }
   };
-  await pool(batches, PARALLEL, async b => {
-    await run(b, false);
-    done += b.length;
+  const report = (): void => {
     if (onProgress) {
       onProgress(Math.min(done, names.length), names.length);
+    }
+  };
+  await pool(batches, PARALLEL, async b => {
+    const before = deniedBatches.length;
+    await run(b, false);
+    // gesperrte Gruppen erst im zweiten Durchgang als erledigt zählen
+    if (deniedBatches.length === before) {
+      done += b.length;
+      report();
     }
   });
   if (!deniedBatches.length) {
     return { counts: out };
   }
   const admin = await isSystemAdministrator(svc);
-  const deniedTables = deniedBatches.reduce((n, b) => n + b.length, 0);
-  if (admin === false || Object.keys(out).length === 0 || (admin === undefined && deniedTables > names.length / 2)) {
+  if (admin === 'no' || (admin === 'denied' && (Object.keys(out).length === 0 || deniedBatches.length > batches.length / 2))) {
     throw firstDenied;
   }
-  await pool(deniedBatches, PARALLEL, b => run(b, true));
+  await pool(deniedBatches, PARALLEL, async b => {
+    await run(b, true);
+    done += b.length;
+    report();
+  });
+  // Auch nach dem Aufteilen nichts zählbar und die Rolle nicht bestätigt → kein Zugriff
+  if (Object.keys(out).length === 0 && admin !== 'yes') {
+    throw firstDenied;
+  }
   return { counts: out, admin };
 }
 
@@ -378,7 +393,7 @@ export async function analyzeEnvironmentStorage(svc: DataverseService, onProgres
   const names = Object.keys(byLogical).concat(Object.keys(LOG_TABLES).filter(l => !byLogical[l])).sort();
 
   let counts: { [logical: string]: number };
-  let admin: boolean | undefined;
+  let admin: AdminCheck | undefined;
   try {
     const res = await countAll(svc, names, out.unknown, out.denied, onProgress);
     counts = res.counts;
@@ -422,7 +437,7 @@ export async function analyzeEnvironmentStorage(svc: DataverseService, onProgres
   if (out.denied.length) {
     const d = out.denied.slice().sort();
     out.problems.push(`${d.length} ${d.length === 1 ? 'Tabelle darfst' : 'Tabellen darfst'} du nicht lesen`
-      + (admin ? ' – auch Systemadministratoren fehlt auf manche Systemtabellen das Leserecht' : ' (fehlendes Leserecht)')
+      + (admin === 'yes' ? ' – auch Systemadministratoren fehlt auf manche Systemtabellen das Leserecht' : ' (fehlendes Leserecht)')
       + `; sie fehlen in der Summe (${d.slice(0, 5).join(', ')}${d.length > 5 ? ' …' : ''}).`);
   }
   if (missing.length) {

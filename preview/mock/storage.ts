@@ -7,14 +7,14 @@
      eine virtuelle Tabelle (darf nicht gezählt werden) und eine elastische (wird gezählt); eine Systemtabelle ohne Leserecht auch
      für Systemadministratoren („msdyn_kein_leserecht“, 403 „missing prvRead…“) – die übrigen werden trotzdem gezählt.
    Rollenprüfung (WhoAmI, systemuserroles_association, Team-Rollen): Standard „Systemadministrator“; per Testhilfe role[host]
-   = 'basic' (nur Basic User → „Kein Zugriff“) oder 'unknown' (Rollen nicht lesbar).
+   = 'basic' (nur Basic User → „Kein Zugriff“), 'unknown' (Rollen nicht lesbar, 403) oder 'error' (Rollenabfrage scheitert, 503).
    Testhilfe: window.__coeStorageMock = { calls: string[], deny?: string[] (Hosts zusätzlich ohne Rolle), failCount?: boolean (jede Zählung 500),
-   role?: { [host]: 'basic' | 'unknown' } } */
+   role?: { [host]: 'basic' | 'unknown' | 'error' } } */
 import { COE_HOST, DATABASES } from './data';
 import type { IMockResponse } from './odata';
 
 interface IStorageMockWindow {
-  __coeStorageMock?: { calls: string[]; deny?: string[]; failCount?: boolean; role?: { [host: string]: 'basic' | 'unknown' } };
+  __coeStorageMock?: { calls: string[]; deny?: string[]; failCount?: boolean; role?: { [host: string]: 'basic' | 'unknown' | 'error' } };
   __coeAdminCalls?: { method: string; url: string }[];
 }
 const w = window as unknown as IStorageMockWindow;
@@ -130,6 +130,9 @@ export function mockStorageAnalysis(method: string, url: string): Promise<IMockR
     const role = w.__coeStorageMock && w.__coeStorageMock.role ? w.__coeStorageMock.role[host] : undefined;
     if (path === 'WhoAmI') {
       return later(respond(200, { UserId: '5d7e2c1a-9b3f-4e8d-a6c2-1f0e9d8c7b6a', BusinessUnitId: '1b2c3d4e-0000-0000-0000-000000000001' }));
+    }
+    if (role === 'error') {
+      return later(respond(503, { error: { code: '0x80072321', message: 'Simulierte Drosselung (Vorschau-Test)' } }));
     }
     if (role === 'unknown') {
       return later(respond(403, { error: { code: '0x80040220', message: 'Principal user is missing prvReadRole privilege.' } }));
