@@ -84,7 +84,7 @@ import { RecordPanel } from './RecordPanel';
 import { TableEditor } from './TableEditor';
 import { QuickFilter } from './QuickFilters';
 
-/** Schnellfilter-Reiter neben der Trefferzahl je Tabelle: Environments (Typ, Managed), Apps (Typ, z. B. „SharePoint-Formular“) */
+/** Schnellfilter-Reiter neben der Trefferzahl je Tabelle: Environments (Typ, Managed), Apps (Typ, z. B. „SharePoint-Formular“), Flows (Status, Verwaist) */
 const QUICK_FILTERS: { [logicalName: string]: { field: string; emptyLabel?: string }[] } = {
   'admin_environment': [
     { field: 'admin_environmentsku', emptyLabel: 'Ohne Typ' },
@@ -92,6 +92,10 @@ const QUICK_FILTERS: { [logicalName: string]: { field: string; emptyLabel?: stri
   ],
   'admin_app': [
     { field: 'admin_powerappstype', emptyLabel: 'Ohne Typ' }
+  ],
+  'admin_flow': [
+    { field: 'admin_flowstate', emptyLabel: 'Ohne Status' },
+    { field: 'cr5d5_flowisorphaned', emptyLabel: 'Ohne Angabe' }
   ]
 };
 import { withMsAppsHidden, isMsFilteredTable } from '../models/msApps';
@@ -1220,7 +1224,7 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
   const safePage = Math.min(page, pageCount - 1);
   const pageRows = filtered.slice(safePage * pageSize, safePage * pageSize + pageSize);
   const activeFilterCount = activeFilterFields.length + (search ? 1 : 0);
-  /** Schnellfilter-Reiter neben der Anzahl (Environments: Typ und Managed, Apps: Typ – sofern die Spalten konfiguriert sind) */
+  /** Schnellfilter-Reiter neben der Anzahl (Environments: Typ und Managed, Apps: Typ, Flows: Status und Verwaist – sofern die Spalten konfiguriert sind) */
   const quickFields = (activeTable && !activeTable.virtual && activeTable.logicalName && QUICK_FILTERS.hasOwnProperty(activeTable.logicalName)
     ? QUICK_FILTERS[activeTable.logicalName] : [])
     .filter(q => !!columnByField[q.field] && !isDateColumn(columnByField[q.field]));

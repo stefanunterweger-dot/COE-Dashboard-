@@ -20,7 +20,9 @@ export interface IQuickFilterProps {
 }
 
 export const QuickFilter: React.FC<IQuickFilterProps> = props => {
-  const options = buildOptions(props.records, props.column);
+  // gezählt nur, wenn sich die Datensätze ändern (bei 18.000+ Flows nicht bei jedem Render)
+  const counted = React.useMemo(() => buildOptions(props.records, props.column), [props.records, props.column.field, props.column.type]);
+  const options = counted.slice();
   const chosen = props.filter && props.filter.values && props.filter.values.length ? props.filter.values : [];
   const single = chosen.length === 1 ? chosen[0] : undefined;
   // gewählter Wert, der nach anderen Filtern nicht mehr vorkommt: trotzdem zeigen (mit 0), damit man ihn wieder abwählen kann
