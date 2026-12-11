@@ -159,7 +159,25 @@ function route(url: URL): IMockResponse {
     if (!url.searchParams.get('fromDate') || !url.searchParams.get('toDate')) {
       return respond(400, { error: { code: 'BadRequest', message: 'fromDate and toDate are required.' } });
     }
-    const value = Object.keys(d.consumed).filter(k => d.consumed[k] > 0).map((k, i) => ({ environmentId: k, resourceId: `agent-${i + 1}`, consumed: d.consumed[k], unit: 'Count' }));
+    // Verbrauch je Environment auf die Agents dieses Environments verteilen (echte Agent-IDs aus dem CoE-Mock)
+    const coe = DATABASES.filter(x => x.host === COE_HOST)[0];
+    const envRows = coe.tables.admin_environment.rows;
+    const botRows = coe.tables.admin_pva.rows;
+    const value: Record<string, unknown>[] = [];
+    Object.keys(d.consumed).filter(k => d.consumed[k] > 0).forEach((k, i) => {
+      const env = envRows.filter(r => String(r.admin_environmentname).toLowerCase() === k)[0];
+      const envBots = env ? botRows.filter(b => b._admin_pvaenvironment_value === env.admin_environmentid) : [];
+      if (!envBots.length) {
+        value.push({ environmentId: k, resourceId: `agent-${i + 1}`, consumed: d.consumed[k], unit: 'Count' });
+        return;
+      }
+      const share = envBots.slice(0, 3);
+      share.forEach((b, j) => {
+        const part = share.length === 1 ? 1 : j === 0 ? 0.6 : 0.4 / (share.length - 1);
+        // je Agent zwei Kanäle (Teams, Web) – das Cockpit summiert sie
+        [0.7, 0.3].forEach(f => value.push({ environmentId: k, resourceId: String(b.admin_pvaid), consumed: Math.round(d.consumed[k] * part * f * 10) / 10, unit: 'Count', metadata: { ResourceName: String(b.admin_name) } }));
+      });
+    });
     // zweite Seite über continuationToken
     if (url.searchParams.get('continuationToken') === 'page2') {
       return respond(200, { value: value.slice(3) });

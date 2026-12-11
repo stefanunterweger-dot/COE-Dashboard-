@@ -50,6 +50,17 @@ const noWorkflowEntityId = (): boolean => !!(window as unknown as { __coeNoWorkf
 function daysAgo(d: number): string {
   return new Date(NOW - d * DAY - int(0, 86000) * 1000).toISOString().replace(/\.\d{3}Z$/, 'Z');
 }
+/** Datum vor d Tagen ohne Zufall (für nachträglich ergänzte Felder – ändert die Zufallsfolge nicht). */
+function fixedDaysAgo(d: number): string {
+  return new Date(NOW - d * DAY).toISOString().replace(/\.\d{3}Z$/, 'Z');
+}
+/** Kleine Zahl aus einer GUID (deterministisch). */
+function idNum(id: unknown): number {
+  let h = 5381;
+  const t = String(id);
+  for (let i = 0; i < t.length; i++) { h = ((h * 33) ^ t.charCodeAt(i)) >>> 0; }
+  return h % 100003;
+}
 function recentish(maxDays: number): number {
   const r = rnd();
   if (r < 0.12) { return int(0, 1); }
@@ -164,7 +175,9 @@ const environments = envSeeds.map(e => {
     admin_environmentdeleted: !!e.deleted,
     admin_excusefrominventory: false,
     admin_securitygroupname: e.sku === 'Production' ? `SG-PP-${e.name.split(' ')[0]}` : 'Not assigned',
-    admin_numberofapps: 0, admin_numberofflows: 0
+    admin_numberofapps: 0, admin_numberofflows: 0,
+    // Letzte Aktivität laut CoE (neuere CoE-Versionen) – bei einem Viertel leer
+    admin_environmentlastactivityon: idNum(id) % 4 === 0 ? null : fixedDaysAgo(idNum(id) % 4 === 1 ? 3 + idNum(id) % 40 : 120 + idNum(id) % 400)
   };
 });
 const envWeighted: number[] = [];
@@ -412,6 +425,20 @@ const envPick = (): Record<string, unknown> => environments[pick(envWeighted)];
 const bots = Array.from({ length: 64 }, (_x, i) => {
   const env = envPick(); const owner = pick(humans);
   return { ...COMMON(), admin_pvaid: guid(), admin_name: `${pick(['HR', 'IT', 'Vertrieb', 'Einkauf', 'Kundenservice'])}-${pick(['Assistent', 'Helpdesk', 'FAQ-Bot', 'Copilot'])} ${i + 1}`, _admin_pvaowner_value: owner.admin_makerid, _admin_pvaenvironment_value: env.admin_environmentid, admin_pvastate: chance(0.7) ? 'Published' : 'Provisioned', admin_pvanumberlaunches: int(0, 900), admin_pvalastlaunchedon: daysAgo(recentish(200)), admin_bottemplate: pick(['default-2.1.0', 'default-2.2.0', 'Copilot']), admin_pvadeleted: false };
+}).map((b, i) => ({ ...b, admin_pvacreatedon: fixedDaysAgo(i % 12 === 6 ? 10 + i % 40 : 120 + (i * 37) % 600) }));
+/** Nutzung je Agent und Tag (CoE „PVA Bot Usage“): jeder 6. Agent nie genutzt, jeder 6.+3 zuletzt vor über 150 Tagen */
+const botUsage = lazyRows(() => {
+  const out: Record<string, unknown>[] = [];
+  bots.forEach((b, i) => {
+    if (i % 6 === 0) { return; }
+    const old = i % 6 === 3;
+    for (let d = old ? 160 : 1; d < (old ? 260 : 200); d += 1 + (i % 4)) {
+      out.push({ statecode: 0, createdon: fixedDaysAgo(d), modifiedon: fixedDaysAgo(d), admin_pvabotusageid: `${String(b.admin_pvaid).slice(0, 24)}${(100000 + d).toString(16).padStart(12, '0')}`,
+        admin_name: `${b.admin_name} ${fixedDaysAgo(d).slice(0, 10)}`, _admin_pvabot_value: b.admin_pvaid, admin_date: fixedDaysAgo(d).slice(0, 10) + 'T00:00:00Z',
+        admin_conversations: (d * 7 + i) % 5 === 0 ? 0 : 1 + (d + i) % 17 });
+    }
+  });
+  return out;
 });
 const rpas = Array.from({ length: 85 }, () => {
   const env = envPick(); const owner = pick(humans);
@@ -804,6 +831,7 @@ export const DATABASES: IDatabase[] = [
       A('admin_environmentcdsinstanceurl', 'String', 'Environment CDS Instance URL'), A('admin_environmentcreatedon', 'DateTime', 'Environment Created On'),
       A('admin_environmentdeleted', 'Boolean', 'Has the environment been deleted?'), A('admin_excusefrominventory', 'Boolean', 'Excuse From Inventory'),
       A('admin_securitygroupname', 'String', 'Security Group Name'), A('admin_numberofapps', 'Integer', 'Number of Apps'), A('admin_numberofflows', 'Integer', 'Number of Flows'),
+      A('admin_environmentlastactivityon', 'DateTime', 'Last Activity On'),
       A('admin_hasdlppolicy', 'Boolean', 'Has DLP Policy'), A('admin_dlppolicies', 'String', 'DLP Policies')
     ], environments),
     table('admin_connector', 'admin_connectors', 'PowerApps Connector', 'admin_connectorid', 'admin_displayname', [
@@ -830,8 +858,12 @@ export const DATABASES: IDatabase[] = [
     table('admin_pva', 'admin_pvas', 'PVA', 'admin_pvaid', 'admin_name', [
       A('admin_name', 'String', 'Name'), MAKER_LK('admin_pvaowner', 'Bot Owner'), ENV_LK('admin_pvaenvironment'), A('admin_pvastate', 'String', 'State'),
       A('admin_pvanumberlaunches', 'Integer', 'Conversations (Last Month)'), A('admin_pvalastlaunchedon', 'DateTime', 'Last Launched On'),
-      A('admin_bottemplate', 'String', 'Bot Template'), A('admin_pvadeleted', 'Boolean', 'Deleted'), A('admin_pvamodifiedon', 'DateTime', 'Modified On')
+      A('admin_bottemplate', 'String', 'Bot Template'), A('admin_pvadeleted', 'Boolean', 'Deleted'), A('admin_pvamodifiedon', 'DateTime', 'Modified On'),
+      A('admin_pvacreatedon', 'DateTime', 'Created On')
     ], bots),
+    table('admin_pvabotusage', 'admin_pvabotusages', 'PVA Bot Usage', 'admin_pvabotusageid', 'admin_name', [
+      A('admin_name', 'String', 'Name'), LK('admin_pvabot', 'PVA', 'admin_pva'), A('admin_date', 'DateTime', 'Date'), A('admin_conversations', 'Integer', 'Conversations')
+    ], botUsage),
     table('admin_rpa', 'admin_rpas', 'RPA', 'admin_rpaid', 'admin_name', [
       A('admin_name', 'String', 'Name'), A('admin_displayname', 'String', 'Display Name'), MAKER_LK('admin_rpaowner', 'Owner'),
       ENV_LK('admin_desktopflowenvironment'), A('admin_rpastate', 'String', 'State'), A('admin_rpamodifiedon', 'DateTime', 'Modified On'),

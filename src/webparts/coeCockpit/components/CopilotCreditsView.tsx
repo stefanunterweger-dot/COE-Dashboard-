@@ -6,7 +6,7 @@ import { Pill } from './Cells';
 import { Tone } from '../models/ITableConfig';
 import { PIM_URL, PowerPlatformApiService, PpApiError } from '../services/PowerPlatformApiService';
 import {
-  BILLING_KEY, CREDITS_CACHE_MS, CreditStatus, IBillingPlan, ICreditRow, ICreditsData, loadCopilotCredits, planStatusLabel, STATUS_HINT, STATUS_LABEL
+  BILLING_KEY, CREDITS_CACHE_MS, CreditStatus, IBillingPlan, ICreditRow, ICreditsData, loadCopilotCredits, planStatusLabel, STATUS_HINT, STATUS_LABEL, IAgentCredit
 } from '../models/copilotCredits';
 import { formatDate, formatNumber, ppacEnvironmentUrl } from '../utils/format';
 import { CreditAllocationDialog, ICreditEditContext } from './CreditAllocationDialog';
@@ -277,6 +277,7 @@ export const CopilotCreditsView: React.FC<ICopilotCreditsProps> = props => {
   const [search, setSearch] = React.useState('');
   const [openPlan, setOpenPlan] = React.useState<string>('');
   const [editRow, setEditRow] = React.useState<ICreditRow | undefined>(undefined);
+  const [agentLimit, setAgentLimit] = React.useState<number>(20);
 
   React.useEffect(() => {
     const l = (): void => setTick(t => t + 1);
@@ -479,6 +480,15 @@ export const CopilotCreditsView: React.FC<ICopilotCreditsProps> = props => {
       render: r => <span title={r.managed === undefined ? undefined : r.managed ? 'Managed Environment' : 'Kein Managed Environment'}>{r.type || '–'}{r.managed ? ' · Managed' : ''}</span>
     }
   ];
+  // Verbrauch je Agent (laufender Monat) – Environment-Namen aus den Zeilen
+  const envName: { [id: string]: string } = {};
+  rows.forEach(r => { envName[r.environmentId.toLowerCase()] = r.name; });
+  const agentRows = data && data.agents ? data.agents.filter(a => a.consumed > 0) : [];
+  const agentCols: IColumn<IAgentCredit>[] = [
+    { key: 'name', label: 'Agent', sort: a => (a.name || a.resourceId).toLowerCase(), render: a => <span className={styles.ccName} title={a.resourceId}>{a.name || a.resourceId}</span> },
+    { key: 'env', label: 'Environment', sort: a => (envName[a.environmentId] || a.environmentId).toLowerCase(), render: a => envName[a.environmentId] || a.environmentId || '–' },
+    { key: 'consumed', label: 'Copilot-Credits (Monat)', numeric: true, sort: a => a.consumed, render: a => n(a.consumed) }
+  ];
   const edit = props.edit;
   if (edit) {
     cols.push({
@@ -568,6 +578,29 @@ export const CopilotCreditsView: React.FC<ICopilotCreditsProps> = props => {
             </div>
           </section>
         </>
+      )}
+      {data && data.agents && (
+        <section className={styles.ovCard} data-agent-credits="1">
+          <div className={styles.toolbar}>
+            <span className={styles.secHeroTitle} style={{ fontSize: 16 }}>Verbrauch je Agent (laufender Monat)</span>
+            <span className={styles.resultBadge}><strong>{formatNumber(agentRows.length)}</strong> {agentRows.length === 1 ? 'Agent' : 'Agents'} mit Verbrauch</span>
+          </div>
+          <SortTable<IAgentCredit>
+            columns={agentCols}
+            rows={agentRows}
+            rowKey={a => `${a.environmentId}|${a.resourceId}`}
+            initial={{ key: 'consumed', desc: true }}
+            empty="In diesem Monat hat noch kein Agent Copilot-Credits verbraucht."
+            limit={agentLimit}
+          />
+          {agentRows.length > agentLimit && (
+            <div className={styles.ccFoot}>
+              <span>{formatNumber(agentLimit)} von {formatNumber(agentRows.length)} angezeigt.</span>
+              <button type="button" className={styles.textButton} onClick={() => setAgentLimit(agentLimit + 50)}>Weitere anzeigen</button>
+            </div>
+          )}
+          <div className={styles.ccFoot}>Summe aller Kanäle und Funktionen je Agent laut Power Platform API (Lizenzierung, laufender Monat). Agents ohne Nutzung: Bots → „Ohne Nutzung“.</div>
+        </section>
       )}
       {editRow && edit && (
         <CreditAllocationDialog api={api} row={editRow} ctx={edit} onClose={() => setEditRow(undefined)} onSaved={applyAllocation} />

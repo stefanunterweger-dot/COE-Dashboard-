@@ -52,6 +52,8 @@ import { OrphansView } from './OrphansView';
 import { CONNECTIONS_KEY, noteConnRole, stopConnJob } from '../models/connections';
 import { ConnectionsView } from './ConnectionsView';
 import { SolutionCleanupView } from './SolutionCleanupView';
+import { EmptyEnvironmentsView } from './EmptyEnvironmentsView';
+import { UnusedAgentsView } from './UnusedAgentsView';
 import { inactiveMonthsOf } from '../models/settings';
 import { LICENSE_OPT_KEY } from '../models/licenseOptimization';
 import { LicenseOptimizationView } from './LicenseOptimizationView';
@@ -566,6 +568,8 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
   const [bulkSel, setBulkSel] = React.useState<{ [id: string]: true }>({});
   /** Solutions: eigene Ansicht „Ohne gültigen Besitzer“ statt der Tabelle */
   const [solutionCleanup, setSolutionCleanup] = React.useState(false);
+  /** Environments: „Leere Environments“, Agents: „Ohne Nutzung“ statt der Tabelle */
+  const [subView, setSubView] = React.useState<'' | 'emptyEnvs' | 'unusedAgents'>('');
   /** Verbindungen: Schnellfilter beim Öffnen (Knopf in „Connectors“) */
   const [connJump, setConnJump] = React.useState<{ filter: 'unused' | 'all'; seq: number }>({ filter: 'all', seq: 0 });
   const [bulk, setBulk] = React.useState<{ code: ActionCode; records: IRecord[]; total: number; logicalName: string } | undefined>(undefined);
@@ -926,6 +930,7 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
     setBulkSel({});
     setSort(activeTable && activeTable.defaultSort ? { ...activeTable.defaultSort } : undefined);
     setSolutionCleanup(false);
+    setSubView('');
   }, [activeKey, activeTableSig]);
 
   // Datensätze des aktiven Reiters laden
@@ -1792,6 +1797,8 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
   const connectorsTable = tables.filter(t => t.logicalName === 'admin_connector')[0];
   const inSolutionCleanup = solutionCleanup && !!activeTable && activeTable.logicalName === 'admin_solution' && !activeTable.unavailable;
   const inactiveMonths = inactiveMonthsOf(props.inactiveMonths);
+  const inEmptyEnvs = subView === 'emptyEnvs' && !!activeTable && activeTable.logicalName === 'admin_environment' && !activeTable.unavailable && !activeTable.environmentUrl;
+  const inUnusedAgents = subView === 'unusedAgents' && !!activeTable && activeTable.logicalName === 'admin_pva' && !activeTable.unavailable && !activeTable.environmentUrl;
   const inLicenseOpt = props.showLicenseOptimization !== false && activeKey === LICENSE_OPT_KEY;
   const inStorage = props.showStorage !== false && activeKey === STORAGE_KEY;
   const inMessages = props.showMessageCenter !== false && activeKey === MESSAGES_KEY;
@@ -2068,6 +2075,27 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
               onDataChanged={() => setReloadTick(t => t + 1)}
             />
           )
+        : inEmptyEnvs && service
+          ? (
+            <EmptyEnvironmentsView
+              service={service}
+              reloadKey={String(reloadTick)}
+              inactiveMonths={inactiveMonths}
+              hideMicrosoftApps={props.hideMicrosoftApps !== false}
+              onOpen={(logical, id) => openRelated(logical, id)}
+              onBack={() => setSubView('')}
+            />
+          )
+        : inUnusedAgents && service
+          ? (
+            <UnusedAgentsView
+              service={service}
+              ppApi={props.showCopilotCredits ? ppApi : undefined}
+              reloadKey={String(reloadTick)}
+              onOpen={(logical, id) => openRelated(logical, id)}
+              onBack={() => setSubView('')}
+            />
+          )
         : inDevView ? renderDevEnvironments() : inDefaultView ? renderDefaultEnvironment() : renderBody());
 
   /** Reiter „Betroffen ab 15.12.“: Hinweis-Banner mit Frist, Kacheln als Schnellfilter, darunter die Tabelle. */
@@ -2285,6 +2313,20 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
               disabled={ownerMailBusy}
               onClick={notifySuspendedOwners}>
               {ownerMailBusy ? 'Lädt gesperrte Flows …' : 'Gesperrte: Besitzer benachrichtigen'}
+            </ActionButton>
+          )}
+          {activeTable.logicalName === 'admin_environment' && !activeTable.environmentUrl && !activeTable.virtual && (
+            <ActionButton className={styles.toolButton} iconProps={{ iconName: 'Broom' }} data-empty-envs-open="1"
+              title={`Environments ohne Apps, Flows, Agents, Desktop Flows und Power Pages – Kandidaten zum Aufräumen (inaktiv seit über ${inactiveMonths} Monaten)`}
+              onClick={() => setSubView('emptyEnvs')}>
+              Leere Environments
+            </ActionButton>
+          )}
+          {activeTable.logicalName === 'admin_pva' && !activeTable.environmentUrl && !activeTable.virtual && (
+            <ActionButton className={styles.toolButton} iconProps={{ iconName: 'Blocked2' }} data-unused-agents-open="1"
+              title="Agents ohne Unterhaltungen im Zeitraum – mit Copilot-Credits-Verbrauch je Agent"
+              onClick={() => setSubView('unusedAgents')}>
+              Ohne Nutzung
             </ActionButton>
           )}
           {activeTable.logicalName === 'admin_solution' && (
@@ -2776,7 +2818,7 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
     ? [{ key: MESSAGES_KEY, title: 'Was ändert Microsoft?', icon: 'Megaphone', group: START_GROUP, active: !!inMessages, onClick: () => setActiveKey(MESSAGES_KEY) }]
     : []).concat(tables.map(t => ({
     key: t.key, title: t.title, icon: t.icon || 'Table', group: t.group || DEFAULT_GROUP,
-    count: countFor(t), active: t.key === activeKey, onClick: () => { setSolutionCleanup(false); setActiveKey(t.key); },
+    count: countFor(t), active: t.key === activeKey, onClick: () => { setSolutionCleanup(false); setSubView(''); setActiveKey(t.key); },
     // Hinweis-Punkt bei Handlungsbedarf (nur bereits geladene Kennzahlen, keine zusätzlichen Abfragen)
     hint: design.navHints && t.kpi && kpis[t.key] && (kpis[t.key].highlight || 0) > 0
       ? { tone: t.kpi.tone, label: `${formatCount(kpis[t.key].highlight || 0)} ${t.kpi.highlightLabel || ''}`.trim() }

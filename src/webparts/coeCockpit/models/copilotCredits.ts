@@ -78,6 +78,8 @@ export interface ICreditsData {
   warnings: string[];
   /** true = Zwischenstand (Details je Environment werden noch geladen) */
   partial?: boolean;
+  /** Verbrauch je Agent im laufenden Monat (fehlt = nicht abrufbar) */
+  agents?: IAgentCredit[];
 }
 
 // ---------- Rohformate der API (nur die genutzten Felder) ----------
@@ -110,7 +112,65 @@ interface IPolicy {
 }
 interface IPolicyEnv { environmentId?: string; billingPolicyId?: string }
 interface IEnvironment { id?: string; environmentId?: string; name?: string; displayName?: string; type?: string; environmentSku?: string; properties?: { displayName?: string; environmentSku?: string } }
-interface IResource { environmentId?: string; consumed?: number }
+/** Verbrauch je Ressource (Agent). Die API liefert flache Zeilen oder value[].resources[] (mit includeFields) – beides wird gelesen. */
+interface IResource {
+  environmentId?: string; resourceId?: string; consumed?: number; unit?: string;
+  metadata?: { ResourceName?: string; resourceName?: string };
+  resources?: IResource[];
+}
+
+/** Copilot-Credits je Agent (laufender Monat, über Kanäle/Funktionen summiert). */
+export interface IAgentCredit {
+  /** Agent-ID (klein) */
+  resourceId: string;
+  /** Power-Platform-ID des Environments (klein) */
+  environmentId: string;
+  name: string;
+  consumed: number;
+}
+
+/** Verschachtelte Form (value[].resources[]) flach machen. */
+export function flattenResources(list: IResource[]): IResource[] {
+  const out: IResource[] = [];
+  (list || []).forEach(r => {
+    if (r && Array.isArray(r.resources)) {
+      r.resources.forEach(x => { if (x) { out.push(x); } });
+    } else if (r) {
+      out.push(r);
+    }
+  });
+  return out;
+}
+
+/** Je Agent (und Environment) summieren. */
+export function agentCredits(list: IResource[]): IAgentCredit[] {
+  const map: { [k: string]: IAgentCredit } = {};
+  flattenResources(list).forEach(r => {
+    const id = String(r.resourceId || '').toLowerCase();
+    const env = String(r.environmentId || '').toLowerCase();
+    if (!id) {
+      return;
+    }
+    const k = `${env}|${id}`;
+    const name = (r.metadata && (r.metadata.ResourceName || r.metadata.resourceName)) || '';
+    if (!map[k]) {
+      map[k] = { resourceId: id, environmentId: env, name, consumed: 0 };
+    }
+    map[k].consumed += Number(r.consumed) || 0;
+    if (!map[k].name && name) {
+      map[k].name = name;
+    }
+  });
+  return Object.keys(map).map(k => map[k]);
+}
+
+/** Nur der Verbrauch je Agent im laufenden Monat (für „Agents ohne Nutzung“). */
+export async function loadAgentCredits(api: PowerPlatformApiService): Promise<{ agents: IAgentCredit[]; truncated: boolean }> {
+  const now = new Date();
+  const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
+  const r = await api.getAllInfo<IResource>(`/licensing/entitlements/${MCS}/resources?fromDate=${isoDate(monthStart)}&toDate=${isoDate(now)}`);
+  return { agents: agentCredits(r.items), truncated: r.truncated };
+}
 
 const TYPE_LABEL: { [k: string]: string } = {
   production: 'Produktion', sandbox: 'Sandbox', developer: 'Developer', default: 'Default', trial: 'Testversion',
@@ -312,8 +372,9 @@ export async function loadCopilotCredits(api: PowerPlatformApiService, opts: ILo
 
   // Verbrauch laufender Monat (je Agent/Ressource) → Environments mit Verbrauch
   const usedEnvs: { [id: string]: number } = {};
+  const agents: IAgentCredit[] | undefined = resR.ok ? agentCredits(resR.value) : undefined;
   if (resR.ok) {
-    resR.value.forEach(r => {
+    flattenResources(resR.value).forEach(r => {
       const id = lower(r.environmentId);
       if (id) {
         usedEnvs[id] = (usedEnvs[id] || 0) + (r.consumed || 0);
@@ -432,7 +493,8 @@ export async function loadCopilotCredits(api: PowerPlatformApiService, opts: ILo
       allChecked: opts.all,
       envTotal: envR.ok ? envR.value.length : undefined,
       warnings: warnings.slice(),
-      partial: partial || undefined
+      partial: partial || undefined,
+      agents
     };
   };
 

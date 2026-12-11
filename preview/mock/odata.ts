@@ -523,6 +523,13 @@ function handle(url: string, headers: { [k: string]: string }): IMockResponse {
           });
           return respond(200, { value: Object.keys(best).map(k => ({ [groupField]: k === 'null' ? null : k, [maxM[2]]: best[k] })) });
         }
+        const sumM = /^([a-z0-9_]+) with sum as ([a-z]+)$/i.exec(gm[3].trim());
+        if (sumM) {
+          attrFor(t, sumM[1]);
+          const sums: { [k: string]: number } = {};
+          rows.forEach(r => { const k = String(r[groupField] === undefined ? null : r[groupField]); sums[k] = (sums[k] || 0) + (Number(r[sumM[1]]) || 0); });
+          return respond(200, { value: Object.keys(sums).map(k => ({ [groupField]: k === 'null' ? null : k, [sumM[2]]: sums[k] })) });
+        }
         const counts: { [k: string]: number } = {};
         rows.forEach(r => { const k = String(r[groupField] === undefined ? null : r[groupField]); counts[k] = (counts[k] || 0) + 1; });
         const ga = attrFor(t, groupField);
