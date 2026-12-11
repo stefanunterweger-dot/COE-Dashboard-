@@ -70,7 +70,7 @@ import { copyCurrentLink, IViewState, readViewState, writeViewState } from '../u
 import {
   displayValue, downloadText, formatCount, formatNumber, formatTime, hostOf, isValidEnvironmentUrl, ppacEnvironmentUrl, sortValue, toCsv
 } from '../utils/format';
-import { describeFilter, IColumnFilter, isFilterActive, matchesFilter } from '../utils/filters';
+import { describeFilter, IColumnFilter, isDateColumn, isFilterActive, matchesFilter } from '../utils/filters';
 import { devEnvDeadline } from '../models/deadlines';
 import { buildDesignTheme } from './themeVars';
 import { AccentLine, firstNameOf, greetingFor, IDesignSettings } from '../models/design';
@@ -82,6 +82,18 @@ import { IKpiState, KpiFoldedBar, KpiStrip, useKpiFolded } from './KpiStrip';
 import { PendingRequestHint } from './PendingRequestHint';
 import { RecordPanel } from './RecordPanel';
 import { TableEditor } from './TableEditor';
+import { QuickFilter } from './QuickFilters';
+
+/** Schnellfilter-Reiter neben der Trefferzahl je Tabelle: Environments (Typ, Managed), Apps (Typ, z. B. „SharePoint-Formular“) */
+const QUICK_FILTERS: { [logicalName: string]: { field: string; emptyLabel?: string }[] } = {
+  'admin_environment': [
+    { field: 'admin_environmentsku', emptyLabel: 'Ohne Typ' },
+    { field: 'admin_governanceprotectionlevel', emptyLabel: 'Ohne Angabe' }
+  ],
+  'admin_app': [
+    { field: 'admin_powerappstype', emptyLabel: 'Ohne Typ' }
+  ]
+};
 import { withMsAppsHidden, isMsFilteredTable } from '../models/msApps';
 
 export interface ICoeCockpitProps {
@@ -1205,6 +1217,10 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
   const safePage = Math.min(page, pageCount - 1);
   const pageRows = filtered.slice(safePage * pageSize, safePage * pageSize + pageSize);
   const activeFilterCount = activeFilterFields.length + (search ? 1 : 0);
+  /** Schnellfilter-Reiter neben der Anzahl (Environments: Typ und Managed, Apps: Typ – sofern die Spalten konfiguriert sind) */
+  const quickFields = (activeTable && !activeTable.virtual && activeTable.logicalName && QUICK_FILTERS.hasOwnProperty(activeTable.logicalName)
+    ? QUICK_FILTERS[activeTable.logicalName] : [])
+    .filter(q => !!columnByField[q.field] && !isDateColumn(columnByField[q.field]));
 
   const setColumnFilter = (field: string, filter: IColumnFilter | undefined): void => {
     setFilters(prev => {
@@ -2167,7 +2183,7 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
             styles={{ root: { width: 240, height: 30, borderRadius: 'var(--coe-r-6, 6px)' } }}
           />
           {renderResultBadge()}
-          {activeFilterFields.map(f => (
+          {activeFilterFields.filter(f => !quickFields.some(q => q.field === f)).map(f => (
             <button
               key={f}
               type="button"
@@ -2209,6 +2225,10 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
               {msAppsShown ? 'Microsoft-Apps ausblenden' : 'Microsoft-Apps einblenden'}
             </ActionButton>
           )}
+          {quickFields.map(f => (
+            <QuickFilter key={`q-${f.field}`} column={columnByField[f.field]} records={filterSource(f.field)} filter={filters[f.field]}
+              emptyLabel={f.emptyLabel} onChange={flt => setColumnFilter(f.field, flt)} />
+          ))}
           <span className={styles.grow} />
           <TooltipHost content={`Zeilenhöhe: ${density === 'compact' ? 'Kompakt' : density === 'standard' ? 'Standard' : 'Komfortabel'}${densityOverride ? ' – nur für Sie' : ''}`}>
             <IconButton

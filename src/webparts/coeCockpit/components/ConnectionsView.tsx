@@ -309,7 +309,14 @@ export const ConnectionsView: React.FC<IConnectionsViewProps> = props => {
   // Einstufung mit der aktuellen Frist (Ergebnisse können mit einer anderen Frist geprüft worden sein)
   const rows = React.useMemo(() => {
     const out: IConnRow[] = [];
-    shownScans.forEach(s => s.rows.forEach(r => out.push(reclassify(r, months))));
+    // jede Verbindung nur einmal (auch ältere, zwischengespeicherte Ergebnisse können Doppelte enthalten)
+    const seen: { [key: string]: true } = {};
+    shownScans.forEach(s => s.rows.forEach(r => {
+      if (!seen[r.key]) {
+        seen[r.key] = true;
+        out.push(reclassify(r, months));
+      }
+    }));
     return out;
   }, [scans, scope, envs, months]);
   const labelOf = (c: string): string => labels[c] || c;

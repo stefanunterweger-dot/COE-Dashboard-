@@ -200,6 +200,7 @@ export function SortTable<T>(props: {
   const memo = React.useRef<ISortMemo<T> | undefined>(undefined);
   const col = props.columns.filter(c => c.key === sort.key)[0] || props.columns[0];
   const rows = sortRows(props.rows, col, sort.desc, memo);
+  const used: { [key: string]: number } = {};
   return (
     <div className={styles.tableWrap}>
       <table className={`${styles.table} ${styles.ccTable}`}>
@@ -229,10 +230,15 @@ export function SortTable<T>(props: {
             <tr><td className={styles.td} colSpan={props.columns.length}><span className={styles.muted}>{props.empty}</span></td></tr>
           )}
           {(props.limit ? rows.slice(0, props.limit) : rows).map(r => {
+            // Schlüssel eindeutig halten: doppelte Schlüssel lassen React alte Zeilen stehen (Tabelle zeigt dann nicht mehr den Filter)
+            const k0 = props.rowKey(r);
+            const n = used[k0] || 0;
+            used[k0] = n + 1;
+            const key = n ? `${k0}#${n}` : k0;
             const extra = props.expanded ? props.expanded(r) : undefined;
             const cls = [props.onRow ? styles.ccRowClickable : '', props.rowClass ? props.rowClass(r) || '' : ''].filter(x => !!x).join(' ');
             return (
-              <React.Fragment key={props.rowKey(r)}>
+              <React.Fragment key={key}>
                 <tr className={cls || undefined} onClick={props.onRow ? () => props.onRow!(r) : undefined}>
                   {props.columns.map(c => <td key={c.key} className={`${styles.td} ${c.numeric ? styles.ccNum : ''}`}>{c.render(r)}</td>)}
                 </tr>

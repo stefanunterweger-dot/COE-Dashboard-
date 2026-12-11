@@ -776,7 +776,9 @@ export async function scanEnvironment(factory: AadHttpClientFactory, coe: Datave
   progress('Verbindungen werden gelesen …');
   const list = await getPaged<IRawConnection>(factory, POWERAPPS_RESOURCE, `${POWERAPPS_ADMIN}/${envSeg}/connections?${V2016}&$top=${CONN_LIMITS.connTop}`,
     POWERAPPS_BASE, CONN_LIMITS.connPages, CONN_LIMITS.connTop, ctl);
-  const all = list.items.filter(c => !!c && !!c.name).map(c => toRow(env, c));
+  // Dieselbe Verbindung kann beim Blättern mehrfach geliefert werden – nur einmal führen (sonst doppelte Zeilen und Zählungen)
+  const seen: { [key: string]: true } = {};
+  const all = list.items.filter(c => !!c && !!c.name).map(c => toRow(env, c)).filter(r => (seen[r.key] ? false : (seen[r.key] = true)));
   const focus: { [name: string]: true } | undefined = opts.names ? {} : undefined;
   (opts.names || []).forEach(n => { focus![lc(n)] = true; });
   const subject = focus ? all.filter(r => focus[lc(r.name)]) : all;
@@ -1026,8 +1028,11 @@ export function connectionDeleteRequest(
 
 /** CoE-Environments (ohne gelöschte), alphabetisch. */
 export function loadConnEnvs(service: DataverseService): Promise<IConnEnvRef[]> {
+  const seen: { [envId: string]: true } = {};
   return loadCoeEnvs(service).then(envs => envs
     .filter(e => !!e.name)
+    // dasselbe Environment kann im CoE mehrfach stehen – nur einmal prüfen und zählen
+    .filter(e => (seen[normEnv(e.name)] ? false : (seen[normEnv(e.name)] = true)))
     .map(e => ({ envId: e.name, url: e.url, displayName: e.displayName || e.name, coeId: e.coeId }))
     .sort((a, b) => a.displayName.localeCompare(b.displayName, 'de')));
 }

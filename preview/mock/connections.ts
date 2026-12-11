@@ -18,6 +18,7 @@
    Alle anderen Environments: keine Verbindungen.
 
    Test-Schalter: window.__coeConnLateUse = ['<Name>'] – der Flow „Umfrage auswerten“ (HR Produktion) verwendet ab sofort diese Verbindungen;
+   window.__coeConnDup = ['<Name>'] – diese Verbindungen stehen doppelt in der Verbindungsliste ihres Environments;
    window.__coeConnDeleteDeny = 'forbidden' – Löschen einer Verbindung antwortet mit 403;
    window.__coeConnPurgeCase = 'free' | 'used' – Einkauf Sandbox wird prüfbar und enthält die Verbindung der Verbindungsreferenz
    „Office 365 Outlook (Reisekosten)“ (solpurge.ts); bei 'used' verwendet die App „Bestellanforderung“ den Connector ebenfalls.
@@ -524,6 +525,9 @@ export function mockConnCall(method: string, url: string): IMockResponse {
       return respond(500, { error: { code: 'InternalServerError', message: 'Die Verbindungsliste ist vorübergehend nicht verfügbar.' } });
     }
     const all = connsOf(env).map(c => apiConn(env, c));
+    // Test-Schalter: dieselbe Verbindung doppelt in der Liste (kommt bei Microsoft beim Blättern vor)
+    const dup = (window as unknown as { __coeConnDup?: string[] }).__coeConnDup || [];
+    connsOf(env).filter(c => dup.indexOf(c.name) >= 0).forEach(c => all.push(apiConn(env, c)));
     if (env.scenario && env.scenario.pageSize) {
       return page(u, all, env.scenario.pageSize);
     }
