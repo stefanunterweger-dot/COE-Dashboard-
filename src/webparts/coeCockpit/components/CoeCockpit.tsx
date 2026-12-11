@@ -1202,15 +1202,18 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
   }, [records, searchIndex, search, filters, sort, columnsSig]);
 
   /** Datensätze für die Werteliste eines Spaltenfilters – gemerkt, solange sich Daten, Suche und Filter nicht ändern (DataTable fragt bei jedem Render) */
-  const filterSourceRef = React.useRef<{ records: IRecord[]; filters: unknown; search: string; field: string; rows: IRecord[] } | undefined>(undefined);
+  // je Spalte gemerkt (Schnellfilter-Reiter und Spaltenfilter fragen bei jedem Render mehrere Spalten ab)
+  const filterSourceRef = React.useRef<{ records: IRecord[]; filters: unknown; search: string; rows: { [field: string]: IRecord[] } } | undefined>(undefined);
   const filterSource = (field: string): IRecord[] => {
-    const c = filterSourceRef.current;
-    if (c && c.records === records && c.filters === filters && c.search === search && c.field === field) {
-      return c.rows;
+    let c = filterSourceRef.current;
+    if (!c || c.records !== records || c.filters !== filters || c.search !== search) {
+      c = { records, filters, search, rows: {} };
+      filterSourceRef.current = c;
     }
-    const rows = applyFilters(records, field);
-    filterSourceRef.current = { records, filters, search, field, rows };
-    return rows;
+    if (!c.rows.hasOwnProperty(field)) {
+      c.rows[field] = applyFilters(records, field);
+    }
+    return c.rows[field];
   };
 
   const pageCount = Math.max(1, Math.ceil(filtered.length / pageSize));
@@ -2183,7 +2186,8 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
             styles={{ root: { width: 240, height: 30, borderRadius: 'var(--coe-r-6, 6px)' } }}
           />
           {renderResultBadge()}
-          {activeFilterFields.filter(f => !quickFields.some(q => q.field === f)).map(f => (
+          {/* Chip nur, wenn ein Reiter den Filter nicht schon zeigt (ein einzelner Wert); mehrere Werte aus dem Spaltenfilter bleiben als Chip sichtbar */}
+          {activeFilterFields.filter(f => !quickFields.some(q => q.field === f) || !filters[f].values || filters[f].values!.length !== 1).map(f => (
             <button
               key={f}
               type="button"

@@ -5484,7 +5484,8 @@ a.ovHeroChip {
   }
 }
 
-.quickTabActive {
+.quickTab.quickTabActive,
+.quickTab.quickTabActive:hover {
   color: var(--coe-text);
   font-weight: 600;
   border-bottom-color: var(--coe-accent);

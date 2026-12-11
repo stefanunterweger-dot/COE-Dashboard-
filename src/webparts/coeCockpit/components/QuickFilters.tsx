@@ -28,18 +28,17 @@ export const QuickFilter: React.FC<IQuickFilterProps> = props => {
     options.push({ value: single, label: single === '' ? '(leer)' : single, count: 0 });
   }
   const tab = (key: string, label: string, count: number, active: boolean, onClick: () => void): JSX.Element => (
-    <button key={key} type="button" role="tab" aria-selected={active} className={`${styles.quickTab} ${active ? styles.quickTabActive : ''}`}
+    <button key={key} type="button" aria-pressed={active} className={`${styles.quickTab} ${active ? styles.quickTabActive : ''}`}
       onClick={onClick} data-quick-value={key}>
       {label} <span className={styles.quickCount}>({formatNumber(count)})</span>
     </button>
   );
   return (
-    <div className={styles.quickTabs} role="tablist" aria-label={`Schnellfilter ${props.column.label}`} data-quick-field={props.column.field}>
+    <div className={styles.quickTabs} role="group" aria-label={`Schnellfilter ${props.column.label}`} data-quick-field={props.column.field}>
       <span className={styles.quickLabel} aria-hidden="true">{props.column.label}</span>
       {tab('*', 'Alle', props.records.length, chosen.length === 0, () => props.onChange(undefined))}
       {options.map(o => tab(o.value, o.value === '' ? (props.emptyLabel || '(leer)') : o.label, o.count,
         single === o.value, () => props.onChange(single === o.value ? undefined : { values: [o.value] })))}
-      {chosen.length > 1 && <span className={styles.quickCount} title="Mehrere Werte über den Spaltenfilter gewählt">{chosen.length} Werte gewählt</span>}
     </div>
   );
 };
