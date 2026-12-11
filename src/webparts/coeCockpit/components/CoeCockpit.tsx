@@ -84,14 +84,28 @@ import { RecordPanel } from './RecordPanel';
 import { TableEditor } from './TableEditor';
 import { QuickFilter } from './QuickFilters';
 
-/** Schnellfilter-Reiter neben der Trefferzahl je Tabelle: Environments (Typ, Managed), Apps (Typ, z. B. „SharePoint-Formular“), Flows (Status, Verwaist) */
+/** Schnellfilter-Reiter neben der Trefferzahl je Tabelle (nur Spalten, die in der Tabellenkonfiguration vorkommen) */
 const QUICK_FILTERS: { [logicalName: string]: { field: string; emptyLabel?: string }[] } = {
   'admin_environment': [
     { field: 'admin_environmentsku', emptyLabel: 'Ohne Typ' },
     { field: 'admin_governanceprotectionlevel', emptyLabel: 'Ohne Angabe' }
   ],
   'admin_app': [
-    { field: 'admin_powerappstype', emptyLabel: 'Ohne Typ' }
+    { field: 'admin_powerappstype', emptyLabel: 'Ohne Typ' },
+    { field: 'cr5d5_appisorphaned', emptyLabel: 'Ohne Angabe' }
+  ],
+  'admin_maker': [
+    { field: 'admin_userisguest', emptyLabel: 'Ohne Angabe' },
+    { field: 'admin_accountenabled', emptyLabel: 'Ohne Angabe' }
+  ],
+  'admin_connector': [
+    { field: 'admin_tier', emptyLabel: 'Ohne Stufe' }
+  ],
+  'admin_solution': [
+    { field: 'admin_solutionismanaged', emptyLabel: 'Ohne Angabe' }
+  ],
+  'admin_pva': [
+    { field: 'admin_pvastate', emptyLabel: 'Ohne Status' }
   ],
   'admin_flow': [
     { field: 'admin_flowstate', emptyLabel: 'Ohne Status' },
@@ -1224,7 +1238,7 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
   const safePage = Math.min(page, pageCount - 1);
   const pageRows = filtered.slice(safePage * pageSize, safePage * pageSize + pageSize);
   const activeFilterCount = activeFilterFields.length + (search ? 1 : 0);
-  /** Schnellfilter-Reiter neben der Anzahl (Environments: Typ und Managed, Apps: Typ, Flows: Status und Verwaist – sofern die Spalten konfiguriert sind) */
+  /** Schnellfilter-Reiter neben der Anzahl (siehe QUICK_FILTERS – sofern die Spalten konfiguriert sind) */
   const quickFields = (activeTable && !activeTable.virtual && activeTable.logicalName && QUICK_FILTERS.hasOwnProperty(activeTable.logicalName)
     ? QUICK_FILTERS[activeTable.logicalName] : [])
     .filter(q => !!columnByField[q.field] && !isDateColumn(columnByField[q.field]));
