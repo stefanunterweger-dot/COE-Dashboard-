@@ -28,6 +28,8 @@ export interface ISettingsValues {
   showOrphans: boolean;
   /** Ansicht „Verbindungen“ (live, inkl. „Nicht mehr genutzt“) */
   showConnections: boolean;
+  /** „Verlauf der Kennzahlen“ in der Übersicht (tägliche Momentaufnahme in einer SharePoint-Liste) */
+  showKpiHistory: boolean;
   /** Ab wie vielen Monaten ohne Nutzung Solutions/Verbindungen als „nicht mehr genutzt“ gelten (Standard 8) */
   inactiveMonths: number;
   showLicenseOptimization: boolean;

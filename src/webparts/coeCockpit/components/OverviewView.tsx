@@ -15,6 +15,10 @@ import { browserCacheGet, IPremiumData, PREMIUM_KEY, premiumCacheKey } from '../
 import { BarList, compactNumber, IBarItem, IPart, SegmentedBar, shareText, Sparkline, TrendChart } from './Charts';
 import { useDesign } from './DesignContext';
 import { StatusKind, StatusShape } from './StatusShape';
+import { KpiHistoryCard } from './KpiHistoryCard';
+import { KpiHistoryError, KpiHistoryService } from '../services/KpiHistoryService';
+import { PowerPlatformApiService } from '../services/PowerPlatformApiService';
+import { countValues, recordKpiSnapshot } from '../models/kpiSnapshot';
 
 export interface IOverviewProps {
   service: DataverseService;
@@ -35,6 +39,8 @@ export interface IOverviewProps {
   onOpenSecurity?: () => void;
   onNavigate: (tableKey: string, filters?: { [field: string]: IColumnFilter }) => void;
   onOpenRecord: (table: ITableConfig, record: IRecord, primaryId: string) => void;
+  /** „Verlauf der Kennzahlen“ (SharePoint-Liste); undefined = ausgeschaltet bzw. keine Website */
+  history?: { service: KpiHistoryService; ppApi?: PowerPlatformApiService; by: string };
 }
 
 interface ISection<T> {
@@ -321,7 +327,21 @@ export const OverviewView: React.FC<IOverviewProps> = props => {
     const time = Date.now();
     setLoadedAt({ time, cached: false });
     writeCache(cacheKey, { time, reloadKey: props.reloadKey, data: { counts, trend, appTypes, flowStates, envs, topApps, topConnectors, topMakers, gov } });
+    // Tägliche Momentaufnahme für den Verlauf (einmal je Tag; Fehler nur als Hinweis in der Karte)
+    const h = props.history;
+    if (h) {
+      recordKpiSnapshot(h.service, service, h.ppApi, { ...countValues(counts), ...countValues(gov) }, h.by).then(
+        r => { if (r === 'saved') { setHistoryTick(t => t + 1); } },
+        // ohne Schreibrechte (Besucher der Website) still – der Verlauf ist trotzdem lesbar
+        (e: unknown) => { if (!(e instanceof KpiHistoryError && (e.status === 401 || e.status === 403))) { setHistoryNote(`Heutige Momentaufnahme nicht gespeichert: ${e instanceof Error ? e.message : String(e)}`); } }
+      );
+    }
   }, [sectionsDone]);
+  const [historyTick, setHistoryTick] = React.useState<number>(0);
+  const [historyNote, setHistoryNote] = React.useState<string>('');
+  const historyCard = props.history
+    ? <KpiHistoryCard service={props.history.service} reloadKey={`${props.reloadKey}|${historyTick}`} saveNote={historyNote} />
+    : null;
 
   // Weitere Reihen (und im Zeitraum „24 Monate“ die älteren Monate) erst laden, wenn sie gebraucht werden. Begonnene
   // Abfragen laufen weiter (auch beim schnellen Umschalten); verworfen werden sie nur, wenn die Übersicht neu geladen
@@ -845,6 +865,7 @@ export const OverviewView: React.FC<IOverviewProps> = props => {
           </Card>
         </div>
 
+        {historyCard}
         {distributions}
         {rankings}
       </div>
@@ -1099,6 +1120,7 @@ export const OverviewView: React.FC<IOverviewProps> = props => {
         </Card>
       </div>
 
+      {historyCard}
       {distributions}
       {rankings}
     </div>

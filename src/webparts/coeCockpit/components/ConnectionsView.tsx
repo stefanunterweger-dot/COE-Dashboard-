@@ -62,6 +62,8 @@ export interface IConnectionsViewProps {
   onBack?: () => void;
   /** Titel der Tabelle für den Zurück-Knopf (Standard „Connectors“) */
   backLabel?: string;
+  /** Alle Environments geprüft: Anzahl fehlerhafter Verbindungen (für den Verlauf der Kennzahlen) */
+  onFullScan?: (errors: number) => void;
   /** Sammel-Mail an die Besitzer fehlerhafter Verbindungen (fehlt = nicht angeboten, z. B. nicht in der Admin-Gruppe) */
   onNotifyOwners?: (rows: IConnRow[], connectorLabel: (connector: string) => string) => void;
 }
@@ -338,6 +340,15 @@ export const ConnectionsView: React.FC<IConnectionsViewProps> = props => {
   const count = (s: ConnUsage): number => rows.filter(r => r.status === s).length;
   const errors = rows.filter(isError).length;
   const visibleErrors = visible.filter(isError);
+  // Abgeschlossener Prüflauf über alle Environments (jedes geprüft oder mit Fehler „nicht prüfbar“, keiner mehr offen):
+  // Anzahl fehlerhafter Verbindungen melden. Abgebrochene Läufe zählen nicht.
+  const fullScan = scope === ALL && targets.length > 0 && shownScans.length > 0 && !busy
+    && targets.every(e => !!scans[e.envId] || !!envErrors[e.envId]);
+  React.useEffect(() => {
+    if (fullScan && props.onFullScan) {
+      props.onFullScan(errors);
+    }
+  }, [fullScan, errors]);
   /** Schon ein Ergebnis im gewählten Umfang? Vorher zeigen die Kacheln „–“ statt „0“ (0 hieße: geprüft, keine gefunden). */
   const scanned = shownScans.length > 0;
   const tileValue = (n: number): string => (scanned ? formatNumber(n) : '–');

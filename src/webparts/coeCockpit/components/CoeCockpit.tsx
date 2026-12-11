@@ -29,6 +29,7 @@ import { buildOwnerIssueMail, IOwnerGroup, ownerLogKey, OwnerIssueKind } from '.
 import { connErrorGroups, loadSuspendedFlowGroups } from '../models/ownerIssues';
 import { MailService } from '../services/MailService';
 import { describeEntry, INotifyLogMap, NotifyLogService, NotifyMethod } from '../services/NotifyLogService';
+import { KpiHistoryService } from '../services/KpiHistoryService';
 import { ActionService, IActionSetupState } from '../services/ActionService';
 import { ACTION_GROUP, ACTION_GROUP_ORDER, DEFAULT_ACTION_GROUP, isDeletedInCoe, recentEnvAction, ACTION_ICON, ACTION_LABEL, ACTION_LOG_KEY, ActionCode, actionsFor, BULK_CODES, GROUP_COMMUNICATION, hasOpenRequest, IActionItem, itemsFor, resourceOf, withEnvActions } from '../models/actions';
 import { BulkActionDialog } from './BulkActionDialog';
@@ -171,6 +172,8 @@ export interface ICoeCockpitProps {
   showOrphans?: boolean;
   /** Ansicht „Verbindungen“ (live) und Knopf in „Connectors“ */
   showConnections?: boolean;
+  /** Übersicht: „Verlauf der Kennzahlen“ (Standard an) */
+  showKpiHistory?: boolean;
   /** Monate ohne Nutzung, ab denen Solutions/Verbindungen als „nicht mehr genutzt“ gelten (Standard 8) */
   inactiveMonths?: number;
   /** „Lizenz-Optimierung“ (Standard: an) */
@@ -685,6 +688,10 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
     () => (hasCoeAccess && props.spHttpClient && props.webUrl ? new NotifyLogService(props.spHttpClient, props.webUrl) : undefined),
     [hasCoeAccess, props.spHttpClient, props.webUrl]
   );
+  /** „Verlauf der Kennzahlen“ (SharePoint-Liste „CoE Cockpit Kennzahlen“) */
+  const kpiHistory = React.useMemo(
+    () => (hasCoeAccess && props.showKpiHistory !== false && props.spHttpClient && props.webUrl ? new KpiHistoryService(props.spHttpClient, props.webUrl) : undefined),
+    [hasCoeAccess, props.showKpiHistory, props.spHttpClient, props.webUrl]);
   const [notifyLog, setNotifyLog] = React.useState<INotifyLogMap>({});
   const [notifyLogProblem, setNotifyLogProblem] = React.useState<string>('');
   const refreshNotifyLog = React.useCallback((): Promise<INotifyLogMap> => {
@@ -1991,6 +1998,7 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
         onBack={connectorsTable ? () => setActiveKey(connectorsTable.key) : undefined}
         backLabel={connectorsTable ? connectorsTable.title : undefined}
         onNotifyOwners={isGroupMember ? (rows, labelOf) => openOwnerMail('connerror', connErrorGroups(rows, labelOf)) : undefined}
+        onFullScan={kpiHistory ? n => { kpiHistory.saveToday({ ConnErrors: n }, props.currentUser.displayName, ['ConnErrors']).catch(() => undefined); } : undefined}
       />
     )
     : inUserLicenses
@@ -2034,6 +2042,7 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
         onOpenSecurity={props.showSecurity ? () => setActiveKey(SECURITY_KEY) : undefined}
         onNavigate={navigate}
         onOpenRecord={openRecord}
+        history={kpiHistory ? { service: kpiHistory, ppApi: props.showCopilotCredits ? ppApi : undefined, by: props.currentUser.displayName } : undefined}
       />
     )
     : inSecurity && service

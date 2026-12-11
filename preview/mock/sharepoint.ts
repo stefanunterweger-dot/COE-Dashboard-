@@ -9,6 +9,49 @@ interface ISpWindow { __spStore?: IList; __spAll?: IStore; __spReset?: () => voi
 
 const NOTIFY = 'CoE Cockpit Benachrichtigungen';
 const ACTIONS = 'CoE Cockpit Aktionen';
+const KPI = 'CoE Cockpit Kennzahlen';
+const KPI_COLS = ['Apps', 'Flows', 'Environments', 'Makers', 'Bots', 'Connectors', 'DesktopFlows', 'PowerPages', 'OrphanApps', 'OrphanFlows', 'SuspendedFlows',
+  'UnusedApps', 'Guests', 'ConnErrors', 'DbUsedMb', 'FileUsedMb', 'LogUsedMb', 'DbTotalMb', 'FileTotalMb', 'LogTotalMb', 'SnapshotBy'];
+
+/**
+ * Verlauf der Kennzahlen: 200 Tage zurück (ohne heute, mit Lücken), Werte steuern auf den heutigen Stand der Vorschau-Daten zu –
+ * verwaiste Apps und gesperrte Flows sinken (Aufräumen wirkt), der Bestand wächst langsam. Ohne Zufall.
+ */
+function kpiList(): IList {
+  const l = emptyList();
+  l.exists = true;
+  l.fields = KPI_COLS.slice();
+  const coe = DATABASES[0].tables;
+  const n = (t: string, f?: (r: Record<string, unknown>) => boolean): number => (coe[t] ? coe[t].rows.filter(f || (() => true)).length : 0);
+  const now = {
+    Apps: n('admin_app', r => !r.admin_appdeleted), Flows: n('admin_flow', r => !r.admin_flowdeleted), Environments: n('admin_environment', r => !r.admin_environmentdeleted),
+    Makers: n('admin_maker'), Bots: n('admin_pva'), DesktopFlows: n('admin_rpa'),
+    OrphanApps: n('admin_app', r => !r.admin_appdeleted && r.cr5d5_appisorphaned === 'Yes'), OrphanFlows: n('admin_flow', r => !r.admin_flowdeleted && r.cr5d5_flowisorphaned === 'Yes'),
+    SuspendedFlows: n('admin_flow', r => !r.admin_flowdeleted && r.admin_flowstate === 'Suspended'), Guests: 14, ConnErrors: 3, DbUsedMb: 412000, FileUsedMb: 655000, LogUsedMb: 21000
+  };
+  const day = (d: number): string => {
+    const x = new Date(Date.now() - d * 86400000);
+    const p = (v: number): string => (v < 10 ? `0${v}` : String(v));
+    return `${x.getFullYear()}-${p(x.getMonth() + 1)}-${p(x.getDate())}`;
+  };
+  for (let d = 200; d >= 1; d--) {
+    if (d % 9 === 4) { continue; } // Tage, an denen niemand die Übersicht geöffnet hat
+    const t = d / 200; // 1 = vor 200 Tagen, 0 = heute
+    const wave = Math.sin(d / 5) * 0.03;
+    const item: Record<string, unknown> = {
+      Id: l.nextId++, Title: day(d), SnapshotBy: 'Alex Admin',
+      Apps: Math.round(now.Apps * (1 - 0.12 * t)), Flows: Math.round(now.Flows * (1 - 0.15 * t)), Environments: Math.round(now.Environments * (1 - 0.1 * t)),
+      Makers: Math.round(now.Makers * (1 - 0.08 * t)), Bots: Math.round(now.Bots * (1 - 0.3 * t)), DesktopFlows: Math.round(now.DesktopFlows * (1 - 0.1 * t)),
+      OrphanApps: Math.round(now.OrphanApps * (1 + 0.9 * t + wave)), OrphanFlows: Math.round(now.OrphanFlows * (1 + 0.6 * t + wave)),
+      SuspendedFlows: Math.round(now.SuspendedFlows * (1 + 0.5 * t + wave * 3)), UnusedApps: null, Guests: Math.round(now.Guests * (1 + 0.4 * t)),
+      ConnErrors: d <= 60 && d % 3 === 0 ? Math.round(now.ConnErrors + d / 6) : null,
+      DbUsedMb: Math.round(now.DbUsedMb * (1 - 0.18 * t)), FileUsedMb: Math.round(now.FileUsedMb * (1 - 0.1 * t)), LogUsedMb: Math.round(now.LogUsedMb * (1 - 0.05 * t)),
+      DbTotalMb: 480000, FileTotalMb: 1560000, LogTotalMb: 22000
+    };
+    l.items.push(item);
+  }
+  return l;
+}
 const ME = 'i:0#.f|membership|alex.admin@contoso.com';
 const w = window as unknown as ISpWindow;
 
@@ -16,7 +59,7 @@ const emptyList = (): IList => ({ exists: false, fields: [], items: [], unique: 
 function all(): IStore {
   if (!w.__spAll) {
     w.__spAll = {
-      lists: { [NOTIFY]: emptyList(), [ACTIONS]: emptyList() },
+      lists: { [NOTIFY]: emptyList(), [ACTIONS]: emptyList(), [KPI]: (window as unknown as { __spNoKpi?: boolean }).__spNoKpi ? emptyList() : kpiList() },
       groups: [{ Id: 3, Title: 'Power Platform Besitzer', members: [ME] }, { Id: 4, Title: 'Power Platform Mitglieder', members: [ME] }, { Id: 5, Title: 'Power Platform Besucher', members: [] }],
       nextGroupId: 10
     };

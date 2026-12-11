@@ -135,7 +135,9 @@ export const TrendChart: React.FC<{
   areas?: boolean;
   /** Endbeschriftung mit Reihenname („Flows 301“) statt nur der Zahl */
   endNames?: boolean;
-}> = ({ series, labels, longLabels, height = 240, subLabels, partialLast, areas = true, endNames }) => {
+  /** Keine „Summe“ im Tooltip (Reihen, die sich nicht sinnvoll addieren lassen) */
+  noSum?: boolean;
+}> = ({ series, labels, longLabels, height = 240, subLabels, partialLast, areas = true, endNames, noSum }) => {
   const [ref, width] = useWidth(640);
   const [hover, setHover] = React.useState<number | undefined>(undefined);
   const pad = { top: 16, right: endNames ? 84 : 56, bottom: subLabels ? 38 : 28, left: 44 };
@@ -246,7 +248,7 @@ export const TrendChart: React.FC<{
               <strong>{formatNumber(s.values[hover])}</strong>
             </div>
           ))}
-          {series.length > 1 && (
+          {series.length > 1 && !noSum && (
             <div className={`${styles.chartTipRow} ${styles.chartTipSum}`}>
               <span>Summe</span>
               <strong>{formatNumber(series.reduce((sum, s) => sum + (s.values[hover] || 0), 0))}</strong>

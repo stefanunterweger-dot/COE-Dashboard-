@@ -3,13 +3,15 @@
   Prüft die SharePoint-Listen des CoE Cockpits – Listen, Spalten, Ansichten und Berechtigungen – und legt Fehlendes an.
 
 .DESCRIPTION
-  Das CoE Cockpit verwendet auf der Website, auf der es eingebunden ist, zwei Listen:
+  Das CoE Cockpit verwendet auf der Website, auf der es eingebunden ist, drei Listen:
 
     „CoE Cockpit Aktionen“          Aktionsprotokoll (Quarantäne, Löschen, Besitzer, Freigaben, Flows, Environments,
                                     DLP-Richtlinien) und Aufträge für den Flow „CoE Cockpit | Aktion ausführen“.
                                     Eigene Berechtigungen: SharePoint-Gruppe (Standard „CoE Cockpit Admins“) = Mitwirken,
                                     Websitebesitzer = Vollzugriff, sonst niemand.
     „CoE Cockpit Benachrichtigungen“ Versandprotokoll (welches Environment wann von wem verständigt wurde).
+                                    Erbt die Berechtigungen der Website.
+    „CoE Cockpit Kennzahlen“        Tägliche Momentaufnahme der Kennzahlen (Verlauf in der Übersicht, ab 1.27.0).
                                     Erbt die Berechtigungen der Website.
 
   Das Skript prüft je Liste:
@@ -21,7 +23,7 @@
       sichtbarer Mitgliedschaft, Websitebesitzer, optional Flow-Dienstkonto).
   Am Ende steht ein Bericht (OK / ANGELEGT / KORRIGIERT / FEHLT / WARNUNG / FEHLER). Mit -CheckOnly wird nur geprüft.
 
-  Die Definition entspricht dem Webpart (src/webparts/coeCockpit/services/ActionService.ts und NotifyLogService.ts):
+  Die Definition entspricht dem Webpart (src/webparts/coeCockpit/services/ActionService.ts, NotifyLogService.ts und KpiHistoryService.ts):
   Ändern sich dort Listen oder Spalten, wird dieses Skript mit angepasst.
 
   Anmeldung: interaktiv mit PnP.PowerShell über die eigene App-Registrierung (Client-ID). Die App braucht:
@@ -157,6 +159,42 @@ $Lists = @(
       [ordered]@{ Title = 'Meine Benachrichtigungen'; RowLimit = 100
         Fields = @('LinkTitle', 'SentAt', 'Method', 'Subject', 'Recipients')
         Query = '<Where><Eq><FieldRef Name="Author" /><Value Type="Integer"><UserID /></Value></Eq></Where><OrderBy><FieldRef Name="SentAt" Ascending="FALSE" /></OrderBy>' }
+    )
+  }
+  [ordered]@{
+    Title          = 'CoE Cockpit Kennzahlen'
+    Description    = 'Tägliche Momentaufnahme der Kennzahlen aus dem CoE Cockpit (Verlauf in der Übersicht).'
+    TitleField     = 'Tag'
+    UniquePermissions = $false
+    Versioning     = $false
+    Indexes        = @('Title')
+    Fields = @(
+      '<Field Type="Number" DisplayName="Apps" Name="Apps" StaticName="Apps" Decimals="0" />'
+      '<Field Type="Number" DisplayName="Flows" Name="Flows" StaticName="Flows" Decimals="0" />'
+      '<Field Type="Number" DisplayName="Environments" Name="Environments" StaticName="Environments" Decimals="0" />'
+      '<Field Type="Number" DisplayName="Makers" Name="Makers" StaticName="Makers" Decimals="0" />'
+      '<Field Type="Number" DisplayName="Bots" Name="Bots" StaticName="Bots" Decimals="0" />'
+      '<Field Type="Number" DisplayName="Connectors" Name="Connectors" StaticName="Connectors" Decimals="0" />'
+      '<Field Type="Number" DisplayName="DesktopFlows" Name="DesktopFlows" StaticName="DesktopFlows" Decimals="0" />'
+      '<Field Type="Number" DisplayName="PowerPages" Name="PowerPages" StaticName="PowerPages" Decimals="0" />'
+      '<Field Type="Number" DisplayName="OrphanApps" Name="OrphanApps" StaticName="OrphanApps" Decimals="0" />'
+      '<Field Type="Number" DisplayName="OrphanFlows" Name="OrphanFlows" StaticName="OrphanFlows" Decimals="0" />'
+      '<Field Type="Number" DisplayName="SuspendedFlows" Name="SuspendedFlows" StaticName="SuspendedFlows" Decimals="0" />'
+      '<Field Type="Number" DisplayName="UnusedApps" Name="UnusedApps" StaticName="UnusedApps" Decimals="0" />'
+      '<Field Type="Number" DisplayName="Guests" Name="Guests" StaticName="Guests" Decimals="0" />'
+      '<Field Type="Number" DisplayName="ConnErrors" Name="ConnErrors" StaticName="ConnErrors" Decimals="0" />'
+      '<Field Type="Number" DisplayName="DbUsedMb" Name="DbUsedMb" StaticName="DbUsedMb" Decimals="0" />'
+      '<Field Type="Number" DisplayName="FileUsedMb" Name="FileUsedMb" StaticName="FileUsedMb" Decimals="0" />'
+      '<Field Type="Number" DisplayName="LogUsedMb" Name="LogUsedMb" StaticName="LogUsedMb" Decimals="0" />'
+      '<Field Type="Number" DisplayName="DbTotalMb" Name="DbTotalMb" StaticName="DbTotalMb" Decimals="0" />'
+      '<Field Type="Number" DisplayName="FileTotalMb" Name="FileTotalMb" StaticName="FileTotalMb" Decimals="0" />'
+      '<Field Type="Number" DisplayName="LogTotalMb" Name="LogTotalMb" StaticName="LogTotalMb" Decimals="0" />'
+      '<Field Type="Text" DisplayName="SnapshotBy" Name="SnapshotBy" StaticName="SnapshotBy" MaxLength="255" />'
+    )
+    Views = @(
+      [ordered]@{ Title = 'Alle Tage'; Default = $true; RowLimit = 100
+        Fields = @('LinkTitle', 'Apps', 'Flows', 'Environments', 'OrphanApps', 'OrphanFlows', 'SuspendedFlows', 'ConnErrors', 'DbUsedMb', 'SnapshotBy')
+        Query = '<OrderBy><FieldRef Name="Title" Ascending="FALSE" /></OrderBy>' }
     )
   }
 )

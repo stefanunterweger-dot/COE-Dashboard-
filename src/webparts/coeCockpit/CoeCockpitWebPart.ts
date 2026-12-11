@@ -64,6 +64,7 @@ export interface ICoeCockpitWebPartProps {
   showUserLicenses: boolean;
   showOrphans: boolean;
   showConnections: boolean;
+  showKpiHistory: boolean;
   inactiveMonths: number;
   showLicenseOptimization: boolean;
   showStorage: boolean;
@@ -168,6 +169,7 @@ export default class CoeCockpitWebPart extends BaseClientSideWebPart<ICoeCockpit
       showUserLicenses: this.properties.showUserLicenses !== false,
       showOrphans: this.properties.showOrphans !== false,
       showConnections: this.properties.showConnections !== false,
+      showKpiHistory: this.properties.showKpiHistory !== false,
       inactiveMonths: inactiveMonthsOf(this.properties.inactiveMonths),
       showLicenseOptimization: this.properties.showLicenseOptimization !== false,
       showStorage: this.properties.showStorage !== false,
@@ -256,6 +258,7 @@ export default class CoeCockpitWebPart extends BaseClientSideWebPart<ICoeCockpit
         showUserLicenses: p.showUserLicenses !== false,
         showOrphans: p.showOrphans !== false,
         showConnections: p.showConnections !== false,
+        showKpiHistory: p.showKpiHistory !== false,
         inactiveMonths: inactiveMonthsOf(p.inactiveMonths),
         showLicenseOptimization: p.showLicenseOptimization !== false,
         showStorage: p.showStorage !== false,
@@ -764,6 +767,7 @@ export default class CoeCockpitWebPart extends BaseClientSideWebPart<ICoeCockpit
                 PropertyPaneToggle('showStorage', { label: 'Ansicht „Dataverse-Speicher“ anzeigen', checked: this.properties.showStorage !== false }),
                 PropertyPaneToggle('showOrphans', { label: 'Ansicht „Verwaiste Ressourcen“ anzeigen', checked: this.properties.showOrphans !== false }),
                 PropertyPaneToggle('showConnections', { label: 'Ansicht „Verbindungen“ anzeigen', checked: this.properties.showConnections !== false }),
+                PropertyPaneToggle('showKpiHistory', { label: 'Übersicht: „Verlauf der Kennzahlen“ (SharePoint-Liste)', checked: this.properties.showKpiHistory !== false }),
                 PropertyPaneDropdown('inactiveMonths', {
                   label: 'Monate ohne Nutzung (Solutions/Verbindungen „nicht mehr genutzt“)',
                   options: INACTIVE_MONTH_OPTIONS.map(n => ({ key: n, text: `${n} Monate` })),

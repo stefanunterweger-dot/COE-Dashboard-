@@ -151,6 +151,7 @@ const App: React.FC = () => {
     hideAppBar: true,
     showOrphans: true,
     showConnections: true,
+    showKpiHistory: true,
     inactiveMonths: 8,
     showLicenseOptimization: true,
     showStorage: true,
@@ -297,6 +298,7 @@ const App: React.FC = () => {
           hideAppBar={p.hideAppBar}
           showOrphans={p.showOrphans}
           showConnections={p.showConnections}
+          showKpiHistory={p.showKpiHistory}
           inactiveMonths={p.inactiveMonths}
           showLicenseOptimization={p.showLicenseOptimization}
           showStorage={p.showStorage}

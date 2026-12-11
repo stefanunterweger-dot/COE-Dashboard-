@@ -256,6 +256,9 @@ export const SettingsPanel: React.FC<ISettingsPanelProps> = props => {
             <Row label="Verbindungen" description="Alle Verbindungen eines Environments live (Admin-APIs) mit Filter „Nicht mehr genutzt“ – löschen nur, wenn sie in keinem Flow, keiner App und keiner Solution mehr verwendet werden.">
               <Toggle checked={v.showConnections} onChange={(_e, c) => set({ showConnections: !!c })} />
             </Row>
+            <Row label="Verlauf der Kennzahlen" description="Übersicht: speichert einmal täglich die wichtigsten Kennzahlen in der SharePoint-Liste „CoE Cockpit Kennzahlen“ auf dieser Website und zeigt den Verlauf.">
+              <Toggle checked={v.showKpiHistory} onChange={(_e, c) => set({ showKpiHistory: !!c })} />
+            </Row>
             <Row label="Monate ohne Nutzung" description="Ab wann Solutions (Knopf „Ohne gültigen Besitzer“) und Verbindungen als „nicht mehr genutzt“ gelten.">
               <Dropdown
                 ariaLabel="Monate ohne Nutzung"
