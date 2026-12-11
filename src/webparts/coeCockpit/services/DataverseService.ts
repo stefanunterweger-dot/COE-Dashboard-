@@ -1152,7 +1152,7 @@ function labelOf(label?: ILabel): string {
 }
 
 /** Standardspalten, die es nur in manchen CoE-Installationen gibt (eigene Erweiterungen) – fehlen sie, ohne Warnung überspringen */
-const QUIET_OPTIONAL_FIELDS = ['admin_flowlastrunon'];
+const QUIET_OPTIONAL_FIELDS = ['admin_flowlastrunon', 'admin_flowsuspensionreason'];
 
 function collectFields(table: ITableConfig, meta: { primaryId: string; primaryName: string }): string[] {
   const set: { [f: string]: boolean } = {};

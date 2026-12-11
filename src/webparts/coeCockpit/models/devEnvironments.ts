@@ -206,7 +206,7 @@ const BATCH = 25;
 const PARALLEL = 4;
 
 /** IDs in 25er-Paketen bearbeiten, höchstens PARALLEL Pakete gleichzeitig. */
-async function inBatches(ids: string[], fn: (part: string[]) => Promise<void>): Promise<void> {
+export async function inBatches(ids: string[], fn: (part: string[]) => Promise<void>): Promise<void> {
   const parts: string[][] = [];
   for (let i = 0; i < ids.length; i += BATCH) {
     parts.push(ids.slice(i, i + BATCH));

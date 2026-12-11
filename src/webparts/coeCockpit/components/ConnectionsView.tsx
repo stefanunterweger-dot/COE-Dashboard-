@@ -62,6 +62,8 @@ export interface IConnectionsViewProps {
   onBack?: () => void;
   /** Titel der Tabelle für den Zurück-Knopf (Standard „Connectors“) */
   backLabel?: string;
+  /** Sammel-Mail an die Besitzer fehlerhafter Verbindungen (fehlt = nicht angeboten, z. B. nicht in der Admin-Gruppe) */
+  onNotifyOwners?: (rows: IConnRow[], connectorLabel: (connector: string) => string) => void;
 }
 
 const PAGE = 300;
@@ -335,6 +337,7 @@ export const ConnectionsView: React.FC<IConnectionsViewProps> = props => {
 
   const count = (s: ConnUsage): number => rows.filter(r => r.status === s).length;
   const errors = rows.filter(isError).length;
+  const visibleErrors = visible.filter(isError);
   /** Schon ein Ergebnis im gewählten Umfang? Vorher zeigen die Kacheln „–“ statt „0“ (0 hieße: geprüft, keine gefunden). */
   const scanned = shownScans.length > 0;
   const tileValue = (n: number): string => (scanned ? formatNumber(n) : '–');
@@ -557,6 +560,16 @@ export const ConnectionsView: React.FC<IConnectionsViewProps> = props => {
                 <button type="button" className={styles.textButton} onClick={() => { setSearch(''); setFilter('all'); }}>Filter zurücksetzen</button>
               )}
               <span className={styles.grow} />
+              {props.onNotifyOwners && filter === 'error' && (
+                <DefaultButton
+                  text={`Besitzer benachrichtigen (${formatNumber(visibleErrors.length)})`}
+                  iconProps={{ iconName: 'Mail' }}
+                  title="Eine Sammel-Mail je Person mit allen ihren fehlerhaften Verbindungen (Liste wie gefiltert) und Link zum Neu-Anmelden"
+                  disabled={!visibleErrors.length}
+                  onClick={() => props.onNotifyOwners && props.onNotifyOwners(visibleErrors, labelOf)}
+                  data-conn-notify="1"
+                />
+              )}
               {props.canAct && (
                 <>
                   <button type="button" className={styles.textButton} onClick={toggleAll} disabled={!pickable.length}>

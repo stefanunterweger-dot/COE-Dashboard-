@@ -16,6 +16,11 @@ const FIELD_LABELS: { [field: string]: Labels } = {
   admin_appisorphaned: YES_NO,
   admin_pvaisorphaned: YES_NO,
   admin_flowstate: { 'started': 'Aktiv', 'stopped': 'Angehalten', 'suspended': 'Gesperrt' },
+  admin_flowsuspensionreason: {
+    'none': '', 'companydlpviolation': 'DLP-Verstoß', 'alwaysfailingdetected': 'Dauerhaft fehlgeschlagen', 'allactionsfailingdetected': 'Alle Aktionen schlagen fehl',
+    'nevertriggeringdetected': '90 Tage nicht ausgelöst', 'apicalloveragedetected': 'Dauerhaft gedrosselt', 'billingconsumption': 'Abrechnung/Verbrauch',
+    'billingconsumptionmissingrpalicense': 'RPA-Lizenz fehlt'
+  },
   admin_governanceprotectionlevel: { 'basic': 'Nicht verwaltet', 'standard': 'Managed' },
   admin_environmentruntimestate: { 'enabled': 'Aktiviert', 'disabled': 'Deaktiviert', 'adminmode': 'Administrationsmodus' },
   admin_environmentstate: { 'ready': 'Bereit', 'disabled': 'Deaktiviert', 'deleted': 'Gelöscht', 'notspecified': 'Nicht angegeben' },

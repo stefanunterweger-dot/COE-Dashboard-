@@ -24,7 +24,9 @@ import { TENANT_KEY, TenantSettingsView } from './TenantSettingsView';
 import HelpView, { HELP_KEY, IHelpNavItem } from './HelpView';
 import { GlobalSearch } from './GlobalSearch';
 import { copyText, NotifyDialog } from './NotifyDialog';
-import { BulkNotifyPanel } from './BulkNotifyPanel';
+import { BulkNotifyPanel, IBulkMailItem } from './BulkNotifyPanel';
+import { buildOwnerIssueMail, IOwnerGroup, ownerLogKey, OwnerIssueKind } from '../models/ownerMail';
+import { connErrorGroups, loadSuspendedFlowGroups } from '../models/ownerIssues';
 import { MailService } from '../services/MailService';
 import { describeEntry, INotifyLogMap, NotifyLogService, NotifyMethod } from '../services/NotifyLogService';
 import { ActionService, IActionSetupState } from '../services/ActionService';
@@ -530,6 +532,10 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
   const [addressesCopied, setAddressesCopied] = React.useState<string>('');
   /** Environments für den Serienversand (Panel offen, solange gesetzt). */
   const [bulkRecords, setBulkRecords] = React.useState<IRecord[] | undefined>(undefined);
+  /** Sammel-Mails je Besitzer (fehlerhafte Verbindungen, gesperrte Flows) */
+  const [ownerMail, setOwnerMail] = React.useState<{ items: IBulkMailItem[]; headerText: string; intro: string } | undefined>(undefined);
+  const [ownerMailBusy, setOwnerMailBusy] = React.useState<boolean>(false);
+  const [ownerMailNote, setOwnerMailNote] = React.useState<{ type: 'warning' | 'error'; text: string } | undefined>(undefined);
   const mailService = React.useMemo(
     () => (props.notifyAutoSend ? new MailService(props.aadHttpClientFactory) : undefined),
     [props.notifyAutoSend, props.aadHttpClientFactory]
@@ -718,7 +724,49 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
       setNotifyLogProblem('');
     });
   };
+  /** Sammel-Mail je Besitzer öffnen (eine Mail pro Person, Protokoll je Person und Art). */
+  const openOwnerMail = (kind: OwnerIssueKind, groups: IOwnerGroup[], note?: string): void => {
+    const now = new Date();
+    const conn = kind === 'connerror';
+    const items: IBulkMailItem[] = groups.map(g => ({
+      id: ownerLogKey(kind, g.key),
+      name: g.name,
+      detail: `${formatNumber(g.items.length)} ${conn ? (g.items.length === 1 ? 'fehlerhafte Verbindung' : 'fehlerhafte Verbindungen') : (g.items.length === 1 ? 'gesperrter Flow' : 'gesperrte Flows')}${g.email ? '' : ' · keine E-Mail-Adresse'}`,
+      draft: buildOwnerIssueMail(kind, g, props.notify, now, accentColor)
+    }));
+    const total = groups.reduce((n, g) => n + g.items.length, 0);
+    const intro = `${formatNumber(total)} ${conn ? 'fehlerhafte Verbindungen' : 'gesperrte Flows'} von ${formatNumber(groups.length)} Personen: Jede Person bekommt `
+      + `eine Sammel-Mail mit allen ihren ${conn ? 'Verbindungen und dem Link zum Neu-Anmelden' : 'Flows, dem Sperrgrund und dem Link zum Flow'}. `
+      + `„Verständigt“ gilt je Person – wer schon eine Mail bekommen hat, ist nicht vorausgewählt.${note ? ` ${note}` : ''}`;
+    refreshNotifyLog().catch(() => undefined).then(
+      () => setOwnerMail({ items, headerText: conn ? 'Besitzer fehlerhafter Verbindungen benachrichtigen' : 'Besitzer gesperrter Flows benachrichtigen', intro }),
+      () => setOwnerMail({ items, headerText: conn ? 'Besitzer fehlerhafter Verbindungen benachrichtigen' : 'Besitzer gesperrter Flows benachrichtigen', intro })
+    );
+  };
+  const notifySuspendedOwners = (): void => {
+    if (!service || ownerMailBusy) {
+      return;
+    }
+    setOwnerMailBusy(true);
+    setOwnerMailNote(undefined);
+    loadSuspendedFlowGroups(service).then(res => {
+      setOwnerMailBusy(false);
+      if (!res.flows) {
+        setOwnerMailNote({ type: 'warning', text: 'Es gibt keine gesperrten Flows – niemand zu benachrichtigen.' });
+        return;
+      }
+      const note = [res.truncated ? `Achtung: Nur die ersten ${formatNumber(res.flows)} gesperrten Flows wurden geladen.` : '']
+        .concat(res.warnings).filter(x => !!x).join(' ');
+      openOwnerMail('flowsuspended', res.groups, note);
+    }, (e: unknown) => {
+      setOwnerMailBusy(false);
+      setOwnerMailNote({ type: 'error', text: `Gesperrte Flows konnten nicht geladen werden: ${e instanceof Error ? e.message : String(e)}` });
+    });
+  };
   const [collapsedGroups, setCollapsedGroups] = React.useState<{ [group: string]: boolean }>({});
+  /** Akkordeon: zum Durchsehen geöffnete Gruppen (beim Seitenwechsel wieder zu) */
+  const [peekGroups, setPeekGroups] = React.useState<{ [group: string]: boolean }>({});
+  React.useEffect(() => { setPeekGroups({}); }, [activeKey]);
   const storageKey = `coe-cockpit:${props.instanceId}:hidden`;
   const [hidden, setHidden] = React.useState<{ [tableKey: string]: string[] }>(() => readHidden(storageKey) || {});
 
@@ -1935,6 +1983,7 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
         onOpenEnvironment={id => openRelated('admin_environment', id)}
         onBack={connectorsTable ? () => setActiveKey(connectorsTable.key) : undefined}
         backLabel={connectorsTable ? connectorsTable.title : undefined}
+        onNotifyOwners={isGroupMember ? (rows, labelOf) => openOwnerMail('connerror', connErrorGroups(rows, labelOf)) : undefined}
       />
     )
     : inUserLicenses
@@ -2230,6 +2279,14 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
               Nicht mehr genutzte Verbindungen
             </ActionButton>
           )}
+          {activeTable.logicalName === 'admin_flow' && !activeTable.environmentUrl && !activeTable.virtual && isGroupMember && (
+            <ActionButton className={styles.toolButton} iconProps={{ iconName: 'Mail' }} data-flow-susp-notify="1"
+              title="Alle gesperrten Flows (nicht nur die geladene Seite) nach Besitzer gruppieren und jeder Person eine Sammel-Mail mit Sperrgrund und Link senden"
+              disabled={ownerMailBusy}
+              onClick={notifySuspendedOwners}>
+              {ownerMailBusy ? 'Lädt gesperrte Flows …' : 'Gesperrte: Besitzer benachrichtigen'}
+            </ActionButton>
+          )}
           {activeTable.logicalName === 'admin_solution' && (
             <ActionButton className={styles.toolButton} iconProps={{ iconName: 'UserRemove' }} data-sol-cleanup-open="1"
               title={`Solutions ohne (gültigen) Besitzer bzw. Maker, die seit über ${inactiveMonths} Monaten nicht mehr genutzt wurden`}
@@ -2281,6 +2338,13 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
           </TooltipHost>
         </div>
 
+        {ownerMailNote && activeTable.logicalName === 'admin_flow' && (
+          <div className={styles.notices}>
+            <MessageBar messageBarType={ownerMailNote.type === 'error' ? MessageBarType.error : MessageBarType.info} isMultiline={true} onDismiss={() => setOwnerMailNote(undefined)} dismissButtonAriaLabel="Schließen">
+              {ownerMailNote.text}
+            </MessageBar>
+          </div>
+        )}
         {state && (state.warnings.length > 0 || state.truncated) && (
           <div className={styles.notices}>
             {state.truncated && (
@@ -2992,7 +3056,9 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
                       // Eingeklappte Leiste und schmales Webpart (waagrechte Reiterleiste): Gruppen immer offen – der Gruppenkopf ist
                       // dort nur eine Trennlinie bzw. ausgeblendet und damit nicht bedienbar. Der gemerkte Zustand bleibt erhalten
                       // und gilt wieder, sobald die Seitenleiste ausgeklappt bzw. das Webpart breit genug ist.
-                      const isCollapsed = !navRail && !narrow && !!collapsedGroups[g.name] && !g.items.some(n => n.active);
+                      const hasActive = g.items.some(n => n.active);
+                      // Akkordeon: nur die Gruppe der aktiven Seite (und zum Durchsehen geöffnete) ist offen
+                      const isCollapsed = !navRail && !narrow && !hasActive && (design.navAccordion ? !peekGroups[g.name] : !!collapsedGroups[g.name]);
                       return (
                         <div key={g.name} className={styles.sideGroup}>
                           {navRail
@@ -3002,7 +3068,9 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
                                 type="button"
                                 className={styles.sideGroupHead}
                                 aria-expanded={!isCollapsed}
-                                onClick={() => setCollapsedGroups(prev => ({ ...prev, [g.name]: !isCollapsed }))}
+                                onClick={() => (design.navAccordion
+                                  ? setPeekGroups(prev => ({ ...prev, [g.name]: isCollapsed }))
+                                  : setCollapsedGroups(prev => ({ ...prev, [g.name]: !isCollapsed })))}
                               >
                                 <span>{g.name}</span>
                                 <Icon iconName={isCollapsed ? 'ChevronDown' : 'ChevronUp'} />
@@ -3173,8 +3241,24 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
           log={notifyLog}
           logProblem={notifyLogProblem}
           refreshLog={refreshNotifyLog}
-          onLogged={logNotification}
+          onLogged={(it, method, subject, to) => (it.record ? logNotification(it.record, method, subject, to) : Promise.reject(new Error('Kein Environment.')))}
           onDismiss={() => setBulkRecords(undefined)}
+        />
+
+        <BulkNotifyPanel
+          items={ownerMail ? ownerMail.items : undefined}
+          headerText={ownerMail ? ownerMail.headerText : undefined}
+          intro={ownerMail ? ownerMail.intro : undefined}
+          itemLabel="Person"
+          settings={props.notify}
+          accent={accentColor}
+          themeVars={themeVars}
+          mailService={mailService}
+          log={notifyLog}
+          logProblem={notifyLogProblem}
+          refreshLog={refreshNotifyLog}
+          onLogged={(it, method, subject, to) => logUsage(it.id, it.name, method, subject, to)}
+          onDismiss={() => setOwnerMail(undefined)}
         />
 
         <TableEditor

@@ -271,6 +271,10 @@ for (let i = 0; i < 12460; i++) {
     _admin_flowenvironment_value: env.admin_environmentid,
     admin_flowenvironmentid: env.admin_environmentname,
     admin_flowstate: state,
+    // Sperrgrund (CoE Core ab 3.39) – deterministisch aus der ID, damit die übrigen Zufallswerte gleich bleiben
+    admin_flowsuspensionreason: state === 'Suspended'
+      ? ['CompanyDlpViolation', 'AlwaysFailingDetected', 'NeverTriggeringDetected', 'AllActionsFailingDetected', 'ApiCallOverageDetected', 'BillingConsumption', 'AlwaysFailingDetected'][parseInt(id.slice(0, 2), 16) % 7]
+      : (parseInt(id.slice(0, 1), 16) % 2 ? 'None' : null),
     cr5d5_flowisorphaned: orphan ? 'Yes' : 'No',
     cr5d5_flowtrigger: pick(TRIGGERS),
     admin_flowmodifiedon: daysAgo(modified),
@@ -786,7 +790,7 @@ export const DATABASES: IDatabase[] = [
     table('admin_flow', 'admin_flows', 'Flow', 'admin_flowid', 'admin_displayname', [
       A('admin_displayname', 'String', 'Display Name'), MAKER_LK('admin_flowcreator', 'Maker'), MAKER_LK('admin_derivedowner', 'Derived Owner'),
       ENV_LK('admin_flowenvironment'), A('admin_flowenvironmentid', 'String', 'Flow Environment Id'), A('admin_flowidstring', 'String', 'Flow ID String'),
-      A('admin_flowstate', 'String', 'Flow State'), A('cr5d5_flowisorphaned', 'String', 'Flow is Orphaned'), A('cr5d5_flowtrigger', 'String', 'Trigger'),
+      A('admin_flowstate', 'String', 'Flow State'), A('admin_flowsuspensionreason', 'String', 'Flow Suspension Reason'), A('cr5d5_flowisorphaned', 'String', 'Flow is Orphaned'), A('cr5d5_flowtrigger', 'String', 'Trigger'),
       A('admin_flowmodifiedon', 'DateTime', 'Flow Modified On'), A('admin_flowcreatedon', 'DateTime', 'Flow Created On'), A('admin_flowdeleted', 'Boolean', 'Flow Deleted'), A('admin_flowdeletedon', 'DateTime', 'Flow Deleted On'), A('admin_flowispublished', 'Boolean', 'Flow Is Published'),
       A('admin_flowsharedguestuser', 'Boolean', 'Flow Shared With Guest User'),
       A('admin_issolutionflow', 'Boolean', 'Is Solution Flow'), A('admin_flowconnections', 'Memo', 'Flow Connections')

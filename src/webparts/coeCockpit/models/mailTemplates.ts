@@ -3,7 +3,7 @@
  * Gespeichert werden nur Abweichungen vom Standard; leere Felder bedeuten „Standardtext verwenden“.
  * Platzhalter in geschweiften Klammern, z. B. {Name}, werden beim Erstellen der Mail ersetzt.
  */
-export type TemplateKey = 'devenv' | 'usage';
+export type TemplateKey = 'devenv' | 'usage' | 'connerror' | 'flowsuspended';
 /** Gespeicherte Vorlagen: „devenv“, „usage“ (gemeinsam) und optional „usage:<Tabelle>“ (z. B. usage:admin_flow) je Komponententyp. */
 export type StoredTemplateKey = TemplateKey | string;
 
@@ -68,6 +68,24 @@ export const TEMPLATE_INFO: { [K in TemplateKey]: { title: string; description: 
       { name: '{Besitzer}', text: 'Name des Besitzers' },
       { name: '{Frist}', text: 'Datum der Rückmeldefrist' }
     ]
+  },
+  connerror: {
+    title: 'Fehlerhafte Verbindungen',
+    description: 'Sammel-Mail an eine Person mit allen ihren fehlerhaften Verbindungen (Verbindungen → Kachel „Fehlerhaft“ → „Besitzer benachrichtigen“). Die Tabelle der Verbindungen mit Link zum Neu-Anmelden wird automatisch ergänzt.',
+    placeholders: [
+      { name: '{Name}', text: 'Name der Person' },
+      { name: '{Anzahl}', text: 'Anzahl der fehlerhaften Verbindungen' },
+      { name: '{Frist}', text: 'Datum der Rückmeldefrist' }
+    ]
+  },
+  flowsuspended: {
+    title: 'Gesperrte Flows',
+    description: 'Sammel-Mail an eine Person mit allen ihren gesperrten Flows (Flows → „Gesperrte: Besitzer benachrichtigen“). Die Tabelle der Flows mit Sperrgrund und Link wird automatisch ergänzt.',
+    placeholders: [
+      { name: '{Name}', text: 'Name der Person' },
+      { name: '{Anzahl}', text: 'Anzahl der gesperrten Flows' },
+      { name: '{Frist}', text: 'Datum der Rückmeldefrist' }
+    ]
   }
 };
 
@@ -90,6 +108,40 @@ export function defaultTemplate(key: TemplateKey, formal: boolean, feedback: boo
         S ? 'Inhalte kommen in ein anderes Environment – bitte nennen Sie das Ziel.' : 'Inhalte kommen in ein anderes Environment – bitte nenne das Ziel.'
       ],
       note: 'Ohne Rückmeldung unternehmen wir nichts – Microsoft sperrt und löscht das Environment dann automatisch.',
+      closing: S ? 'Freundliche Grüße' : 'Viele Grüße'
+    };
+  }
+  if (key === 'connerror') {
+    return {
+      subject: 'Fehlerhafte Power-Platform-Verbindungen ({Anzahl}) – bitte neu anmelden oder löschen',
+      headline: 'Fehlerhafte Verbindungen: {Anzahl}',
+      greeting: S ? 'Guten Tag {Name},' : 'Hallo {Name},',
+      intro: (S ? 'Sie haben' : 'du hast') + ' in der Power Platform Verbindungen angelegt, die derzeit nicht funktionieren (z. B. abgelaufene Anmeldung oder geändertes Kennwort). '
+        + 'Apps und Flows, die diese Verbindungen verwenden, schlagen dadurch fehl.',
+      question: S ? 'Bitte prüfen Sie die unten aufgeführten Verbindungen:' : 'Bitte prüfe die unten aufgeführten Verbindungen:',
+      options: [
+        'Noch benötigt: Verbindung über den Link öffnen und neu anmelden („Verbindung korrigieren“).',
+        'Nicht mehr benötigt: Verbindung löschen.',
+        S ? 'Unklar? Antworten Sie einfach auf diese E-Mail.' : 'Unklar? Antworte einfach auf diese E-Mail.'
+      ],
+      note: 'Fehlerhafte Verbindungen, die bis {Frist} nicht repariert sind, können im Rahmen der regelmäßigen Bereinigung gelöscht werden.',
+      closing: S ? 'Freundliche Grüße' : 'Viele Grüße'
+    };
+  }
+  if (key === 'flowsuspended') {
+    return {
+      subject: 'Gesperrte Flows ({Anzahl}) – bitte prüfen bis {Frist}',
+      headline: 'Von Microsoft gesperrte Flows: {Anzahl}',
+      greeting: S ? 'Guten Tag {Name},' : 'Hallo {Name},',
+      intro: (S ? 'Sie sind' : 'du bist') + ' Besitzer der unten aufgeführten Flows. Microsoft hat sie gesperrt (angehalten) – sie laufen derzeit nicht. '
+        + 'Den Grund findest ' + (S ? 'Sie' : 'du') + ' in der Tabelle.',
+      question: S ? 'Bitte prüfen Sie die Flows:' : 'Bitte prüfe die Flows:',
+      options: [
+        'Noch benötigt: Ursache beheben (z. B. Verbindung, Lizenz oder DLP-Richtlinie) und den Flow wieder einschalten.',
+        'Nicht mehr benötigt: Flow löschen.',
+        S ? 'Unklar? Antworten Sie einfach auf diese E-Mail.' : 'Unklar? Antworte einfach auf diese E-Mail.'
+      ],
+      note: 'Bei einem DLP-Verstoß schaltet Microsoft den Flow nach Behebung automatisch wieder ein. Flows, die bis {Frist} gesperrt bleiben, können bei der regelmäßigen Bereinigung gelöscht werden.',
       closing: S ? 'Freundliche Grüße' : 'Viele Grüße'
     };
   }

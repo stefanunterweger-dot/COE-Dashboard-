@@ -73,6 +73,8 @@ export interface IDesignSettings {
   /** Hinweis-Punkte in der Navigation bei Handlungsbedarf */
   navHints: boolean;
   navCollapsible: boolean;
+  /** Akkordeon: nur die Gruppe der aktiven Seite ist offen (andere per Klick aufklappbar) */
+  navAccordion: boolean;
   pageBackground: PageBackground;
   pageColor: string;
   pagePattern: PatternKey;
@@ -118,6 +120,7 @@ const BASE_DESIGN: IDesignSettings = {
   overviewHero: 'banner',
   navHints: false,
   navCollapsible: true,
+  navAccordion: true,
   pageBackground: 'none',
   pageColor: '#f3f4f6',
   pagePattern: 'dots',
@@ -390,6 +393,7 @@ export function normalizeDesign(raw: Partial<IDesignSettings> | undefined): IDes
     overviewHero: pick<OverviewHero>(r.overviewHero, ['lagebild', 'banner'], d.overviewHero),
     navHints: typeof r.navHints === 'boolean' ? r.navHints : d.navHints,
     navCollapsible: typeof r.navCollapsible === 'boolean' ? r.navCollapsible : d.navCollapsible,
+    navAccordion: typeof r.navAccordion === 'boolean' ? r.navAccordion : d.navAccordion,
     pageBackground: pick<PageBackground>(r.pageBackground, ['none', 'color', 'pattern', 'image'], d.pageBackground),
     pageColor: color(r.pageColor, d.pageColor),
     pagePattern: pick<PatternKey>(r.pagePattern, ['trackplan', 'network', 'dots', 'none', 'aurora', 'waves', 'tracks', 'grid'], d.pagePattern),

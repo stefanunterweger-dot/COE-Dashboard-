@@ -22,6 +22,7 @@ import { StatusKind, StatusShape, shapeForTone } from './StatusShape';
 import { useDesign } from './DesignContext';
 import { ACTION_GROUP_ICON, ACTION_GROUP_ORDER, isEnvDisabled, isQuarantined } from '../models/actions';
 import { SYSADMIN_TEMPLATE } from '../models/solutionPurge';
+import { SUSPENSION_FIELD, suspensionHint, suspensionLabel } from '../models/flowSuspension';
 
 export interface IRecordPanelProps {
   record: IRecord | undefined;
@@ -344,8 +345,11 @@ export const RecordPanel: React.FC<IRecordPanelProps> = props => {
     const fromLogDate = fromLog ? toDate(fromLog.date) : undefined;
     const since = fromLogDate ? ` seit ${formatDate(fromLogDate)}` : '';
     const dlp = displayValue(record, 'admin_dlppoliciesviolated');
+    const reason = suspended ? suspensionLabel(record[SUSPENSION_FIELD]) : '';
+    const reasonHint = suspended ? suspensionHint(record[SUSPENSION_FIELD]) : '';
     const cause = fromLog
       ? `Laut Aktionsprotokoll: ${fromLog.label}${fromLog.by ? ` durch ${fromLog.by}` : ''}${fromLog.reason ? ` – „${fromLog.reason}“` : ''}.`
+      : reason ? `Sperrgrund laut Microsoft: ${reason}.${reasonHint ? ` ${reasonHint}` : ''}${dlp ? ` DLP-Verstöße: ${dlp}.` : ''}`
       : dlp ? `DLP-Verstöße: ${dlp}.` : 'Laut CoE-Inventar.';
     if (quarantined) {
       return { title: `In Quarantäne${since}.`, text: 'Benutzer können die App nicht starten; Maker können sie weiter bearbeiten.', cause };

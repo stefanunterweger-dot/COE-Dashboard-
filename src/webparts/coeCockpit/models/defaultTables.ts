@@ -130,6 +130,8 @@ export function getDefaultTables(): ITableConfig[] {
         { field: '_admin_derivedowner_value', label: 'Besitzer', type: 'person' },
         { field: '_admin_flowenvironment_value', label: 'Environment', type: 'text' },
         { field: 'admin_flowstate', label: 'Status', type: 'status', statusMap: { 'Aktiv': 'success', 'Angehalten': 'neutral', 'Gesperrt': 'danger' } },
+        // Sperrgrund laut Microsoft (CoE Core ab 3.39) – fehlt die Spalte, wird sie still übersprungen
+        { field: 'admin_flowsuspensionreason', label: 'Sperrgrund', type: 'text' },
         { field: 'cr5d5_flowisorphaned', label: 'Verwaist', type: 'status', statusMap: { ...YES_NO_ORPHANED } },
         { field: 'admin_flowmodifiedon', label: 'Geändert', type: 'date' },
         // „Flow Last Run On“ – befüllt ein eigener Ablauf (nicht das CoE Starter Kit); fehlt die Spalte, wird sie still übersprungen

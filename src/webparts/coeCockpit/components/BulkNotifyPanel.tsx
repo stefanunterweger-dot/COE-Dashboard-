@@ -16,10 +16,31 @@ import { download, safeFileName } from './NotifyDialog';
 /**
  * Serienversand: jedes ausgewählte Environment bekommt eine eigene E-Mail an seine Maker.
  * Automatisch über Microsoft Graph aus dem Postfach des angemeldeten Benutzers – oder nacheinander in Outlook.
+ * Allgemein: fertige Mails (items), z. B. eine Sammel-Mail je Besitzer mit allen fehlerhaften Verbindungen.
  */
+export interface IBulkMailItem {
+  /** Schlüssel im Versandprotokoll (höchstens 80 Zeichen). */
+  id: string;
+  /** Anzeige in der Liste, z. B. Name der Person. */
+  name: string;
+  /** Zusatz unter dem Namen, z. B. „3 Verbindungen“. */
+  detail?: string;
+  draft: IMailDraft;
+  /** Nur bei Environments (Developer-Environments): der Datensatz. */
+  record?: IRecord;
+}
+
 export interface IBulkNotifyPanelProps {
   /** Die aktuell gefilterten Environments (Panel offen, solange gesetzt). */
-  records: IRecord[] | undefined;
+  records?: IRecord[] | undefined;
+  /** Alternativ: fertige Mails (Panel offen, solange gesetzt). */
+  items?: IBulkMailItem[] | undefined;
+  /** Kopfzeile des Panels. */
+  headerText?: string;
+  /** Einleitung (ersetzt den Standardtext für Environments). */
+  intro?: string;
+  /** Spaltenüberschrift und Zähler, z. B. „Person“ (Standard „Environment“). */
+  itemLabel?: string;
   settings: INotifySettings;
   accent: string;
   themeVars: React.CSSProperties;
@@ -32,26 +53,28 @@ export interface IBulkNotifyPanelProps {
   /** Protokoll neu lesen (vor dem Versand – ein anderer Admin könnte gerade verständigt haben). */
   refreshLog: () => Promise<INotifyLogMap>;
   /** Versand im gemeinsamen Protokoll vermerken. */
-  onLogged: (record: IRecord, method: NotifyMethod, subject: string, to: string[]) => Promise<void>;
+  onLogged: (item: IBulkMailItem, method: NotifyMethod, subject: string, to: string[]) => Promise<void>;
   onDismiss: () => void;
 }
 
 type Status = 'sending' | 'sent' | 'failed' | 'opened' | 'marked' | 'skipped';
 type Mode = 'select' | 'confirm' | 'sending' | 'done' | 'steps';
 
-interface IItem { id: string; record: IRecord; draft: IMailDraft; name: string }
+type IItem = IBulkMailItem;
 
 const wait = (ms: number): Promise<void> => new Promise(resolve => window.setTimeout(resolve, ms));
 const idOf = (r: IRecord): string => String(r.admin_environmentid || '').toLowerCase();
 
 export const BulkNotifyPanel: React.FC<IBulkNotifyPanelProps> = props => {
-  const { records, settings, accent, mailService } = props;
-  const items = React.useMemo<IItem[]>(() => (records || []).map(r => ({
+  const { settings, accent, mailService } = props;
+  const records: IItem[] | IRecord[] | undefined = props.items || props.records;
+  const itemLabel = props.itemLabel || 'Environment';
+  const items = React.useMemo<IItem[]>(() => props.items || (props.records || []).map(r => ({
     id: idOf(r),
     record: r,
     draft: buildDevEnvMail(r, settings, new Date(), accent),
     name: displayValue(r, 'admin_displayname')
-  })), [records, settings, accent]);
+  })), [props.items, props.records, settings, accent]);
 
   const log = props.log;
   /** Beim Öffnen bereits Verständigte (bewusst erneut gewählte werden beim Versand nicht übersprungen). */
@@ -127,7 +150,7 @@ export const BulkNotifyPanel: React.FC<IBulkNotifyPanelProps> = props => {
     try {
       fresh = await props.refreshLog();
     } catch (e) {
-      setLogError(`Versand nicht gestartet: Das Versandprotokoll ist nicht lesbar, bereits verständigte Environments wären nicht erkennbar (${e instanceof Error ? e.message : String(e)}). Bitte später erneut versuchen.`);
+      setLogError(`Versand nicht gestartet: Das Versandprotokoll ist nicht lesbar, bereits Verständigte wären nicht erkennbar (${e instanceof Error ? e.message : String(e)}). Bitte später erneut versuchen.`);
       setRun({ total: 0, done: 0 });
       setMode('select');
       return;
@@ -149,7 +172,7 @@ export const BulkNotifyPanel: React.FC<IBulkNotifyPanelProps> = props => {
         await mailService.send({ to: it.draft.to, cc: it.draft.cc, subject: it.draft.subject, html: it.draft.html });
         setStatus(prev => ({ ...prev, [it.id]: { s: 'sent' } }));
         setSelected(prev => ({ ...prev, [it.id]: false }));
-        await props.onLogged(it.record, 'graph', it.draft.subject, it.draft.to)
+        await props.onLogged(it, 'graph', it.draft.subject, it.draft.to)
           .catch((le: unknown) => setLogError(`Versand ok, aber nicht im Versandprotokoll vermerkt: ${le instanceof Error ? le.message : String(le)}`));
       } catch (e) {
         const err = e instanceof MailError ? e : new MailError(e instanceof Error ? e.message : String(e), 'failed', 0);
@@ -178,7 +201,7 @@ export const BulkNotifyPanel: React.FC<IBulkNotifyPanelProps> = props => {
   /** Nach dem Senden in Outlook: im Protokoll vermerken und zum nächsten. */
   const markSent = (it: IItem): void => {
     setLogError('');
-    props.onLogged(it.record, 'outlook', it.draft.subject, it.draft.to).then(
+    props.onLogged(it, 'outlook', it.draft.subject, it.draft.to).then(
       () => {
         setStatus(prev => ({ ...prev, [it.id]: { s: 'marked' } }));
         setStepNote('');
@@ -224,7 +247,7 @@ export const BulkNotifyPanel: React.FC<IBulkNotifyPanelProps> = props => {
     if (mode === 'steps') {
       return (
         <div className={styles.bulkFooter}>
-          <span className={styles.bulkStepInfo}>Environment {formatNumber(Math.min(step + 1, stepItems.length))} von {formatNumber(stepItems.length)}{current ? `: ${current.name}` : ''}</span>
+          <span className={styles.bulkStepInfo}>{itemLabel} {formatNumber(Math.min(step + 1, stepItems.length))} von {formatNumber(stepItems.length)}{current ? `: ${current.name}` : ''}</span>
           <PrimaryButton text="In Outlook öffnen" iconProps={{ iconName: 'Mail' }} disabled={!current} onClick={() => current && openInOutlook(current)} />
           <DefaultButton text="Als versendet markieren" iconProps={{ iconName: 'CheckMark' }} disabled={!current} onClick={() => current && markSent(current)} />
           <DefaultButton text="Zurück" iconProps={{ iconName: 'ChevronLeft' }} disabled={step === 0} onClick={() => { setStep(step - 1); setStepNote(''); }} />
@@ -268,7 +291,7 @@ export const BulkNotifyPanel: React.FC<IBulkNotifyPanelProps> = props => {
       isOpen={true}
       type={PanelType.custom}
       customWidth="1040px"
-      headerText="Alle gefilterten Environments verständigen"
+      headerText={props.headerText || 'Alle gefilterten Environments verständigen'}
       isBlocking={true}
       isLightDismiss={false}
       onDismiss={(ev?: React.SyntheticEvent<HTMLElement>) => { if (busy) { ev && ev.preventDefault && ev.preventDefault(); return; } props.onDismiss(); }}
@@ -278,7 +301,7 @@ export const BulkNotifyPanel: React.FC<IBulkNotifyPanelProps> = props => {
     >
       <div className={styles.bulk} style={props.themeVars}>
         <p className={styles.bulkIntro}>
-          Jedes Environment bekommt eine <b>eigene E-Mail</b> an seine Maker – mit denselben Inhalten wie die Einzelmail.
+          {props.intro || <>Jedes Environment bekommt eine <b>eigene E-Mail</b> an seine Maker – mit denselben Inhalten wie die Einzelmail.</>}
           {mailService ? ' Automatisch gesendet wird aus deinem Postfach (Gesendete Elemente); Antworten kommen zu dir.' : ''}
           {settings.cc ? ` CC: ${settings.cc}.` : ''}
         </p>
@@ -298,7 +321,7 @@ export const BulkNotifyPanel: React.FC<IBulkNotifyPanelProps> = props => {
         {mode === 'confirm' && (
           <MessageBar messageBarType={MessageBarType.warning} isMultiline={true}>
             Es werden jetzt <b>{formatNumber(chosen.length)} E-Mails</b> an {formatNumber(Object.keys(recipientCount).length)} Empfänger aus deinem Postfach gesendet –
-            eine pro Environment, im Abstand von etwa {Math.round(MAIL_TIMING.intervalMs / 1000)} Sekunden (Exchange-Limit).
+            eine pro {itemLabel}, im Abstand von etwa {Math.round(MAIL_TIMING.intervalMs / 1000)} Sekunden (Exchange-Limit).
             Dauer ca. {formatNumber(Math.max(1, Math.ceil(chosen.length * MAIL_TIMING.intervalMs / 60000)))} Min.
             {alreadyChosen > 0 && <><br /><b>Achtung: {formatNumber(alreadyChosen)} davon wurden bereits verständigt</b> und werden erneut angeschrieben.</>}
           </MessageBar>
@@ -330,7 +353,7 @@ export const BulkNotifyPanel: React.FC<IBulkNotifyPanelProps> = props => {
             )}
             <table className={styles.bulkTable}>
               <thead>
-                <tr><th aria-label="Auswahl" /><th>Environment</th><th>Empfänger</th><th>Status</th></tr>
+                <tr><th aria-label="Auswahl" /><th>{itemLabel}</th><th>Empfänger</th><th>Status</th></tr>
               </thead>
               <tbody>
                 {items.map(it => (
@@ -347,7 +370,7 @@ export const BulkNotifyPanel: React.FC<IBulkNotifyPanelProps> = props => {
                         onChange={(_e, v) => setSelected(prev => ({ ...prev, [it.id]: !!v }))}
                       />
                     </td>
-                    <td className={styles.bulkName}>{it.name}</td>
+                    <td className={styles.bulkName}>{it.name}{it.detail && <div className={styles.bulkMuted}>{it.detail}</div>}</td>
                     <td title={it.draft.to.join('; ')}>{formatNumber(it.draft.to.length)}</td>
                     <td title={status[it.id] && status[it.id].error ? status[it.id].error : undefined}>
                       {statusCell(it)}
@@ -370,7 +393,7 @@ export const BulkNotifyPanel: React.FC<IBulkNotifyPanelProps> = props => {
                   srcDoc={`<!DOCTYPE html><html><head><meta charset="utf-8"></head><body style="margin:0;padding:12px;background:#ffffff;">${shown.draft.html}</body></html>`}
                 />
               </>
-            ) : <div className={styles.bulkMuted}>Kein Environment gewählt.</div>}
+            ) : <div className={styles.bulkMuted}>Kein Eintrag gewählt.</div>}
           </div>
         </div>
       </div>

@@ -9,6 +9,7 @@ import {
 } from '../models/mailTemplates';
 import { buildDevEnvMail, INotifySettings } from '../models/notification';
 import { buildUsageMail, USAGE_TYPES } from '../models/usageMail';
+import { buildOwnerIssueMail } from '../models/ownerMail';
 import { DEV_FIELDS, RECOMMENDATION } from '../models/devEnvironments';
 
 /**
@@ -107,6 +108,18 @@ export const TemplateEditor: React.FC<ITemplateEditorProps> = props => {
     if (kind === 'devenv') {
       return buildDevEnvMail(SAMPLE_DEV, s, new Date(), props.accent);
     }
+    if (kind === 'connerror') {
+      return buildOwnerIssueMail('connerror', { key: 'max', name: 'Max Muster', email: 'max.muster@contoso.com', items: [
+        { name: 'max.muster@contoso.com', detail: 'Office 365 Outlook', environment: 'Contoso (default)', openUrl: 'https://make.powerapps.com/' },
+        { name: 'SharePoint', detail: 'SharePoint', environment: 'Contoso Produktion', openUrl: 'https://make.powerapps.com/' }
+      ] }, s, new Date(), props.accent);
+    }
+    if (kind === 'flowsuspended') {
+      return buildOwnerIssueMail('flowsuspended', { key: 'max', name: 'Max Muster', email: 'max.muster@contoso.com', items: [
+        { name: 'Rechnungseingang verarbeiten', detail: 'DLP-Verstoß', environment: 'Contoso Produktion', openUrl: 'https://make.powerautomate.com/' },
+        { name: 'Täglicher Bericht', detail: '14 Tage dauerhaft fehlgeschlagen', environment: 'Contoso (default)', openUrl: 'https://make.powerautomate.com/' }
+      ] }, s, new Date(), props.accent);
+    }
     const type = scope ? USAGE_TYPES[scope] : USAGE_TYPES.admin_app;
     return buildUsageMail({
       logicalName: scope || 'admin_app',
@@ -129,21 +142,16 @@ export const TemplateEditor: React.FC<ITemplateEditorProps> = props => {
   return (
     <div className={styles.setCard}>
       <div className={styles.setCardTitle}>Vorlagen</div>
-      <div className={styles.ccSegments} role="group" aria-label="Vorlage">
-        {(['usage', 'devenv'] as TemplateKey[]).map(k => (
-          <button
-            key={k}
-            type="button"
-            className={`${styles.ccSegment} ${kind === k ? styles.ccSegmentActive : ''}`}
-            aria-pressed={kind === k}
-            onClick={() => { setKind(k); setScope(''); }}
-          >
-            {TEMPLATE_INFO[k].title}
-            {(isCustomized(k, props.templates) || (k === 'usage' && Object.keys(props.templates).some(x => /^usage:/.test(x) && isCustomized(x, props.templates))))
-              && <span className={styles.ccSegmentCount}>angepasst</span>}
-          </button>
-        ))}
-      </div>
+      <Dropdown
+        label="Vorlage"
+        data-tpl-kind="1"
+        options={(['usage', 'devenv', 'connerror', 'flowsuspended'] as TemplateKey[]).map(k => ({
+          key: k,
+          text: TEMPLATE_INFO[k].title + ((isCustomized(k, props.templates) || (k === 'usage' && Object.keys(props.templates).some(x => /^usage:/.test(x) && isCustomized(x, props.templates)))) ? ' – angepasst' : '')
+        }))}
+        selectedKey={kind}
+        onChange={(_e, o) => { if (o) { setKind(o.key as TemplateKey); setScope(''); } }}
+      />
       <div className={styles.setRowDesc}>{info.description}</div>
       {kind === 'usage' && (
         <Dropdown

@@ -160,7 +160,9 @@ const App: React.FC = () => {
     showMyRoles: true,
     mailTemplates: {} as IMailTemplateOverrides,
     // ?design=oebb (Vorlage) – sonst Standard
-    design: ((m: RegExpExecArray | null) => (m ? applyPreset(DEFAULT_DESIGN, m[1]) : normalizeDesign(undefined)))(/[?&]design=([a-zA-Z]+)/.exec(window.location.search)) as IDesignSettings
+    // Akkordeon-Navigation in der Vorschau nur mit ?akkordeon=1 (die Tests klicken Einträge aller Gruppen direkt an)
+    design: { ...((m: RegExpExecArray | null) => (m ? applyPreset(DEFAULT_DESIGN, m[1]) : normalizeDesign(undefined)))(/[?&]design=([a-zA-Z]+)/.exec(window.location.search)),
+      navAccordion: /[?&]akkordeon=1/.test(window.location.search) } as IDesignSettings
   });
   // Test-Zugriff: Design von außen setzen (Screenshots, Tests)
   (window as unknown as { __coeSetDesign?: (d: Partial<IDesignSettings>) => void }).__coeSetDesign = d => setP(prev => ({ ...prev, design: normalizeDesign({ ...prev.design, ...d }) }));

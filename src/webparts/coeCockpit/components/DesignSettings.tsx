@@ -70,7 +70,7 @@ const FIELD_LABELS: { [k: string]: string } = {
   headerPattern: 'Motiv', motifStrength: 'Motiv-Stärke', headerImage: 'Kopfbild', headerOverlay: 'Abdunkeln', headerSize: 'Kopfhöhe',
   accentLine: 'Signallinie', logo: 'Logo', logoUrl: 'Logo', logoSize: 'Logogröße', logoPlate: 'Logo-Fläche', greeting: 'Begrüßung',
   navStyle: 'Seitenleiste', workspace: 'Arbeitsfläche', statusStyle: 'Statusfarben', zebra: 'Zebrastreifen', kpiLayout: 'Kennzahlen',
-  overviewHero: 'Übersicht', navHints: 'Hinweis-Punkte', navCollapsible: 'Einklappbare Seitenleiste', pageBackground: 'Seitenhintergrund',
+  overviewHero: 'Übersicht', navHints: 'Hinweis-Punkte', navCollapsible: 'Einklappbare Seitenleiste', navAccordion: 'Akkordeon-Navigation', pageBackground: 'Seitenhintergrund',
   pageColor: 'Grundfarbe', pagePattern: 'Muster', pageImage: 'Hintergrundbild', pageOverlay: 'Abdunkeln', cardStyle: 'Karten', corners: 'Ecken',
   font: 'Schrift'
 };
@@ -1161,6 +1161,8 @@ export const DesignSettings: React.FC<IDesignSettingsProps> = props => {
         <div className={styles.dsToggles}>
           <ToggleRow label="Seitenleiste einklappbar" description="Jede Person kann die Navigation auf Symbole verkleinern." checked={d.navCollapsible}
             onChange={c => set({ navCollapsible: c })} />
+          <ToggleRow label="Nur aktive Gruppe offen (Akkordeon)" description="Beim Seitenwechsel schließen sich die anderen Gruppen; per Klick auf eine Gruppe lässt sie sich zum Durchsehen öffnen." checked={d.navAccordion}
+            onChange={c => set({ navAccordion: c })} />
           <ToggleRow label="Hinweis-Punkte bei Handlungsbedarf" description="Kleine Statusformen neben den Zahlen in der Navigation." checked={d.navHints}
             onChange={c => set({ navHints: c })} />
         </div>
