@@ -69,6 +69,8 @@ export interface IConnRow extends IConnVerdict {
   coeEnvId?: string;
   createdBy: string;
   createdByUpn: string;
+  /** Mail-Adresse laut Microsoft (kann vom Anmeldenamen abweichen; fehlt bei älteren Prüfergebnissen) */
+  createdByMail?: string;
   /** ISO-Zeitpunkte laut Microsoft (leer = unbekannt) */
   created: string;
   modified: string;
@@ -715,6 +717,7 @@ function toRow(env: IConnEnvRef, c: IRawConnection): IConnRow {
     coeEnvId: env.coeId,
     createdBy: String(by.displayName || by.email || by.userPrincipalName || ''),
     createdByUpn: String(by.userPrincipalName || by.email || ''),
+    createdByMail: String(by.email || ''),
     created: String(p.createdTime || ''),
     modified: String(p.lastModifiedTime || ''),
     state: err ? 'Error' : String((statuses[0] && statuses[0].status) || ''),

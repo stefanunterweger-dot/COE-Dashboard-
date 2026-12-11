@@ -1,7 +1,6 @@
 import { DataverseService } from '../services/DataverseService';
 import { IRecord } from './ITableConfig';
-import { inBatches } from './devEnvironments';
-import { msAppsFilter } from './msApps';
+import { inBatches, IStopToken } from './devEnvironments';
 import { usageCutoff } from './solutionCleanup';
 import { loadStorage } from './storage';
 import { displayValue } from '../utils/format';
@@ -13,7 +12,7 @@ import { displayValue } from '../utils/format';
  * Achtung: Ein Environment mit Dataverse kann eigene Tabellen und Daten enthalten, die das CoE nicht zählt – deshalb wird der
  * Dataverse-Speicher mit angezeigt.
  */
-export type EmptyState = 'candidate' | 'young' | 'active';
+export type EmptyState = 'candidate' | 'young' | 'active' | 'unknownActivity';
 
 export interface IEmptyEnv {
   /** CoE-ID (admin_environmentid, klein) */
@@ -47,7 +46,8 @@ export interface IEmptyEnvData {
 export const EMPTY_STATE_LABEL: { [s in EmptyState]: string } = {
   candidate: 'Leer und inaktiv',
   young: 'Leer, aber jung',
-  active: 'Leer, aber aktiv'
+  active: 'Leer, aber aktiv',
+  unknownActivity: 'Leer, Aktivität unbekannt'
 };
 
 const SOURCES: { label: string; table: string; envField: string; filter: string }[] = [
@@ -60,8 +60,12 @@ const SOURCES: { label: string; table: string; envField: string; filter: string 
 
 const MAX_ENVS = 5000;
 
-export async function loadEmptyEnvironments(service: DataverseService, inactiveMonths: number, hideMicrosoftApps: boolean,
-  onProgress?: (text: string) => void): Promise<IEmptyEnvData> {
+/**
+ * Alle Apps zählen – auch Microsoft-Standard-Apps und Apps von SYSTEM (die Einstellung „Microsoft-Standard-Apps ausblenden“ gilt hier
+ * bewusst nicht): ein Environment mit Dynamics-Apps ist nicht leer.
+ */
+export async function loadEmptyEnvironments(service: DataverseService, inactiveMonths: number,
+  onProgress?: (text: string) => void, stop?: IStopToken): Promise<IEmptyEnvData> {
   const warnings: string[] = [];
   onProgress && onProgress('Environments laden …');
   const envRes = await service.getRecords({
@@ -87,7 +91,7 @@ export async function loadEmptyEnvironments(service: DataverseService, inactiveM
     const s = SOURCES[i];
     onProgress && onProgress(`${s.label} je Environment zählen (${open.length} Environments) …`);
     const hit: { [id: string]: boolean } = {};
-    const filter = s.table === 'admin_app' && hideMicrosoftApps ? `(${s.filter}) and ${msAppsFilter()}` : s.filter;
+    const filter = s.filter;
     let failed = '';
     await inBatches(open, async ids => {
       try {
@@ -97,7 +101,10 @@ export async function loadEmptyEnvironments(service: DataverseService, inactiveM
         ids.forEach(id => { unknown[id] = true; });
         failed = failed || (e instanceof Error ? e.message : String(e));
       }
-    });
+    }, stop);
+    if (stop && stop.stopped) {
+      throw new Error('Abgebrochen');
+    }
     if (failed) {
       warnings.push(`${s.label} konnten nicht für alle Environments gezählt werden (${failed}) – betroffene Environments sind nicht in der Liste.`);
     }
@@ -109,7 +116,12 @@ export async function loadEmptyEnvironments(service: DataverseService, inactiveM
     onProgress && onProgress('Dataverse-Speicher lesen …');
     try {
       const st = await loadStorage(service, undefined);
-      st.envs.forEach(e => { storage[e.id] = (e.db || 0) + (e.file || 0) + (e.log || 0); });
+      // nur Environments mit Kapazitäts-Eintrag im CoE – ohne Eintrag ist der Speicher unbekannt, nicht 0
+      if (!st.envTruncated) {
+        st.envs.forEach(e => { if (e.hasCapacity) { storage[e.id] = (e.db || 0) + (e.file || 0) + (e.log || 0); } });
+      } else {
+        warnings.push('Dataverse-Speicher: zu viele Kapazitäts-Einträge im CoE – Speicher wird nicht angezeigt.');
+      }
       if (st.envProblem) {
         warnings.push(`Dataverse-Speicher nicht vollständig lesbar (${st.envProblem}).`);
       }
@@ -124,7 +136,8 @@ export async function loadEmptyEnvironments(service: DataverseService, inactiveM
     const id = raw(r, 'admin_environmentid').toLowerCase();
     const created = raw(r, 'admin_environmentcreatedon');
     const last = raw(r, 'admin_environmentlastactivityon');
-    const state: EmptyState = created && created > cutoff ? 'young' : last && last > cutoff ? 'active' : 'candidate';
+    // ohne bekannte letzte Aktivität keine Aussage „inaktiv“ (Spalte fehlt in älteren CoE-Versionen oder ist leer)
+    const state: EmptyState = created && created > cutoff ? 'young' : !last ? 'unknownActivity' : last > cutoff ? 'active' : 'candidate';
     return {
       id,
       envId: raw(r, 'admin_environmentname'),
@@ -137,6 +150,10 @@ export async function loadEmptyEnvironments(service: DataverseService, inactiveM
       state
     };
   });
+  if (all.length && !all.some(r => !!raw(r, 'admin_environmentlastactivityon'))) {
+    warnings.push('Die letzte Aktivität der Environments ist im CoE nicht gefüllt (Spalte „Environment Last Activity On“ fehlt oder wird nicht synchronisiert) – '
+      + 'deshalb kann kein leeres Environment als „inaktiv“ eingestuft werden.');
+  }
   return {
     items, checked: relevant.length, excluded, unknown: Object.keys(unknown).length,
     warnings: envRes.warnings.concat(warnings), loadedAt: new Date(), truncated: envRes.truncated

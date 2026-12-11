@@ -117,6 +117,10 @@ export interface ITrendSeries {
   /** CSS-Farbe, z. B. var(--coe-series-1) */
   color: string;
   values: number[];
+  /** Erster Index mit echtem Wert – davor wird nichts gezeichnet (Reihe beginnt später) */
+  from?: number;
+  /** Je Index: Wert nicht gemessen, sondern vom Vortag fortgeschrieben (Tooltip-Hinweis) */
+  carried?: boolean[];
 }
 
 export const TrendChart: React.FC<{
@@ -144,12 +148,13 @@ export const TrendChart: React.FC<{
   const innerW = Math.max(10, width - pad.left - pad.right);
   const innerH = height - pad.top - pad.bottom;
   const n = labels.length;
-  const max = Math.max(1, ...series.map(s => Math.max(...s.values)));
+  const fromOf = (s: ITrendSeries): number => Math.max(0, Math.min(s.from || 0, s.values.length - 1));
+  const max = Math.max(1, ...series.map(s => Math.max(...s.values.slice(fromOf(s)))));
   const ticks = niceTicks(max);
   const top = ticks[ticks.length - 1];
   const x = (i: number): number => pad.left + (n <= 1 ? 0 : (i * innerW) / (n - 1));
   const y = (v: number): number => pad.top + innerH - (v / top) * innerH;
-  const path = (vals: number[]): string => vals.map((v, i) => `${i === 0 ? 'M' : 'L'}${x(i).toFixed(1)},${y(v).toFixed(1)}`).join(' ');
+  const path = (vals: number[], start: number = 0): string => vals.map((v, i) => `${i === 0 ? 'M' : 'L'}${x(i + start).toFixed(1)},${y(v).toFixed(1)}`).join(' ');
   const partial = !!partialLast && n > 2;
   const solidEnd = partial ? n - 2 : n - 1;
 
@@ -212,8 +217,8 @@ export const TrendChart: React.FC<{
         })}
         {series.map(s => (
           <g key={s.key}>
-            {areas && <path d={`${path(s.values.slice(0, solidEnd + 1))} L${x(solidEnd)},${y(0)} L${x(0)},${y(0)} Z`} fill={s.color} className={styles.chartArea} />}
-            <path d={path(s.values.slice(0, solidEnd + 1))} stroke={s.color} className={styles.chartLine} />
+            {areas && <path d={`${path(s.values.slice(fromOf(s), solidEnd + 1), fromOf(s))} L${x(solidEnd)},${y(0)} L${x(fromOf(s))},${y(0)} Z`} fill={s.color} className={styles.chartArea} />}
+            <path d={path(s.values.slice(fromOf(s), solidEnd + 1), fromOf(s))} stroke={s.color} className={styles.chartLine} />
             {partial
               ? (
                 <>
@@ -228,7 +233,7 @@ export const TrendChart: React.FC<{
         {hover !== undefined && (
           <g pointerEvents="none">
             <line x1={x(hover)} x2={x(hover)} y1={pad.top} y2={pad.top + innerH} className={styles.chartCrosshair} />
-            {series.map(s => (partial && hover === n - 1
+            {series.filter(s => hover >= fromOf(s)).map(s => (partial && hover === n - 1
               ? <circle key={s.key} cx={x(hover)} cy={y(s.values[hover])} r={4.5} stroke={s.color} className={styles.chartDotHollow} />
               : <circle key={s.key} cx={x(hover)} cy={y(s.values[hover])} r={4.5} fill={s.color} className={styles.chartDot} />))}
           </g>
@@ -241,10 +246,10 @@ export const TrendChart: React.FC<{
       {hover !== undefined && (
         <div className={styles.chartTip} style={{ left: tipLeft, top: 8 }} role="status">
           <div className={styles.chartTipTitle}>{longLabels[hover]}</div>
-          {series.slice().sort((a, b) => (b.values[hover] || 0) - (a.values[hover] || 0)).map(s => (
+          {series.filter(s => hover >= fromOf(s)).sort((a, b) => (b.values[hover] || 0) - (a.values[hover] || 0)).map(s => (
             <div key={s.key} className={styles.chartTipRow}>
               <span className={styles.legendKey} style={{ background: s.color }} />
-              <span>{s.label}</span>
+              <span>{s.label}{s.carried && s.carried[hover] ? ' (kein Wert, letzter Stand)' : ''}</span>
               <strong>{formatNumber(s.values[hover])}</strong>
             </div>
           ))}

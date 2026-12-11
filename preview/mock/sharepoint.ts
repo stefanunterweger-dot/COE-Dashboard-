@@ -402,6 +402,9 @@ function handle(method: 'GET' | 'POST', url: string, body: string | undefined, h
   if (!list.exists) {
     return notFound('Die Liste');
   }
+  if (method === 'GET' && /\/fields\?/.test(u)) {
+    return respond(200, { value: ['Title', 'ID', 'Created', 'Modified'].concat(list.fields).map(f => ({ InternalName: f })) });
+  }
   if (method === 'POST' && /\/fields\/CreateFieldAsXml$/.test(u)) {
     const xml = (json() as { parameters: { SchemaXml: string } }).parameters.SchemaXml;
     list.fields.push((/Name="([^"]+)"/.exec(xml) || [])[1] || '');

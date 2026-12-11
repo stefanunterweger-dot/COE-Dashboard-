@@ -2090,7 +2090,6 @@ const CoeCockpit: React.FC<ICoeCockpitProps> = props => {
               service={service}
               reloadKey={String(reloadTick)}
               inactiveMonths={inactiveMonths}
-              hideMicrosoftApps={props.hideMicrosoftApps !== false}
               onOpen={(logical, id) => openRelated(logical, id)}
               onBack={() => setSubView('')}
             />

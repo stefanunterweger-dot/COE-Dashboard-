@@ -340,10 +340,13 @@ export const ConnectionsView: React.FC<IConnectionsViewProps> = props => {
   const count = (s: ConnUsage): number => rows.filter(r => r.status === s).length;
   const errors = rows.filter(isError).length;
   const visibleErrors = visible.filter(isError);
-  // Abgeschlossener Prüflauf über alle Environments (jedes geprüft oder mit Fehler „nicht prüfbar“, keiner mehr offen):
-  // Anzahl fehlerhafter Verbindungen melden. Abgebrochene Läufe zählen nicht.
-  const fullScan = scope === ALL && targets.length > 0 && shownScans.length > 0 && !busy
-    && targets.every(e => !!scans[e.envId] || !!envErrors[e.envId]);
+  // Abgeschlossener Prüflauf über alle Environments in dieser Sitzung: jedes frisch geprüft (kein älteres Ergebnis aus dem
+  // Zwischenspeicher, kein abgebrochener Lauf); höchstens wenige (2 %, mind. 1) „nicht prüfbar“ – sonst wäre die Zahl nur eine
+  // Untergrenze. Dann die Anzahl fehlerhafter Verbindungen für den Verlauf melden.
+  const unscannable = targets.filter(e => !scans[e.envId] && !!envErrors[e.envId]).length;
+  const fullScan = scope === ALL && targets.length > 0 && shownScans.length > 0 && !busy && !connScopePaused(scope)
+    && targets.every(e => (!!scans[e.envId] && scanIsFresh(scans[e.envId])) || (!scans[e.envId] && !!envErrors[e.envId]))
+    && unscannable <= Math.max(1, Math.floor(targets.length * 0.02));
   React.useEffect(() => {
     if (fullScan && props.onFullScan) {
       props.onFullScan(errors);

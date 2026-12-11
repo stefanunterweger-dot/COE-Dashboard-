@@ -134,7 +134,12 @@ export function flattenResources(list: IResource[]): IResource[] {
   const out: IResource[] = [];
   (list || []).forEach(r => {
     if (r && Array.isArray(r.resources)) {
-      r.resources.forEach(x => { if (x) { out.push(x); } });
+      // Felder der übergeordneten Zeile (z. B. Environment) erben, wenn die Unterzeile sie nicht hat
+      r.resources.forEach(x => {
+        if (x) {
+          out.push({ environmentId: r.environmentId, resourceId: r.resourceId, metadata: r.metadata, unit: r.unit, ...x });
+        }
+      });
     } else if (r) {
       out.push(r);
     }

@@ -86,16 +86,19 @@ export const KpiHistoryCard: React.FC<IKpiHistoryCardProps> = props => {
   const snaps = data ? data.snapshots.filter(s => s.day >= from) : [];
   const scale = (v: number): number => (g.scale ? Math.round(v * g.scale * 10) / 10 : v);
   const fmt = (v: number): string => `${formatNumber(scale(v))}${g.unit ? ` ${g.unit}` : ''}`;
-  // Reihen mit mindestens einem Wert; Lücken (Wert an einem Tag nicht erfasst) mit dem letzten bekannten Wert füllen
+  // Reihen mit mindestens einem Wert. Die Linie beginnt am ersten gemessenen Tag (davor nichts erfinden); spätere Lücken
+  // (Wert an einem Tag nicht erfasst) zeigen den letzten bekannten Wert, im Tooltip als „kein Wert“ gekennzeichnet.
   const available = g.series.map(s => {
     const raw = snaps.map(x => x.values[s.field]);
     const known = raw.filter((v): v is number => v !== undefined);
     if (!known.length) {
       return undefined;
     }
+    const from = raw.findIndex(v => v !== undefined);
     let last = known[0];
     const values = raw.map(v => { if (v !== undefined) { last = v; } return last; });
-    return { ...s, values, first: known[0], current: known[known.length - 1], gaps: known.length < raw.length };
+    const carried = raw.map((v, i) => v === undefined && i > from);
+    return { ...s, values, from, carried, first: known[0], firstDay: snaps[from].day, current: known[known.length - 1], gaps: carried.some(c => c) };
   }).filter((s): s is NonNullable<typeof s> => !!s);
   const shown = available.filter(s => !hidden[s.field]);
   const colorOf = (f: KpiField): string => `var(--coe-series-${g.series.map(s => s.field).indexOf(f) + 1})`;
@@ -139,7 +142,7 @@ export const KpiHistoryCard: React.FC<IKpiHistoryCardProps> = props => {
                 const good = delta === 0 ? undefined : (delta < 0) === g.lowerIsBetter;
                 return (
                   <button key={s.field} type="button" className={`${styles.trendChip} ${on ? styles.trendChipOn : ''}`} aria-pressed={on} data-kpi-series={s.field}
-                    title={on && shown.length === 1 ? 'Mindestens eine Reihe bleibt eingeblendet' : `${s.label}${s.gaps ? ' – einzelne Tage ohne Wert (letzter Wert fortgeschrieben)' : ''}`}
+                    title={on && shown.length === 1 ? 'Mindestens eine Reihe bleibt eingeblendet' : `${s.label}${s.firstDay !== snaps[0].day ? ` – erfasst ab ${dm(s.firstDay)}, Veränderung seit diesem Tag` : ''}${s.gaps ? ' – einzelne Tage ohne Wert (letzter Wert fortgeschrieben)' : ''}`}
                     onClick={() => { if (!(on && shown.length === 1)) { setHidden(h => ({ ...h, [s.field]: on })); } }}>
                     <span className={`${styles.legendKey} ${on ? '' : styles.trendKeyOff}`} style={on ? { background: colorOf(s.field) } : undefined} />
                     {s.label}
@@ -164,7 +167,7 @@ export const KpiHistoryCard: React.FC<IKpiHistoryCardProps> = props => {
                   labels={snaps.map(s => dm(s.day))}
                   subLabels={snaps.map(s => s.day.slice(0, 4))}
                   longLabels={snaps.map(s => `${s.day.slice(8, 10)}.${s.day.slice(5, 7)}.${s.day.slice(0, 4)}`)}
-                  series={shown.map(s => ({ key: s.field, label: s.label, color: colorOf(s.field), values: s.values.map(scale) }))}
+                  series={shown.map(s => ({ key: s.field, label: s.label, color: colorOf(s.field), values: s.values.map(scale), from: s.from, carried: s.carried }))}
                 />
               )
               : <div className={styles.muted}><Icon iconName="Info" /> Erst eine Momentaufnahme ({dm(snaps[0].day)}) – ab dem nächsten Tag entsteht eine Linie.</div>}

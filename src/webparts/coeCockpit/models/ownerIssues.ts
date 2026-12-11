@@ -4,7 +4,7 @@ import { IConnRow } from './connections';
 import { inBatches, mailAddress } from './devEnvironments';
 import { IOwnerGroup, groupByOwner } from './ownerMail';
 import { SUSPENSION_FIELD, suspensionLabel } from './flowSuspension';
-import { displayValue } from '../utils/format';
+import { displayValue, isMailAddress } from '../utils/format';
 
 /**
  * Daten für die Sammel-Mails je Besitzer:
@@ -19,7 +19,8 @@ export function connectionsUrl(envId: string): string {
 
 export function connErrorGroups(rows: IConnRow[], connectorLabel: (c: string) => string): IOwnerGroup[] {
   return groupByOwner(rows,
-    r => ({ name: r.createdBy || r.createdByUpn || 'Unbekannt', email: r.createdByUpn || '' }),
+    // echte Mail-Adresse vor dem Anmeldenamen (UPN und Mail können sich unterscheiden; Gast-UPNs mit #EXT# sind nicht zustellbar)
+    r => ({ name: r.createdBy || r.createdByUpn || 'Unbekannt', email: [r.createdByMail || '', r.createdByUpn || ''].map(x => x.trim()).filter(x => isMailAddress(x) && !/#ext#/i.test(x))[0] || '' }),
     r => ({
       name: r.displayName || r.name,
       detail: connectorLabel(r.connector) + (r.stateText ? ` – ${r.stateText.length > 120 ? `${r.stateText.slice(0, 117)}…` : r.stateText}` : ''),

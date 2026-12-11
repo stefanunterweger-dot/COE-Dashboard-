@@ -18,7 +18,7 @@ import { StatusKind, StatusShape } from './StatusShape';
 import { KpiHistoryCard } from './KpiHistoryCard';
 import { KpiHistoryError, KpiHistoryService } from '../services/KpiHistoryService';
 import { PowerPlatformApiService } from '../services/PowerPlatformApiService';
-import { countValues, recordKpiSnapshot } from '../models/kpiSnapshot';
+import { kpiCountDefs, recordKpiSnapshot } from '../models/kpiSnapshot';
 
 export interface IOverviewProps {
   service: DataverseService;
@@ -99,6 +99,17 @@ export const QUICK_FILTERS: { [k: string]: { odata: string; columns: { [field: s
   orphanFlows: { odata: "cr5d5_flowisorphaned eq 'Yes'", columns: { cr5d5_flowisorphaned: { values: YES } } },
   suspended: { odata: "admin_flowstate eq 'Suspended'", columns: { admin_flowstate: { values: [translateValue('admin_flowstate', 'Suspended')] } } }
 };
+
+/** Filter für „Handlungsbedarf“ (Übersicht und tägliche Momentaufnahme des Verlaufs). */
+function govFilters(): { orphanApps: string; orphanFlows: string; suspended: string; unused: string; guests: string } {
+  return {
+    orphanApps: QUICK_FILTERS.orphanApps.odata,
+    orphanFlows: QUICK_FILTERS.orphanFlows.odata,
+    suspended: QUICK_FILTERS.suspended.odata,
+    unused: `(admin_applastlaunchedon lt ${daysAgoIso(90)} or admin_applastlaunchedon eq null)`,
+    guests: 'admin_userisguest eq true'
+  };
+}
 
 /** Spaltenfilter zu einem OData-Filter (z. B. Abweichung einer Kennzahl) – undefined, wenn keiner der bekannten Filter passt. */
 export function quickFilterFor(odata: string | undefined): { [field: string]: IColumnFilter } | undefined {
@@ -300,12 +311,13 @@ export const OverviewView: React.FC<IOverviewProps> = props => {
     if (T.connectors) { guard(setTopConnectors, topRecords(service, T.connectors, 'admin_numapps', 8, ['admin_numapps', 'admin_numflows'])); } else { setTopConnectors({ status: 'error' }); }
     if (T.makers) { guard(setTopMakers, topRecords(service, T.makers, 'admin_numberofapps', 8, ['admin_numberofapps', 'admin_numberofflows'])); } else { setTopMakers({ status: 'error' }); }
     // Handlungsbedarf
+    const g = govFilters();
     const govQueries: { [k: string]: [ITableConfig | undefined, string] } = {
-      orphanApps: [T.apps, QUICK_FILTERS.orphanApps.odata],
-      orphanFlows: [T.flows, QUICK_FILTERS.orphanFlows.odata],
-      suspended: [T.flows, QUICK_FILTERS.suspended.odata],
-      unused: [T.apps, `(admin_applastlaunchedon lt ${daysAgoIso(90)} or admin_applastlaunchedon eq null)`],
-      guests: [T.makers, 'admin_userisguest eq true']
+      orphanApps: [T.apps, g.orphanApps],
+      orphanFlows: [T.flows, g.orphanFlows],
+      suspended: [T.flows, g.suspended],
+      unused: [T.apps, g.unused],
+      guests: [T.makers, g.guests]
     };
     Object.keys(govQueries).forEach(k => {
       const [t, f] = govQueries[k];
@@ -330,7 +342,7 @@ export const OverviewView: React.FC<IOverviewProps> = props => {
     // Tägliche Momentaufnahme für den Verlauf (einmal je Tag; Fehler nur als Hinweis in der Karte)
     const h = props.history;
     if (h) {
-      recordKpiSnapshot(h.service, service, h.ppApi, { ...countValues(counts), ...countValues(gov) }, h.by).then(
+      recordKpiSnapshot(h.service, service, h.ppApi, kpiCountDefs(govFilters()), h.by).then(
         r => { if (r === 'saved') { setHistoryTick(t => t + 1); } },
         // ohne Schreibrechte (Besucher der Website) still – der Verlauf ist trotzdem lesbar
         (e: unknown) => { if (!(e instanceof KpiHistoryError && (e.status === 401 || e.status === 403))) { setHistoryNote(`Heutige Momentaufnahme nicht gespeichert: ${e instanceof Error ? e.message : String(e)}`); } }

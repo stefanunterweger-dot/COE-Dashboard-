@@ -43,14 +43,15 @@ export const UnusedAgentsView: React.FC<IUnusedAgentsViewProps> = props => {
   const loading = !data && !error;
 
   React.useEffect(() => {
-    let cancelled = false;
+    const stop = { stopped: false };
     setError('');
     setData(undefined);
-    loadAgentUsage(props.service, props.ppApi, days, t => { if (!cancelled) { setProgress(t); } }).then(
-      d => { if (!cancelled) { setData(d); setProgress(''); } },
-      (e: unknown) => { if (!cancelled) { setError(e instanceof Error ? e.message : String(e)); setProgress(''); } }
+    loadAgentUsage(props.service, props.ppApi, days, t => { if (!stop.stopped) { setProgress(t); } }, stop).then(
+      d => { if (!stop.stopped) { setData(d); setProgress(''); } },
+      (e: unknown) => { if (!stop.stopped) { setError(e instanceof Error ? e.message : String(e)); setProgress(''); } }
     );
-    return () => { cancelled = true; };
+    // Ansicht verlassen, Zeitraum gewechselt oder neu prüfen: keine weiteren Abfragen des alten Laufs
+    return () => { stop.stopped = true; };
   }, [props.service, props.ppApi, props.reloadKey, days, tick]);
 
   React.useEffect(() => {

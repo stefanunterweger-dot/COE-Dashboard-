@@ -32,6 +32,8 @@ export interface IEnvStorage {
   db: number;
   file: number;
   log: number;
+  /** false = im CoE kein Kapazitäts-Eintrag für dieses Environment (Verbrauch unbekannt, nicht 0) */
+  hasCapacity: boolean;
 }
 
 export interface IStorageData {
@@ -41,6 +43,8 @@ export interface IStorageData {
   tenantProblemKind?: string;
   envs: IEnvStorage[];
   envProblem?: string;
+  /** Kapazitäts-Einträge bei der Höchstzahl abgeschnitten (Summen unvollständig) */
+  envTruncated?: boolean;
   loadedAt: Date;
 }
 
@@ -150,7 +154,7 @@ async function loadNow(service: DataverseService, ppApi: PowerPlatformApiService
         id, name: String(e.admin_displayname || id),
         envId: String(e.admin_environmentname || ''),
         url: /^https:\/\/[a-z0-9.-]+\.dynamics\.com\/?$/i.test(String(e.admin_environmentcdsinstanceurl || '')) ? String(e.admin_environmentcdsinstanceurl).replace(/\/+$/, '') : '',
-        type: String(e['admin_environmentsku@OData.Community.Display.V1.FormattedValue'] || e.admin_environmentsku || ''), db: 0, file: 0, log: 0
+        type: String(e['admin_environmentsku@OData.Community.Display.V1.FormattedValue'] || e.admin_environmentsku || ''), db: 0, file: 0, log: 0, hasCapacity: false
       };
     });
     capRes.records.forEach(r => {
@@ -162,9 +166,11 @@ async function loadNow(service: DataverseService, ppApi: PowerPlatformApiService
       const unit = String(r.admin_capacityunit || 'MB').toUpperCase();
       const value = Number(r.admin_actualconsumption) || 0;
       const mb = unit === 'GB' ? value * 1024 : value;
+      env.hasCapacity = true;
       if (/database|datenbank/.test(type)) { env.db += mb; } else if (/file|datei/.test(type)) { env.file += mb; } else if (/log/.test(type)) { env.log += mb; }
     });
     out.envs = Object.keys(byId).map(k => byId[k]);
+    out.envTruncated = !!capRes.truncated || !!envRes.truncated;
   }).catch((e: unknown) => {
     out.envProblem = `Verbrauch je Environment aus dem CoE nicht lesbar: ${e instanceof Error ? e.message : String(e)}`;
   });

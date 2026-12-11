@@ -1,7 +1,7 @@
 import { DataverseService } from '../services/DataverseService';
 import { PowerPlatformApiService } from '../services/PowerPlatformApiService';
 import { IRecord } from './ITableConfig';
-import { inBatches } from './devEnvironments';
+import { inBatches, IStopToken } from './devEnvironments';
 import { loadAgentCredits } from './copilotCredits';
 import { displayValue } from '../utils/format';
 
@@ -61,7 +61,7 @@ function isoDay(d: Date): string {
 }
 
 export async function loadAgentUsage(service: DataverseService, ppApi: PowerPlatformApiService | undefined, days: number,
-  onProgress?: (text: string) => void): Promise<IAgentUsageData> {
+  onProgress?: (text: string) => void, stop?: IStopToken): Promise<IAgentUsageData> {
   const warnings: string[] = [];
   onProgress && onProgress('Agents laden …');
   const res = await service.getRecords({
@@ -97,20 +97,33 @@ export async function loadAgentUsage(service: DataverseService, ppApi: PowerPlat
   if (usageTable && ids.length) {
     onProgress && onProgress(`Unterhaltungen je Agent zählen (${ids.length} Agents) …`);
     let failed = '';
+    let lastFailed = '';
     await inBatches(ids, async part => {
       const byBot = `(${part.map(id => `${USAGE_BOT} eq ${id}`).join(' or ')})`;
       try {
         const sums = await service.getGroupedCounts(USAGE_TABLE, USAGE_BOT, `${byBot} and admin_date ge ${isoDay(from)}`, 'admin_conversations');
         Object.keys(sums).forEach(k => { conv[k.toLowerCase()] = sums[k]; });
-        const max = await service.getGroupedMax(USAGE_TABLE, USAGE_BOT, `${byBot} and admin_conversations gt 0`, 'admin_date');
-        Object.keys(max).forEach(k => { last[k.toLowerCase()] = max[k]; });
       } catch (e) {
         part.forEach(id => { unknown[id] = true; });
         failed = failed || (e instanceof Error ? e.message : String(e));
+        return;
       }
-    });
+      // letzte Unterhaltung: nur Zusatzinfo – schlägt sie fehl, bleibt die Einstufung trotzdem gültig
+      try {
+        const max = await service.getGroupedMax(USAGE_TABLE, USAGE_BOT, `${byBot} and admin_conversations gt 0`, 'admin_date');
+        Object.keys(max).forEach(k => { last[k.toLowerCase()] = max[k]; });
+      } catch (e) {
+        lastFailed = lastFailed || (e instanceof Error ? e.message : String(e));
+      }
+    }, stop);
+    if (stop && stop.stopped) {
+      throw new Error('Abgebrochen');
+    }
     if (failed) {
       warnings.push(`Nutzung konnte nicht für alle Agents ermittelt werden (${failed}) – diese stehen auf „Nicht prüfbar“.`);
+    }
+    if (lastFailed) {
+      warnings.push(`Letzte Unterhaltung nicht für alle Agents lesbar (${lastFailed}).`);
     }
   }
 
@@ -126,15 +139,22 @@ export async function loadAgentUsage(service: DataverseService, ppApi: PowerPlat
         credits[a.resourceId] = (credits[a.resourceId] || 0) + a.consumed;
         creditsTotal += a.consumed;
       });
-      creditsLoaded = true;
+      creditsLoaded = !c.truncated;
       if (c.truncated) {
-        warnings.push('Copilot Credits je Agent unvollständig (zu viele Einträge).');
+        warnings.push('Copilot Credits je Agent unvollständig (zu viele Einträge) – Werte werden nicht angezeigt.');
       }
     } catch (e) {
       warnings.push(`Copilot Credits je Agent nicht lesbar (${e instanceof Error ? e.message : String(e)}).`);
     }
   }
 
+  // Lassen sich die Credits überhaupt Agents zuordnen? Wenn Verbrauch da ist, aber kein einziger Agent passt, sind die IDs
+  // im CoE anders als in der API – dann „unbekannt“ statt 0 für alle.
+  const matchedAny = bots.some(r => credits[raw(r, 'admin_pvaid').toLowerCase()] !== undefined || (!!raw(r, 'admin_botid') && credits[raw(r, 'admin_botid').toLowerCase()] !== undefined));
+  if (creditsLoaded && creditsTotal > 0 && !matchedAny) {
+    creditsLoaded = false;
+    warnings.push('Copilot Credits ließen sich keinem Agent aus dem CoE zuordnen (andere IDs) – Credits je Agent werden nicht angezeigt.');
+  }
   const fromIso = from.toISOString();
   const rows: IAgentUsageRow[] = bots.map(r => {
     const id = raw(r, 'admin_pvaid').toLowerCase();
