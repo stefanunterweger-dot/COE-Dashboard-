@@ -24,6 +24,7 @@ import { refreshActionTokens, runLoggedAction } from '../services/actionRunner';
 import { PPAPI_RESOURCE } from '../services/PowerPlatformApiService';
 import { checkAdminRole } from '../services/RoleCheckService';
 import { downloadText, formatDate, formatNumber } from '../utils/format';
+import { dayKey } from '../services/KpiHistoryService';
 
 /**
  * „Verbindungen“ (Inventar, live): Verbindungen (Connections) eines oder aller Environments mit Nutzungsprüfung.
@@ -346,7 +347,9 @@ export const ConnectionsView: React.FC<IConnectionsViewProps> = props => {
   const unscannable = targets.filter(e => !scans[e.envId] && !!envErrors[e.envId]).length;
   const fullScan = scope === ALL && targets.length > 0 && shownScans.length > 0 && !busy && !connScopePaused(scope)
     && targets.every(e => (!!scans[e.envId] && scanIsFresh(scans[e.envId])) || (!scans[e.envId] && !!envErrors[e.envId]))
-    && unscannable <= Math.max(1, Math.floor(targets.length * 0.02));
+    && unscannable <= Math.max(1, Math.floor(targets.length * 0.02))
+    // nur Ergebnisse von heute und höchstens 2 Stunden alt (offen gebliebener Tab vom Vortag zählt nicht)
+    && shownScans.every(x => dayKey(new Date(x.at)) === dayKey() && Date.now() - x.at < 2 * 3600000);
   React.useEffect(() => {
     if (fullScan && props.onFullScan) {
       props.onFullScan(errors);

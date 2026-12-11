@@ -98,7 +98,7 @@ export interface IConnScan {
 }
 
 /** Stand der Prüfregeln – erhöhen, wenn sich die Einstufung ändert (verwirft ältere Zwischenspeicher-Ergebnisse) */
-const SCAN_RULES = 3;
+const SCAN_RULES = 4;
 
 /** Grenzen der Prüfung (große Tenants: wenige, gezielte Aufrufe; was darüber liegt, gilt als nicht prüfbar). */
 export const CONN_LIMITS = {

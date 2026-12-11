@@ -160,10 +160,12 @@ export async function loadAgentUsage(service: DataverseService, ppApi: PowerPlat
     const id = raw(r, 'admin_pvaid').toLowerCase();
     const botId = raw(r, 'admin_botid').toLowerCase();
     const created = raw(r, 'admin_pvacreatedon') || raw(r, 'createdon');
-    const cr = credits[id] !== undefined ? credits[id] : botId && credits[botId] !== undefined ? credits[botId] : creditsLoaded ? 0 : undefined;
+    const matched = credits[id] !== undefined ? credits[id] : botId && credits[botId] !== undefined ? credits[botId] : undefined;
+    // angezeigt nur, wenn die Credits vollständig und zuordenbar sind – sonst wäre eine Teilsumme wie ein Monatswert
+    const cr = creditsLoaded ? matched || 0 : undefined;
     const n = !usageTable || unknown[id] ? undefined : conv[id] || 0;
     let state: AgentState;
-    if ((n || 0) > 0 || (cr || 0) > 0) {
+    if ((n || 0) > 0 || (matched || 0) > 0) {
       state = 'used';
     } else if (created && created > fromIso) {
       state = 'young';

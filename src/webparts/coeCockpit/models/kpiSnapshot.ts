@@ -1,6 +1,6 @@
 import { DataverseService, ICountResult } from '../services/DataverseService';
 import { PowerPlatformApiService } from '../services/PowerPlatformApiService';
-import { dayKey, KpiField, KpiHistoryService, KpiValues } from '../services/KpiHistoryService';
+import { dayKey, KpiField, KpiHistoryError, KpiHistoryService, KpiValues } from '../services/KpiHistoryService';
 import { ITableConfig } from './ITableConfig';
 import { getDefaultTables } from './defaultTables';
 import { withMsAppsHidden } from './msApps';
@@ -79,16 +79,20 @@ function exact(r: ICountResult): number | undefined {
   return !r.atLeast && typeof r.value === 'number' ? r.value : undefined;
 }
 
-/** Zählungen mit den festen Definitionen (Fehler und „mindestens“ bleiben leer). */
-async function countSnapshot(service: DataverseService, defs: IKpiCountDef[]): Promise<KpiValues> {
-  const out: KpiValues = {};
+/**
+ * Zählungen mit den festen Definitionen. Fehler und „mindestens“ (Zählgrenze) bleiben leer; failed = Felder mit Fehler
+ * (ein neuer Versuch kann helfen) – „mindestens“ ist endgültig und kein Grund für einen neuen Versuch.
+ */
+async function countSnapshot(service: DataverseService, defs: IKpiCountDef[]): Promise<{ values: KpiValues; failed: KpiField[] }> {
+  const values: KpiValues = {};
+  const failed: KpiField[] = [];
   await Promise.all(defs.map(d => service.getCountWithBase(d.table, d.extra).then(r => {
     const v = exact(r);
     if (v !== undefined) {
-      out[d.field] = v;
+      values[d.field] = v;
     }
-  }, () => undefined)));
-  return out;
+  }, () => { failed.push(d.field); })));
+  return { values, failed };
 }
 
 const STORAGE_FIELDS: { [t: string]: [KpiField, KpiField] } = { Database: ['DbUsedMb', 'DbTotalMb'], File: ['FileUsedMb', 'FileTotalMb'], Log: ['LogUsedMb', 'LogTotalMb'] };
@@ -97,9 +101,11 @@ const STORAGE_FIELDS: { [t: string]: [KpiField, KpiField] } = { Database: ['DbUs
  * Speicher: nur der Tenant-Verbrauch live aus der Power Platform API – eine Messart, damit die Kurve nicht zwischen
  * zwei Quellen springt. Ohne API (oder ohne Werte) bleibt Speicher leer, nie 0.
  */
-async function storageValues(service: DataverseService, ppApi: PowerPlatformApiService): Promise<KpiValues> {
+async function storageValues(service: DataverseService, ppApi: PowerPlatformApiService): Promise<{ values: KpiValues; retry: boolean }> {
   const st = await loadStorage(service, ppApi);
   const out: KpiValues = {};
+  // ohne Berechtigung/Zustimmung ändert ein neuer Versuch nichts; Drosselung oder Fehler schon
+  const retry = !!st.tenantProblem && (st.tenantProblemKind === 'throttled' || st.tenantProblemKind === 'failed');
   st.tenant.forEach(t => {
     const m = STORAGE_FIELDS[t.type];
     if (m && typeof t.used === 'number') {
@@ -109,7 +115,7 @@ async function storageValues(service: DataverseService, ppApi: PowerPlatformApiS
       }
     }
   });
-  return out;
+  return { values: out, retry };
 }
 
 /**
@@ -124,12 +130,20 @@ export async function recordKpiSnapshot(history: KpiHistoryService, service: Dat
   }
   const [counts, storage] = await Promise.all([
     countSnapshot(service, defs),
-    ppApi ? storageValues(service, ppApi).catch((): KpiValues => ({})) : Promise.resolve<KpiValues>({})
+    ppApi ? storageValues(service, ppApi).catch(() => ({ values: {} as KpiValues, retry: true })) : Promise.resolve({ values: {} as KpiValues, retry: false })
   ]);
-  const values: KpiValues = { ...counts, ...storage };
-  const expected: KpiField[] = defs.map(d => d.field).concat(ppApi ? ['DbUsedMb', 'FileUsedMb', 'LogUsedMb'] : []);
-  const complete = expected.every(f => typeof values[f] === 'number');
-  const wrote = await history.saveToday(values, by);
-  writeLock(history, complete ? dayKey() : `${dayKey()}#${lock.tries + 1}`);
+  const values: KpiValues = { ...counts.values, ...storage.values };
+  // erledigt, wenn kein Wert fehlt, den ein neuer Versuch bringen könnte
+  const complete = !counts.failed.length && !storage.retry;
+  const retryLock = `${dayKey()}#${lock.tries + 1}`;
+  let wrote: boolean;
+  try {
+    wrote = await history.saveToday(values, by);
+  } catch (e) {
+    // ohne Schreibrecht: heute nicht mehr versuchen (sonst zählt jeder Besucher bei jedem Laden neu); sonst als Versuch zählen
+    writeLock(history, e instanceof KpiHistoryError && (e.status === 401 || e.status === 403) ? dayKey() : retryLock);
+    throw e;
+  }
+  writeLock(history, complete ? dayKey() : retryLock);
   return wrote ? 'saved' : 'skipped';
 }
